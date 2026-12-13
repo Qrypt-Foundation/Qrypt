@@ -1,24 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Address, Hex } from "viem";
-import type { Endpoints } from "@qpay/frametx";
 import type { UniswapDeployment } from "../../app/src/lib/uniswap-v4.ts";
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const STATE_DIR = resolve(ROOT, ".qpay");
 
-/** Local devnet defaults: Kurtosis publishes ethrex RPC from port 32000, the sidecar listens on 14337. */
-export const endpoints: Endpoints = {
-  node: process.env.QPAY_NODE_RPC ?? "http://127.0.0.1:32002",
-  altMempool: process.env.QPAY_ALT_RPC ?? "http://127.0.0.1:14337/rpc/",
-  stockAltMempool: process.env.QPAY_STOCK_RPC ?? "https://altmempoolgateway.forshtat.com/rpc",
-};
-
-/** Devnet genesis key, published on purpose in the sidecar repo and shared by everyone; only used to fund ours. */
-export const sharedFunderKey = (process.env.QPAY_FUNDER_KEY ??
-  "0x06f911c1ecb2053bb443ba0a0e28d630c583c3c0c2f334a9ecdc8c7c6ad4ea15") as Hex;
-
-export const STAKING_REGISTRY = (process.env.QPAY_STAKING_REGISTRY ?? "") as Address | "";
+/** Daisugi devnet (Nethermind, EIP-8141 + EIP-8250). The ethpandaops RPC returns the node's own rejection reasons. */
+export const NODE_RPC = process.env.QPAY_NODE_RPC ?? "https://rpc.daisugi-devnet-0.ethpandaops.io";
 
 export interface TokenInfo {
   address: Address;
@@ -29,14 +18,22 @@ export interface TokenInfo {
 
 export interface Deployment {
   chainId: number;
+  rpc: string;
+  explorer: string;
+  /** No Qrypt contract existed before this block, so log scans start here. */
+  startBlock: number;
   verifier: Address;
   keyConverter: Address;
   usdc: Address;
-  paymaster: Address;
-  factory: Address;
+  /** EOA that pays gas in ETH, is repaid in USDC, and co-signs through /api/sponsor. */
+  sponsor: Address;
+  /** `QryptAccount.yul` initcode; accounts are CREATE2-deployed from it, so their address is known up front. */
+  accountCode: Hex;
+  /** keccak256 of the account runtime code, which the sponsor requires of every sender. */
+  accountCodeHash: Hex;
+  /** The CLI demo account for this machine's `.qpay/falcon-seed.hex`. */
   account: Address;
   usdcPerEth: string;
-  stakingRegistry: Address;
   /** Tokens the wallet lists by default, besides USDC and ETH. */
   tokens: TokenInfo[];
   /** Uniswap v4, from scripts/deploy-uniswap.ts. */

@@ -1,9 +1,8 @@
-// Payment notifications. Runs on the laptop next to the sidecar:
+// Payment notifications. Runs on any always-on machine with the VAPID keys in .qpay/push.env:
 //   nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 //
 // Every minute it reloads the push subscriptions that accounts registered through /api/push (private Vercel Blob).
-// Every few seconds it reads new `Transfer` logs to those accounts (any ERC-20, and ETH through the EIP-7708 system
-// address) and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
+// Every few seconds it reads new ERC-20 `Transfer` logs to those accounts and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { del, get, list } from "@vercel/blob";
@@ -19,7 +18,7 @@ for (const name of ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "BLOB_READ_WRITE_TO
 }
 webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "https://qrypt.money", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
 
-const RPC = process.env.QPAY_NODE_RPC ?? "https://altmempool.forshtat.com";
+const RPC = process.env.QPAY_NODE_RPC ?? "https://rpc.daisugi-devnet-0.ethpandaops.io";
 const STATE_FILE = process.env.QRYPT_PUSH_STATE ?? resolve(STATE_DIR, "push-watcher.json");
 const POLL_MS = 4_000;
 const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 60_000);

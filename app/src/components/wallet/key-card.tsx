@@ -72,7 +72,7 @@ export function KeyCard({ busy, onBackup, onRotate, onClose, onForget }: Props) 
           <Action
             icon={<LogOutIcon />}
             title="Close account"
-            description="Unstake and sweep every balance to another address, in one transaction."
+            description="Sweep every balance to another address, in one transaction."
             label="Close"
             disabled={busy}
             onClick={() => setOpen("close")}
@@ -192,8 +192,8 @@ function CloseDialog({ open, onDone, onClose }: { open: boolean; onDone: () => v
         <AlertDialogHeader>
           <AlertDialogTitle>Close this account?</AlertDialogTitle>
           <AlertDialogDescription>
-            One transaction unlocks and withdraws the 0.02 ETH stake and sends every balance to the address below. The fee
-            comes out of the USDC. Without stake, the account loses its larger validation budget, so treat it as closed.
+            One transaction sends every balance to the address below. The fee comes out of the USDC. The account keeps
+            working afterwards, it's just empty.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <FieldGroup>

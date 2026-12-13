@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Qrypt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The post-quantum wallet for EIP-8141: Falcon-512 keys, gas paid in USDC, no ETH needed.",
   "icons": {
     "128": "icon-128.png"
@@ -42,9 +42,7 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://altmempool.forshtat.com/*",
-    "https://altmempoolgateway.forshtat.com/*",
-    "https://*.trycloudflare.com/*",
+    "https://daisugi.fyi/*",
     "https://www.qrypt.money/*",
     "https://qpay-psi.vercel.app/*"
   ]

@@ -1,4 +1,5 @@
 import { createPublicClient, hashMessage, http, isHex, parseAbi, type Address } from "viem"
+import { chain } from "./_chain.js"
 
 /** Shared by the API routes that let an account write to our store: no passwords, the account's own Falcon key signs. */
 
@@ -14,7 +15,7 @@ export const freshTimestamp = (ts: unknown): ts is number => typeof ts === "numb
 /** True if `account`'s current key signed EIP-191(message), checked by the account contract itself (ERC-1271). */
 export async function accountSigned(account: Address, message: string, signature: unknown): Promise<boolean> {
   if (!isHex(signature)) return false
-  const client = createPublicClient({ transport: http(process.env.QPAY_NODE_RPC ?? "https://altmempool.forshtat.com") })
+  const client = createPublicClient({ transport: http(chain.rpc) })
   const magic = await client
     .readContract({ address: account, abi: erc1271, functionName: "isValidSignature", args: [hashMessage(message), signature] })
     .catch(() => null)

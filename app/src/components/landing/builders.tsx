@@ -4,26 +4,26 @@ import { Section, SectionHeading } from "@/components/landing/section"
 import { links } from "@/lib/site"
 
 const PIECES: { icon: LucideIcon; title: string; body: string; href: string }[] = [
-  { icon: WalletIcon, title: "QPayAccount.sol", body: "Falcon-512 account. VERIFY frame checks the signature, then approves execution.", href: links.contracts },
-  { icon: FileCodeIcon, title: "UsdcPaymaster.sol", body: "Approves payment only if the next frame repays the quote in USDC.", href: links.contracts },
-  { icon: PackageIcon, title: "@qpay/frametx", body: "TypeScript builder, signer glue and submit helpers for the devnet frame format.", href: links.frametx },
-  { icon: ServerIcon, title: "BUDGET-010 sidecar rule", body: "Per-entity, stake-gated validation budgets for the ERC-8421 mempool, with tests.", href: links.sidecarFork },
+  { icon: WalletIcon, title: "QryptAccount.yul", body: "The account. Its VERIFY frame checks the Falcon signature and approves exactly the scope the frame allows.", href: links.contracts },
+  { icon: FileCodeIcon, title: "QryptFalconVerifier.sol", body: "Falcon-512 verification on ZKNOX's NTT code, with a keccak hash-to-point. About 297k gas.", href: links.contracts },
+  { icon: PackageIcon, title: "@qpay/frametx", body: "Encoder, decoder and signing helpers for Daisugi's frame transaction format.", href: links.frametx },
+  { icon: ServerIcon, title: "Sponsor policy", body: "What the gas sponsor checks before it co-signs: the repay frame, the quote, the account code and its USDC.", href: links.sponsor },
   { icon: PlugIcon, title: "Connect: popup provider + extension", body: "An EIP-1193 provider that opens the approval page, and an MV3 extension announced through EIP-6963.", href: links.connect },
 ]
 
-const SNIPPET = `// Falcon VERIFY, paymaster VERIFY, repay USDC, then any calls you like
-const { tx } = buildWalletTx({ account, paymaster, usdc, nonceSeq, ...fees, calls: [
+const SNIPPET = `// Falcon VERIFY, sponsor VERIFY, repay USDC, then any calls you like
+const { tx } = buildWalletTx({ account, sponsor, usdc, nonce, ...fees, calls: [
   { to: token, data: transfer(recipient, amount), label: "Pay" },
   { to: dapp, data: swapCalldata, label: "Swap" },
 ]})
-const signed = await signQPay(tx, (digest) => falcon.sign(digest))
-await submitAlt(endpoints, signed) // eth_sendFrameTransaction`
+const ready = await signAndSponsor(tx, (digest) => falcon.sign(digest), askSponsor)
+await sendFrameTx(rpc, ready) // eth_sendRawTransaction, type 0x06`
 
 export function Builders() {
   return (
     <Section id="builders" className="border-t">
       <SectionHeading eyebrow="For builders" title={<>Built in the <em>open.</em></>}>
-        Any wallet can adopt the same account, paymaster and mempool rule. Everything is MIT licensed.
+        Any wallet can adopt the same account, verifier and sponsor. Everything is MIT licensed.
       </SectionHeading>
       <div className="grid gap-6 lg:grid-cols-2">
         <ItemGroup className="min-w-0">

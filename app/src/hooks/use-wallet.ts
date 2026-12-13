@@ -9,11 +9,9 @@ import {
   inclusion,
   loadDeployment,
   prepareCalls,
-  statusOf,
+  sponsor,
   storedAccount,
-  toAlt,
-  toCanonical,
-  toStock,
+  submit,
   usdcBalance,
   usdcPayment,
   type Deployment,
@@ -46,7 +44,7 @@ export function useWallet() {
   const [busy, setBusy] = useState<Scenario | null>(null)
   const [run, setRun] = useState<Run | null>(null)
   const [activity, setActivity] = useState<ActivityEntry[]>([])
-  const [tab, setTab] = useState<InspectorTab>("mempools")
+  const [tab, setTab] = useState<InspectorTab>("gates")
   /** Dollars per whole unit, keyed by assetKey; from the Uniswap pools' mid prices. */
   const [prices, setPrices] = useState<Record<string, number>>({})
 
@@ -102,7 +100,7 @@ export function useWallet() {
   const remember = (r: Run) => {
     if (!account) return
     setActivity((prev) => {
-      const next = [toActivity(r), ...prev.filter((e) => e.hash !== r.hash)]
+      const next = [toActivity(r), ...prev.filter((e) => e.at !== r.at)]
       saveActivity(account, next)
       return next
     })
@@ -112,7 +110,7 @@ export function useWallet() {
     if (!deployment || !account) return null
     setBusy(scenario)
     setError(null)
-    setTab("mempools")
+    setTab("gates")
     let current: Run | null = null
     const update = (patch: Partial<Run>) => {
       current = { ...current!, ...patch }
@@ -124,13 +122,12 @@ export function useWallet() {
       const before = {
         recipient: t ? await balanceOf(t.asset, t.recipient) : undefined,
         swapTo: sw ? await balanceOf(sw.to, account) : undefined,
-        paymaster: await usdcBalance(deployment, deployment.paymaster),
+        sponsor: await usdcBalance(deployment, deployment.sponsor),
         senderEth: await client.getBalance({ address: account }),
       }
       const p = await prepareCalls(deployment, account, intent.calls, scenario, { atomic: intent.atomic })
       current = {
         scenario,
-        hash: p.hash,
         title: intent.title,
         transfer: t,
         swap: sw,
@@ -139,41 +136,35 @@ export function useWallet() {
         fee: p.fee,
         signMs: p.signMs,
         at: Date.now(),
-        verdicts: {},
+        gates: {},
       }
       setRun(current)
-      const canonical = await toCanonical(p)
-      update({ verdicts: { canonical } })
-      const stock = await toStock(p)
-      update({ verdicts: { canonical, stock } })
-      const alt = await toAlt(p)
-      const via = alt.accepted ? "alt" : stock.accepted ? "stock" : undefined
-      update({ verdicts: { canonical, stock, alt }, via })
-      remember(current!)
-      if (via) {
-        for (let i = 0; i < 60; i++) {
-          const status = await statusOf(p.hash, via).catch(() => current!.status)
-          update({ status })
-          if (status === "OnChain" || status === "Reverted" || status === "Cancelled") break
-          await new Promise((r) => setTimeout(r, 1500))
-        }
-        if (current!.status === "OnChain") {
-          const ethSent = intent.calls.reduce((sum, c) => sum + (c.value ?? 0n), 0n)
-          const swapReceived = sw && before.swapTo !== undefined ? (await balanceOf(sw.to, account)) - before.swapTo : undefined
-          // ETH bought by a swap isn't gas either.
-          const ethReceived = sw?.to.kind === "eth" ? (swapReceived ?? 0n) : 0n
-          update({
-            delta: {
-              recipient: t && before.recipient !== undefined ? (await balanceOf(t.asset, t.recipient)) - before.recipient : undefined,
-              paymaster: (await usdcBalance(deployment, deployment.paymaster)) - before.paymaster,
-              gasEth: (await client.getBalance({ address: account })) - before.senderEth + ethSent - ethReceived,
-              swapReceived,
-            },
-            included: await inclusion(p.hash).catch(() => undefined),
-          })
-        }
+      const co = await sponsor(p)
+      update({ gates: { sponsor: co.gate }, hash: co.hash })
+      if (co.tx && co.hash) {
+        const mempool = await submit(co.tx)
+        update({ gates: { sponsor: co.gate, mempool } })
         remember(current!)
+        if (mempool.ok) {
+          const included = await inclusion(co.hash)
+          if (included) {
+            const ethSent = intent.calls.reduce((sum, c) => sum + (c.value ?? 0n), 0n)
+            const swapReceived = sw && before.swapTo !== undefined ? (await balanceOf(sw.to, account)) - before.swapTo : undefined
+            // ETH bought by a swap isn't gas either.
+            const ethReceived = sw?.to.kind === "eth" ? (swapReceived ?? 0n) : 0n
+            update({
+              included,
+              delta: {
+                recipient: t && before.recipient !== undefined ? (await balanceOf(t.asset, t.recipient)) - before.recipient : undefined,
+                sponsor: (await usdcBalance(deployment, deployment.sponsor)) - before.sponsor,
+                gasEth: (await client.getBalance({ address: account })) - before.senderEth + ethSent - ethReceived,
+                swapReceived,
+              },
+            })
+          } else update({ included: null })
+        }
       }
+      remember(current!)
       await refresh(deployment, account)
     } catch (e) {
       setError(message(e))
@@ -268,7 +259,7 @@ export function useWallet() {
     async close(to: Address) {
       if (!deployment || !account || !wallet) return
       const r = await runIntent("send", { title: "Close account", calls: closeAccountCalls(deployment, account, to, assets, wallet.holdings) })
-      if (r && runPhase(r) === "included") setNotice(`Account closed. Stake and balances went to ${short(to, 4)}.`)
+      if (r && runPhase(r) === "included") setNotice(`Account emptied. Balances went to ${short(to, 4)}.`)
     },
     async restore(file: File, password: string) {
       if (!deployment) return
@@ -286,9 +277,7 @@ export function useWallet() {
     () =>
       deployment
         ? {
-            [deployment.stakingRegistry.toLowerCase()]: "the staking registry",
-            [deployment.factory.toLowerCase()]: "the Qrypt factory",
-            [deployment.paymaster.toLowerCase()]: "the paymaster",
+            [deployment.sponsor.toLowerCase()]: "the gas sponsor",
             "0x0000000000000000000000000000000000000000": "a mint",
           }
         : ({} as Record<string, string>),

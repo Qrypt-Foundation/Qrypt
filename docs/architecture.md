@@ -1,55 +1,203 @@
 # Architecture
 
+Qrypt runs on Daisugi, a public EIP-8141 devnet on Nethermind (chain id 701563864). Addresses are in `deployments/701563864.json`, which the app and the API both bundle.
+
 ## What happens when you press Send
 
 ```
-browser (app/)                         our sidecar fork (ERC-8421 + BUDGET-010)          ethrex devnet (chain 1337)
-──────────────                         ─────────────────────────────────────────         ──────────────────────────
-build frame tx    ──┐
-sign sighash with   │  eth_sendRawTransaction ───────────────────────────────────────────▶ canonical mempool: REJECT
-Falcon-512 (noble) ─┤                                                                        (VERIFY gas > 100k, foreign SLOAD)
-                    └─ eth_sendFrameTransaction ──▶ simulate + trace (ethrex_simulate…) ──▶
-                                                    per-entity budgets: account staked ≤1M,
-                                                    paymaster unstaked ≤100k → ADMIT
-                                                    relay (ethrex_submitPrivilegedFrameTx) ─▶ included in a block
+browser (app/)                         Qrypt API (Vercel)                     Daisugi (Nethermind)
+──────────────                         ──────────────────                     ────────────────────
+build frame tx
+sign sighash with Falcon-512
+  ── POST /api/sponsor { tx } ───────▶ decode, checkSponsorable:
+                                       frame shapes, repay >= quote,
+                                       sender code hash, USDC balance
+  ◀── { signature, fee } ──────────── secp256k1 co-signature (index 1)
+add signature 1
+  ── eth_sendRawTransaction ─────────────────────────────────────────────▶ public mempool: run both VERIFY
+     (https://daisugi.fyi/rpc)                                              frames, 500k VERIFY budget → admit
+                                                                            included in a block
 ```
 
-## The transaction
+The wallet submits the transaction itself. The sponsor only returns a signature.
 
-| # | Mode | Target | Execution gas | What it does |
+## Wire format
+
+Daisugi runs Nethermind at `af50ed1917`. Its frame transaction is:
+
+```
+0x06 || rlp([chainId, nonceKeys, nonce, sender, frames, signatures, [maxFee, maxPriorityFeePerGas], blobHashes])
+frame     = [mode, flags, target, [execution, state], value, data]
+signature = [scheme, signer, msg, signature]
+```
+
+- `nonceKeys` must be present. The empty list selects the sender's account nonce (EIP-8250). Leaving it out is refused as "legacy nonce is not allowed".
+- `maxFee` is the total wei the payer can be charged, not a per-gas price. `withMaxFee` sets it to (sum of frame limits + an upper bound on intrinsic gas) times `maxFeePerGas`.
+- Modes are DEFAULT 0, VERIFY 1, SENDER 2. Flags carry the approval scope a VERIFY frame may grant (PAYMENT 0x1, EXECUTION 0x2, both 0x3) and ATOMIC_BATCH 0x4.
+- Signature schemes are ARBITRARY 0, SECP256K1 1, P256 2. A `null` target or signer means the sender.
+- State gas reads 0 on Daisugi. Storage writes and code deposit (200 gas per byte) are paid from execution gas, so every frame's state limit is 0.
+
+The encoder and decoder are `packages/frametx/src/tx.ts`. `decodeTx` is the exact inverse of `encodeTx`, which is what lets the sponsor take the raw transaction.
+
+### Signature hash elision
+
+The signature hash is keccak256 of the encoded transaction, except that every signature entry with an empty `msg` has its bytes replaced by their length. So the hash commits to how long each signature is, but not to its bytes.
+
+A wallet transaction has two such entries: the Falcon signature at index 0 and the sponsor's secp256k1 signature at index 1. Both sign the same digest. The account signs first, the sponsor signs after, and neither signature changes what the other signed. The placeholders the builder puts in are zero bytes of the right length (1,064 and 65).
+
+## The frames
+
+| # | Mode, flags | Target | Execution limit | What it does |
 |---|---|---|---|---|
-| 0 | VERIFY, scope EXECUTION | account (null) | 950k | `QPayAccount` fallback: `sigparam` gets the signature length, `txparam(SIG_HASH)` gets the digest, `sigdatacopy` gets the 1064-byte Falcon signature, the verifier is staticcalled, then `approve(EXECUTION)` |
-| 1 | VERIFY, scope PAYMENT | paymaster | 100k | `UsdcPaymaster` fallback: frame 2 must be a SENDER `usdc.transfer(paymaster, fee)` with `fee ≥ quote(TXPARAM.MAX_COST)`, and the sender must hold `fee`; then `approve(PAYMENT)` |
-| 2 | SENDER | MockUSDC | 150k exec, 250k state | `transfer(paymaster, fee)`: the gas is repaid in USDC |
-| 3… | SENDER | anything | 300k exec, 250k state by default | One frame per call: a payment, a token or ETH send, a dapp's `eth_sendTransaction`, `rotateKey`, or the close-account sweep |
+| 0 | VERIFY, EXECUTION | account (null) | 420k | `QryptAccount` checks the Falcon signature and approves execution |
+| 1 | VERIFY, PAYMENT | sponsor EOA | 10k | No calldata. The EOA's default code checks the secp256k1 signature at index 1 and approves payment |
+| 2 | SENDER | MockUSDC | 80k | `transfer(sponsor, fee)` |
+| 3… | SENDER | anything | 300k by default, 80k for a transfer | One frame per call |
 
-The builder is `buildWalletTx` in `packages/frametx/src/qpay.ts`. The paymaster's rule only looks at frame 2, so frames 3 onward need no paymaster change. The fee is quoted from an upper bound on `max_cost`, plus 9k gas for each frame carrying ETH and a 2% margin.
+The builder is `buildWalletTx` in `packages/frametx/src/wallet.ts`. `buildQPayTx` is the single-payment case.
 
-`signatures[0]` is `{scheme: ARBITRARY, signer: 0x, msg: 0x, signature: <1064 bytes>}`. On this devnet the bytes of an entry with an empty `msg` are left out of the signature hash, so the account can sign the hash and carry its own signature in the same transaction.
+The fee is `ceil(maxFee * usdcPerEth / 1e18)` USDC base units, with `usdcPerEth` = 3,000 USDC. It is charged on the maximum, so unused gas isn't refunded.
+
+With `atomic: true`, every call frame but the last gets ATOMIC_BATCH, so a revert in any call undoes all of them. The repayment frame stays outside the batch, so the sponsor is repaid either way. `pnpm check:atomic` proves the flag works on Daisugi.
+
+### The mempool budget
+
+Daisugi nodes run `--TxPool.FrameTxMaxVerifyGas=500000`. The cap counts the declared VERIFY execution limits plus each signature's verification cost (100 for ARBITRARY, 2,800 for secp256k1). A wallet transaction declares 420,000 + 10,000 + 100 + 2,800 = 432,900.
+
+Nethermind's validation tracer also limits what VERIFY frames can touch. The account's VERIFY reads only its own storage and staticcalls a verifier that reads no storage. The sponsor's VERIFY is an EOA running default code. The recognized prefix is `[only_verify account, pay sponsor]`.
+
+There is no alt mempool and no sidecar. The transaction goes to Daisugi's own public mempool.
 
 ## Contracts
 
-| Contract | Path | Notes |
+| Contract | Path | Address | Notes |
+|---|---|---|---|
+| `QryptAccount` | `contracts/src/QryptAccount.yul` | per user | Raw Yul. See below |
+| `QryptFalconVerifier` | `contracts/falcon/src/QryptFalconVerifier.sol` | `0x1a6b5134731c8412c47Ac88EFf29a9937A9C269A` | `verify(pubkey, digest, sig)` returns `0x024ad318` or `0xffffffff` |
+| `FalconKeyConverter` | `contracts/falcon/src/FalconKeyConverter.sol` | `0xb27F5c52C50AEBf54421db8AeDfdE0f31b2411c3` | Coefficient-domain key to NTT-domain key, read once with `eth_call` |
+| `MockUSDC` | `contracts/src/MockUSDC.sol` | `0x82021fE8E48cBF9c7827f8CdDadA6B464F0D5152` | Test USDC, 6 decimals, open `mint` |
+| `MockToken` (tEUR) | `contracts/src/MockToken.sol` | `0x2a5a75edef1A8530d41DD0aA28308955ADf4dB5B` | Test euro, open `mint`, used by the demo dapp's faucet |
+| Sponsor | EOA | `0xAfa7d62B36848068eF70fc115a1a113f08dB7d3f` | Not a contract. Pays gas in ETH, repaid in USDC |
+
+Every contract is CREATE2-deployed through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with the salt `keccak256("qrypt/daisugi/v1")`, so `pnpm setup` is idempotent.
+
+### The account
+
+`QryptAccount.yul` is raw Yul. Solidity can't emit the frame opcodes, so they go through `verbatim`.
+
+Storage: slot 0 holds the verifier address, slots 1 to 32 hold the 1,024-byte NTT-domain Falcon public key. The initcode is the Yul object followed by 32 bytes of verifier address and the 1,024-byte key. The constructor writes them to storage.
+
+When the caller is the entry point (a VERIFY frame), the account:
+
+1. checks that signature 0 is 1,064 bytes long,
+2. reads the signature hash with TXPARAM 0x08,
+3. copies the signature with SIGDATACOPY,
+4. staticcalls the verifier with `verify(pubkey, digest, sig)` and requires the magic value,
+5. reads the current frame's allowed scope with FRAMEPARAM ALLOWED_SCOPE and APPROVEs exactly that scope.
+
+Reading the scope from the frame means the same code works as `only_verify` (scope EXECUTION, a sponsor pays) or as a self-paying VERIFY.
+
+Otherwise it serves calls:
+
+| Function | Notes |
+|---|---|
+| `isValidSignature(bytes32, bytes)` | ERC-1271. Runs the same verifier call on the given hash |
+| `rotateKey(bytes)` | Self only. Replaces the 1,024-byte key, emits `KeyRotated(oldKeyHash, newKeyHash)` |
+| `setVerifier(address)` | Self only |
+| `falconPubkey()`, `verifier()` | Views |
+| empty calldata | Accepts ETH |
+
+Anything else reverts. There is no `execute`: a SENDER frame already calls its target as the account. "Self only" means a SENDER frame from the account, which needs a valid Falcon VERIFY first.
+
+The Falcon VERIFY frame used 367,038 gas in the proof transaction: about 295k for the verifier and about 67k to read the key from storage.
+
+### CREATE2 accounts, no factory
+
+An account's address is the CREATE2 address of its initcode through `0x4e59…956C`, with salt `keccak256(nttKey)` (`packages/frametx/src/account.ts`). The browser computes the address before the account exists, and onboarding checks the server deployed exactly that address.
+
+The address depends on the account code, the verifier and the key the account was created with. Rotating the key keeps the address. A new account code or a new verifier means new addresses for new accounts.
+
+### The verifier
+
+`QryptFalconVerifier` is Falcon-512 verification on ZKNOX's eight-lane `falcon_core8` NTT (ETHFALCON `012e080`, experimental, unaudited). The difference from NIST Falcon is hash-to-point:
+
+- seed = keccak256(salt(40) || digest),
+- the stream is keccak256(seed || uint64 counter), read as 16-bit big-endian draws, keeping draws below 5q (61,445),
+- each kept draw is reduced mod q and folded straight into the s1 norm.
+
+This is the same counter-mode stream as ZKNOX `hashToPointEVM`. It is not NIST FN-DSA. Signatures from a standard Falcon library won't verify.
+
+The signer is `@noble/post-quantum` 0.7.1 with its `HashToPoint` replaced by the same keccak stream (`patches/@noble__post-quantum@0.7.1.patch`, applied by `pnpm install`).
+
+Why: the NIST verifier costs 590k to 640k gas, and SHAKE256 hash-to-point plus the s1 norm alone was 478k. That doesn't fit a 500k VERIFY budget. With keccak, a verify costs 297,220 gas in `forge test` (`test_verifyGasFitsDaisugiCap`).
+
+The forge suite (`contracts/falcon/test/QryptFalcon.t.sol`, 6 tests) checks wallet signatures verify, tampering is rejected, the gas bound, the account's storage and ERC-1271, that `rotateKey` and `setVerifier` are self only, and that the account accepts ETH.
+
+## The sponsor
+
+`app/api/sponsor.ts` takes `POST { tx: 0x06… }`, decodes the raw transaction, and runs `checkSponsorable` from `packages/frametx/src/sponsor.ts`. It co-signs only if:
+
+- the chain id matches,
+- frame 0 is a VERIFY on the sender with flags EXECUTION,
+- frame 1 is a VERIFY on the sponsor with flags PAYMENT, no data and no value,
+- frame 2 is a SENDER `usdc.transfer(sponsor, fee)` with no value,
+- there is at least one call after it, and no VERIFY frame among the calls,
+- signature 0 is a 1,064-byte ARBITRARY entry and signature 1 is the sponsor's 65-byte secp256k1 slot, and there are no others,
+- `maxFee` is under the sponsor's cap (2 x total frame gas x 10 gwei),
+- `fee` is at least the quote for `maxFee`,
+- keccak256 of the sender's code equals `accountCodeHash` from the deployment,
+- the sender holds at least `fee` USDC now.
+
+Then it returns `{ signature, fee }` (`yParity || r || s`). A refusal is HTTP 422 with the reason, for example "fee … is below the quote …".
+
+The repayment runs after payment is approved, so this off-chain check is what protects the sponsor. If the repayment still fails (the account spent its USDC between the check and inclusion), the sponsor loses one transaction's gas.
+
+What the sponsor can and can't do:
+
+- It can't move a user's funds. Its signature only satisfies the PAYMENT VERIFY frame. Execution is approved only by the account's Falcon check, and the signature hash commits to every frame.
+- It can refuse to sign. If it's down, the app can't send.
+- It holds an ETH float, which `pnpm setup` tops up.
+
+Nethermind caps every code paymaster at one pending transaction and bans SLOAD outside `tx.sender` during validation. An EOA payer uses default code and has neither limit, which is why the sponsor is an EOA and not a contract.
+
+## Onboarding
+
+`app/api/onboard.ts` takes `POST { pubkey: 0x<1024-byte NTT key> }`:
+
+1. computes the CREATE2 address from the deployment's account code, the verifier and the key,
+2. returns `{ account, created: false }` if that address already has code,
+3. otherwise sends one frame transaction from `ONBOARD_KEY`: a CREATE2 deploy of the account (2M execution gas) and `usdc.mint(account, 100 USDC)`,
+4. returns `{ account, created: true }`.
+
+The browser converts its coefficient-domain key to NTT form with a free `eth_call` to `FalconKeyConverter`, computes the expected address, calls onboard, and refuses an answer that doesn't match.
+
+EOA transactions (onboarding, deploy scripts) use `sendEoaTx` in `packages/frametx/src/eoa.ts`: one VERIFY frame on the EOA with scope EXECUTION_AND_PAYMENT, checked by default code against a secp256k1 signature at index 0, then the calls as SENDER frames.
+
+## RPCs
+
+| Who | RPC | Why |
 |---|---|---|
-| `QPayAccount` | `contracts/src/QPayAccount.sol` | Stores the 1024-byte NTT-domain Falcon key in its own storage. It stakes in its constructor, which runs as the account, so `msg.sender` is the account. It has no ECDSA path and no `execute`: a SENDER frame already calls its target as the account. v2 adds `receive()`, `rotateKey(bytes)` (callable only by the account itself) and ERC-1271 `isValidSignature`. Because Solidity sends every empty-calldata call to `receive()`, a zero-value one runs the VERIFY logic |
-| `MockToken` | `contracts/src/MockToken.sol` | Generic test ERC-20 with an open `mint`, deployed as tEUR for the demo dapp's faucet |
-| `UsdcPaymaster` | `contracts/src/UsdcPaymaster.sol` | Price is an immutable, so validation reads none of its own storage. It reads only the sender's USDC balance slot, which is associated with the sender |
-| `MockUSDC` | `contracts/src/MockUSDC.sol` | Non-proxy ERC-20 with 6 decimals. A proxy (real USDC) would read an implementation slot that is not associated with the sender |
-| `QPayFalcon8Verifier` | `contracts/falcon/src/` | Adapter over ZKNOX `falcon_core8` (ETHFALCON `012e080`, experimental). `verify(pubkey, digest, sig) → 0x024ad318`. About 590k–640k gas |
-| `FalconKeyConverter` | `contracts/falcon/src/` | Coefficient-domain key to NTT-domain key, read once with `eth_call` |
-| `NaiveStakingRegistry` | `contracts/src/` | ERC-8421 `IStakingRegistry`, copied from the sidecar repo |
+| Browser | `https://daisugi.fyi/rpc` (`VITE_NODE_RPC`) | Allows any origin, and admits frame transactions |
+| API and scripts | `https://rpc.daisugi-devnet-0.ethpandaops.io` (`QPAY_NODE_RPC`) | Returns the node's own rejection reasons, but sends no CORS headers |
 
-Frame opcodes come from `@forshtat/hegota-support` (vendored in `contracts/lib/hegota-support`). Solidity can't emit them, so each contract deploys one tiny Yul helper per opcode in its constructor.
+Explorer: `https://explorer.daisugi.fyi`.
 
-## The mempool rule we added
+The node serves at most 10,000 blocks per `eth_getLogs`. Activity scans from the deployment's `startBlock` in 9,999-block windows and caches what it has read in `localStorage`, so later loads only scan new blocks. ETH activity comes from EIP-7708 transfer logs.
 
-The workshop sidecar sums every validation-prefix frame's execution limit against one flat `MAX_VERIFY_GAS = 100_000`, so no post-quantum signature can ever be admitted. Our fork implements ERC-8421 BUDGET-010 instead:
+## Swaps (Uniswap v4)
 
-- It groups prefix execution gas by entity (frame target, with null meaning `tx.sender`) and charges signature-verification cost to the sender.
-- Every entity must stay at or under `MAX_VERIFY_GAS_STAKED_ENTITY`. The default is 1M, configurable through `SKANDHA_MAX_VERIFY_GAS_STAKED_ENTITY`.
-- An entity above `MAX_VERIFY_GAS_PER_ENTITY` (100k) must be staked: `stake ≥ minStake` and no withdrawal started.
+Daisugi had no DEX and no Permit2, so `scripts/deploy-uniswap.ts` deploys them from the deployer's own frame transactions:
 
-The fork branch is [yashj09/mempool-workshop-sidecar@budget-010](https://github.com/yashj09/mempool-workshop-sidecar/tree/budget-010), sent upstream as [forshtat/mempool-workshop-sidecar#2](https://github.com/forshtat/mempool-workshop-sidecar/pull/2). The same change is in `sidecar/budget-010.patch`, against `2e22ff0`. It touches `validationPrefix.ts`, `validators/frameTx.ts` and their unit tests.
+- **Permit2** at its canonical address `0x000000000022D473030F116dDEE9F6B43aC78BA3`, by replaying its mainnet CREATE2 input (`salt || initcode` through the same `0x4e59` deployer, `scripts/lib/permit2-mainnet-create2.hex`). The canonical address keeps the app's constants valid.
+- **PoolManager, PositionManager, Universal Router 2.1.0, V4Quoter, StateView**, CREATE2-deployed from the official npm artifacts. Addresses are under `uniswap` in the deployment.
+- **Pools:** USDC/tEUR at 0.05% (1 tEUR = 1.08 USDC, seeded with 1M tEUR and 1.08M USDC), and ETH/USDC at 0.30% (3,000 USDC per ETH, the sponsor's rate, seeded with 3 ETH). Both are full range.
+
+In the app:
+
+- `lib/uniswap-v4.ts` is pure: pool keys, price math, and router calldata in the Universal Router 2.1.0 struct layouts.
+- `lib/swap.ts` routes (direct, or two hops through USDC), quotes with V4Quoter, and measures price impact against StateView. It builds `token.approve(Permit2, amountIn)`, `Permit2.approve(router, amountIn, 0)` (this block only) and `UniversalRouter.execute`. ETH in skips the approvals.
+- The swap runs as an atomic batch. If the output is below the minimum, the approvals are undone too, and only the gas fee is paid.
+- `useWallet().actions.swap` re-quotes before signing and stops if the market moved past the reviewed minimum.
 
 ## Connecting dapps
 
@@ -64,55 +212,49 @@ EIP-1193 request ──▶ createQryptPopupProvider               inpage.js (EIP
                             └──────────── same review / execute code (lib/connect/approve.ts) ───────────┘
 ```
 
-- Reads (`eth_call`, balances, receipts) go straight to the node; only the four approval methods open an approval screen.
-- The requesting origin is never taken from the dapp's payload. The popup uses `MessageEvent.origin`; the extension uses the sender tab's URL.
-- `eth_sendTransaction` becomes one call in a frame transaction, is submitted to our alt mempool (falling back to the hosted one), and returns the frame transaction hash.
+- Reads (`eth_call`, balances, receipts) go straight to the node. Only the approval methods open an approval screen.
+- The requesting origin is never taken from the dapp's payload. The popup uses `MessageEvent.origin`. The extension uses the sender tab's URL.
+- `eth_sendTransaction` becomes one call in a wallet transaction, goes through the sponsor and the public mempool, and returns the frame transaction hash.
 - Signatures are Falcon-512 over the EIP-191 or EIP-712 hash. Dapps check them with the account's ERC-1271 `isValidSignature`.
-- The two wallets hold separate keys. The extension's pages (popup, dashboard, onboarding, approve) are built from the same `app/src` as the website, by `app/vite.extension.config.ts`, into `extension/dist`.
+- The extension's pages (popup, dashboard, onboarding, approve) are built from the same `app/src` by `app/vite.extension.config.ts` into `extension/dist`. They call `/api/onboard` and `/api/sponsor` on `VITE_API_BASE`, which defaults to `https://www.qrypt.money`.
 
 ## The vault (extension and web wallet)
 
-`lib/vault/core.ts` is one implementation with two storage backends: `chrome.storage` in the extension, and `localStorage` / `sessionStorage` on the website.
+`lib/vault/core.ts` is one implementation with two storage backends: `chrome.storage` in the extension, and `localStorage` and `sessionStorage` on the website.
 
 - A random 256-bit data key encrypts the Falcon seed with AES-GCM. The data key is wrapped once per unlock method: by a PBKDF2-SHA-256 key from the password (600k rounds), and optionally by an HKDF key from Touch ID's WebAuthn PRF output.
-- Unlocking puts the data key in `chrome.storage.session`: memory only, cleared on browser restart, not readable by content scripts. The background worker's alarm clears it after 15 idle minutes; activity in any extension page keeps it alive.
-- Signing reads the seed through the `KeyStore` interface (`lib/keystore.ts`). The website plugs in localStorage; the extension plugs in the vault. Everything above that (`useWallet`, the components) is shared.
-- On the website, the unlocked data key lives in `sessionStorage`, and a plain seed left by an older version is moved into the vault on the next visit.
-- Touch ID / Face ID is offered only when `getClientExtensionResults().prf` comes back enabled. Without PRF there's no secret to wrap the key with, and a fingerprint gate that doesn't encrypt anything would be theatre.
-- The extension fetches `/api/config` at startup for the current alt-mempool URL, so restarting the tunnel doesn't require a new build.
+- Unlocking puts the data key in `chrome.storage.session`: memory only, cleared on browser restart, not readable by content scripts. The background worker clears it after 15 idle minutes. Activity in any extension page keeps it alive.
+- Signing reads the seed through the `KeyStore` interface (`lib/keystore.ts`). The website plugs in localStorage, the extension plugs in the vault. Everything above it (`useWallet`, the components) is shared.
+- Touch ID and Face ID are offered only when `getClientExtensionResults().prf` comes back enabled. Without PRF there's no secret to wrap the key with.
 
 ## Face ID recovery
 
-- Creating with Face ID makes a discoverable passkey for `qrypt.money` with PRF. Its PRF output, through HKDF, gives a key-encryption key (KEK).
-- The client seals the Falcon seed under the KEK and `PUT`s `/api/recovery` with `{id: sha256(credentialId), record, ts, signature}`. The signature is the account's current Falcon key over `Qrypt recovery v1 / id / account / sha256(record) / ts`. The server checks it by calling the account's ERC-1271 `isValidSignature`, accepts a timestamp within 5 minutes, and refuses to point an existing id at a different account. Records go to a private Vercel Blob store.
+- Creating with Face ID makes a discoverable passkey for `qrypt.money` with PRF. Its PRF output, through HKDF, gives a key-encryption key.
+- The client seals the Falcon seed under that key and `PUT`s `/api/recovery` with `{id: sha256(credentialId), record, ts, signature}`. The signature is the account's current Falcon key over `Qrypt recovery v1 / id / account / sha256(record) / ts`. The server checks it by calling the account's ERC-1271 `isValidSignature`, accepts a timestamp within 5 minutes, and refuses to point an existing id at a different account. Records go to a private Vercel Blob store.
 - On a new device, "recover with Face ID" asks for any Qrypt passkey, fetches the record by the credential's hash, decrypts it, and checks onchain that the key still controls the account.
 - Rotating the key re-uploads the record, signed by the new key.
 
 ## One dashboard, three hosts
 
-`components/dashboard/wallet-dashboard.tsx` is the wallet on wide screens: a sidebar (Portfolio, Send, Activity, Under the hood, Settings) and the open section in the URL hash. The website's `/app` and the extension's fullscreen tab both render it on the same `useWallet()`; each passes its own settings cards and lock, and the extension adds Connected sites. "Keep open beside wallet" pins the inspector as a right panel on screens 1280 px and wider (`localStorage` `qrypt.pinHood`). Sections size their columns with container queries, so they stack when the panel is open. Phones get `components/mobile/` instead; the popup has its own compact layout. Every wallet page is dark; only the landing page is light.
+`components/dashboard/wallet-dashboard.tsx` is the wallet on wide screens: a sidebar (Portfolio, Send, Activity, Under the hood, Settings) with the open section in the URL hash. The website's `/app` and the extension's fullscreen tab both render it on the same `useWallet()`. "Keep open beside wallet" pins the inspector as a right panel on screens 1280 px and wider. Phones get `components/mobile/`. The popup has its own compact layout.
+
+The inspector ("Under the hood") shows the frames with their gas, and the two gates a transaction passes: the sponsor's co-signature, then the public mempool. Its stress tests send a tampered signature (the mempool refuses it) and an underpaid fee (the sponsor refuses it).
 
 ## Phone app and push
 
-- `/app` below 768 px renders `components/mobile/`: home, number-pad send, receive (QR of a pay link), scan (`qr-scanner`), activity, settings. Pay links, EIP-681 URIs and plain addresses all parse through `lib/payment-request.ts`.
-- `manifest.webmanifest`, the icons (`pnpm icons`) and the Apple meta tags make it installable. `public/sw.js` has no fetch handler and no cache, so the code that runs is always the deployed code. It only shows push notifications and opens the app when one is tapped.
+- `/app` below 768 px renders `components/mobile/`: home, number-pad send, receive (QR of a pay link), scan, activity, settings. Pay links, EIP-681 URIs and plain addresses all parse through `lib/payment-request.ts`.
+- `manifest.webmanifest`, the icons and the Apple meta tags make it installable. `public/sw.js` has no fetch handler and no cache, so the code that runs is always the deployed code. It only shows push notifications.
 - Turning notifications on subscribes the browser (VAPID) and `POST`s `/api/push` with the subscription, signed by the Falcon key and checked through ERC-1271 like recovery. Only known push-service hosts are accepted.
-- `scripts/push-watcher.ts` runs on the laptop. It reloads subscriptions from Blob every minute, reads `Transfer` logs to those accounts every 4 seconds (ERC-20s, and ETH through the EIP-7708 system address), and sends Web Push. Subscriptions the push service reports gone are deleted.
-
-## Swaps (Uniswap v4)
-
-- `scripts/deploy-uniswap.ts` deploys v4 from the npm artifacts and seeds USDC/tEUR and ETH/USDC pools. The canonical Permit2 is predeployed on the devnet.
-- `lib/uniswap-v4.ts` is pure: pool keys, price math, and router calldata in the Universal Router 2.1.0 struct layouts.
-- `lib/swap.ts` routes (direct, or two hops through USDC), quotes with V4Quoter, and prices impact against StateView. It builds the calls `token.approve(Permit2)`, `Permit2.approve(router, amount, 0)` and `UniversalRouter.execute`.
-- `buildWalletTx({ atomic: true })` sets EIP-8141's ATOMIC_BATCH flag on every call frame but the last. A revert anywhere in the calls undoes all of them, while the USDC gas repayment frame stays outside the batch.
-- `useWallet().actions.swap` re-quotes before signing and returns `price-moved` instead of signing if the market moved past the reviewed minimum.
+- `scripts/push-watcher.ts` runs on a machine we operate. It reloads subscriptions from Blob every minute, reads `Transfer` logs to those accounts every few seconds (ERC-20s, and ETH through EIP-7708), and sends Web Push.
 
 ## Trust and limits
 
-- The Falcon verifier and helper are unaudited research code (ZKNOX, experimental branch).
-- The paymaster charges on `max_cost`, not on actual gas used. There is no post-op refund yet.
+- The Falcon verifier is experimental, unaudited ZKNOX code, with our keccak hash-to-point. It is not NIST FN-DSA.
+- The sponsor is a server we run. It can't move funds, but if it's down the app can't send.
+- The sponsor charges on `maxFee`, not on gas used. There is no refund yet.
+- Onboarding is open: each new key gets an account and 100 test USDC from the operator float, with no sybil check.
 - Each user's Falcon key lives in their browser, encrypted by the vault, and is recoverable from their backup file or, with Face ID, from the ciphertext on our server.
-- Recovery and notifications use our private Blob store; notifications also need the laptop watcher.
-- The Uniswap pools are devnet test liquidity that we seeded; their prices are what we set.
-- Onboarding is open: each new key gets a sponsored account from the operator float, with no sybil check. The CLI demo account's key lives in `.qpay/falcon-seed.hex`.
-- The extension needs the hosted wallet site to be reachable, since approvals happen there.
+- Recovery and notifications use our private Blob store. Notifications also need the push watcher running.
+- The Uniswap pools are test liquidity we seeded. Their prices are what we set.
+- The extension needs the hosted site for onboarding and co-signatures.
+- Upstream EIP-8141 has moved on to PROOF frames since Daisugi's build, so a later devnet will need another port.

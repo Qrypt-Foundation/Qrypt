@@ -1,45 +1,45 @@
-import { ExternalLinkIcon, GaugeIcon, LockIcon, UnlockIcon, type LucideIcon } from "lucide-react"
+import { ExternalLinkIcon, GaugeIcon, HashIcon, ShieldCheckIcon, type LucideIcon } from "lucide-react"
 import { motion } from "motion/react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { SectionHeading } from "@/components/landing/section"
-import { CANONICAL_VERIFY_CAP, STAKED_VERIFY_BUDGET, links, proof } from "@/lib/site"
+import { VERIFY_BUDGET, links, proof } from "@/lib/site"
 
 const BARS = [
-  { label: "Canonical mempool VERIFY cap", gas: Number(CANONICAL_VERIFY_CAP), tone: "bg-destructive" },
-  { label: "Falcon-512 signature check", gas: proof.falconGas, tone: "bg-success" },
-  { label: "BUDGET-010 limit for staked accounts", gas: Number(STAKED_VERIFY_BUDGET), tone: "bg-muted-foreground" },
+  { label: "Qrypt's Falcon-512 VERIFY frame, onchain", gas: proof.falconGas, tone: "bg-success" },
+  { label: "Daisugi public mempool VERIFY budget", gas: Number(VERIFY_BUDGET), tone: "bg-muted-foreground" },
+  { label: "The same check with SHAKE256 hashing, about", gas: 600_000, tone: "bg-destructive" },
 ]
 
 const RULES: { icon: LucideIcon; title: string; body: string }[] = [
   {
     icon: GaugeIcon,
-    title: "Bounded",
-    body: "Unstaked entities keep the 100k limit. Staked ones get at most 1M. Anything larger is rejected from its declared limits, before simulation.",
+    title: "Public mempool",
+    body: "No alt mempool, no sidecar, no staking. Daisugi's own mempool admits the transaction under its default 500k VERIFY budget.",
   },
   {
-    icon: LockIcon,
-    title: "Staked",
-    body: "The larger budget costs locked, refundable stake per identity, and ERC-8421 reputation throttles any identity that wastes validation work.",
+    icon: HashIcon,
+    title: "Keccak hash-to-point",
+    body: "The lattice math is Falcon-512. Hashing the message to a point uses keccak256 in counter mode, which the EVM has built in, instead of SHAKE256. So these aren't NIST FN-DSA signatures.",
   },
   {
-    icon: UnlockIcon,
-    title: "No allowlist",
-    body: "The rule is about stake and gas, not addresses. Any node running it admits any staked account. Nobody whitelists our contract.",
+    icon: ShieldCheckIcon,
+    title: "Passes the validation rules",
+    body: "The VERIFY frame reads only the account's own storage and calls an immutable verifier, so it clears the mempool's validation tracer.",
   },
 ]
 
 export function Mempool() {
-  const max = Number(STAKED_VERIFY_BUDGET)
+  const max = 600_000
   return (
     <section id="mempool" className="dark scroll-mt-16 bg-background bg-lattice py-20 text-foreground lg:py-28">
       <div className="mx-auto flex max-w-6xl flex-col gap-12 px-6">
         <SectionHeading
-          eyebrow="Why it needs an alt mempool"
-          title={<>Too heavy for the canonical mempool. <em>Safe for an alt one.</em></>}
+          eyebrow="Why it fits"
+          title={<>Post-quantum, <em>in the public mempool.</em></>}
         >
-          A post-quantum signature check costs about seven times what the canonical mempool allows a VERIFY frame. We wrote
-          an ERC-8421 rule that admits it without opening the door to denial of service.
+          A by-the-book Falcon check runs over what a VERIFY frame may spend. Swapping the hash it uses for one the EVM has
+          built in brings it under the limit, so the transaction goes through the same mempool as everyone else's.
         </SectionHeading>
         <div className="flex flex-col gap-6 rounded-2xl border bg-card p-6 lg:p-8">
           {BARS.map((b, i) => (
@@ -70,12 +70,12 @@ export function Mempool() {
           ))}
         </div>
         <div className="flex flex-wrap gap-3">
-          <Button variant="outline" nativeButton={false} render={<a href={links.safetyDoc} target="_blank" rel="noreferrer" />}>
-            Why this is safe for nodes and builders
+          <Button variant="outline" nativeButton={false} render={<a href={proof.explorer} target="_blank" rel="noreferrer" />}>
+            The measured transaction, block {proof.block.toLocaleString()}
             <ExternalLinkIcon data-icon="inline-end" />
           </Button>
-          <Button variant="ghost" nativeButton={false} render={<a href={links.sidecarPr} target="_blank" rel="noreferrer" />}>
-            The sidecar rule, upstream PR #2
+          <Button variant="ghost" nativeButton={false} render={<a href={links.contracts} target="_blank" rel="noreferrer" />}>
+            The account and verifier source
             <ExternalLinkIcon data-icon="inline-end" />
           </Button>
         </div>

@@ -140,7 +140,7 @@ async function main() {
     { id: "0-title", title: "Title", pieces: null, card: "title", cardSeconds: 4 },
     { id: "1-landing", title: "The problem", pieces: withoutCuts("1-landing") },
     { id: "2-onboard", title: "An account in seconds", pieces: withoutCuts("2-onboard") },
-    { id: "3-send", title: "One transaction, three mempools", pieces: withoutCuts("3-send") },
+    { id: "3-send", title: "One transaction, sponsored gas", pieces: withoutCuts("3-send") },
     { id: "4-tamper", title: "Try to break it", pieces: withoutCuts("4-tamper") },
     { id: "5-swap", title: "Swap on Uniswap v4", pieces: withoutCuts("5-swap") },
     { id: "6a-popup", title: "Also a browser extension", pieces: [{ clip: "6a-popup", from: 0, to: duration(join(CLIPS, "6a-popup.mp4")) }], post: POPUP, caption: "popupCaption" },

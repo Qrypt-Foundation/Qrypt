@@ -8,19 +8,19 @@ const POINTS: { icon: LucideIcon; today: string; title: string; answer: string }
     icon: CoinsIcon,
     today: "You need ETH to move dollars",
     title: "Gas paid in USDC",
-    answer: "A paymaster fronts the gas and is repaid in USDC inside the same transaction. A new account holds 0 ETH and still pays.",
+    answer: "A gas sponsor fronts the gas in ETH and is repaid in USDC inside the same transaction. A new account holds 0 ETH and still pays.",
   },
   {
     icon: AtomIcon,
     today: "ECDSA keys fall to a large quantum computer",
     title: "A post-quantum signature",
-    answer: "Every transaction is authorized by Falcon-512, the lattice scheme NIST selected as FN-DSA, checked onchain. There's no ECDSA key at all.",
+    answer: "Every transaction is authorized by a Falcon-512 lattice signature, checked onchain by your account. Your account has no ECDSA key at all.",
   },
   {
     icon: WaypointsIcon,
     today: "Smart wallets lean on bundlers and relayers",
     title: "One native transaction",
-    answer: "An EIP-8141 frame transaction carries the signature check, the gas payment and the transfer. No bundler, relayer or paymaster server.",
+    answer: "An EIP-8141 frame transaction carries the signature check, the gas payment and the transfer. No bundler, no relayer. The sponsor co-signs for gas but can't move your funds.",
   },
 ]
 

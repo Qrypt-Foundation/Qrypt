@@ -1,5 +1,7 @@
 # Demo video
 
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
+
 The footage is recorded by a script from the live site, in real time, then assembled with ffmpeg. Only dead waiting time (block inclusion) is cut; nothing is sped up.
 
 ```sh

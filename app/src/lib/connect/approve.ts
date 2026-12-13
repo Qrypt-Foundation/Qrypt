@@ -1,6 +1,6 @@
 import { decodeFunctionData, erc20Abi, hashMessage, hashTypedData, hexToString, isAddress, isHex, parseAbi, type Address, type Hex } from "viem"
 import { bytesToHex, defaultGas, hexToBytes, type Call } from "@qpay/frametx"
-import { estimateFee, prepareCalls, signer, toAlt, toStock, type Deployment } from "@/lib/qpay"
+import { estimateFee, prepareCalls, signer, sponsor, submit, type Deployment } from "@/lib/qpay"
 import { short, units } from "@/lib/format"
 import type { QryptRequest, RpcError } from "@/lib/connect/protocol"
 
@@ -100,12 +100,11 @@ export async function execute(d: Deployment, account: Address, r: Review): Promi
     case "typed":
       return bytesToHex(await (await signer()).sign(hexToBytes(r.hash)))
     case "transaction": {
-      const prepared = await prepareCalls(d, account, r.calls)
-      const alt = await toAlt(prepared)
-      if (alt.accepted) return prepared.hash
-      const stock = await toStock(prepared)
-      if (stock.accepted) return prepared.hash
-      throw { code: -32000, message: alt.reason } satisfies RpcError
+      const co = await sponsor(await prepareCalls(d, account, r.calls))
+      if (!co.tx || !co.hash) throw { code: -32000, message: co.gate.ok ? "the sponsor didn't sign" : co.gate.reason } satisfies RpcError
+      const sent = await submit(co.tx)
+      if (!sent.ok) throw { code: -32000, message: sent.reason } satisfies RpcError
+      return co.hash
     }
   }
 }

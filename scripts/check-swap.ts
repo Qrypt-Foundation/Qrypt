@@ -40,7 +40,7 @@ assert.ok(Math.abs(priceFromSqrt(fx) - 1 / 1.08) < 1e-9);
 // 3000 USDC per ETH: 3000e6 base units per 1e18 wei.
 const eth = sqrtPriceX96(3000n * 10n ** 6n, 10n ** 18n);
 assert.ok(Math.abs(priceFromSqrt(eth) / 3e-9 - 1) < 1e-6);
-ok("sqrtPriceX96 round-trips the FX price and the paymaster's ETH price");
+ok("sqrtPriceX96 round-trips the FX price and the sponsor's ETH price");
 
 // Full-range liquidity never asks for more than we offer.
 const L = fullRangeLiquidity(eth, parseEther("10"), 30_000n * 10n ** 6n);

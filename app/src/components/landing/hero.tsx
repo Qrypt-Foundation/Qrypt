@@ -8,9 +8,9 @@ import { useBlockNumber } from "@/hooks/use-block-number"
 import { proof } from "@/lib/site"
 
 const GATES = [
-  { name: "Canonical mempool", rule: "100k VERIFY cap", admitted: false },
-  { name: "Hosted alt mempool", rule: "organisers' node", admitted: true },
-  { name: "Qrypt alt mempool", rule: "BUDGET-010", admitted: true },
+  { name: "Gas sponsor", rule: "USDC repay checked", admitted: true, yes: "Co-signed" },
+  { name: "Public mempool", rule: "500k VERIFY budget", admitted: true, yes: "Admitted" },
+  { name: "Same tx, one bit flipped", rule: "Falcon check fails", admitted: false, yes: "" },
 ]
 
 export function Hero() {
@@ -23,7 +23,7 @@ export function Hero() {
           transition={{ duration: 0.5 }}
           className="flex flex-col items-start gap-8"
         >
-          <Badge variant="outline">Live on the EIP-8141 devnet · ETHGlobal Mumbai 2026</Badge>
+          <Badge variant="outline">Live on Daisugi, an EIP-8141 devnet</Badge>
           <h1 className="text-5xl leading-[1.02] font-semibold tracking-tight text-balance lg:text-7xl">
             Pay in dollars. <span className="font-serif font-normal italic">Signed for the post-quantum era.</span>
           </h1>
@@ -84,7 +84,7 @@ export function Hero() {
                     <ItemDescription className="font-mono text-xs">{g.rule}</ItemDescription>
                   </ItemContent>
                   <ItemActions>
-                    <Badge variant={g.admitted ? "success" : "destructive"}>{g.admitted ? "Admitted" : "Rejected"}</Badge>
+                    <Badge variant={g.admitted ? "success" : "destructive"}>{g.admitted ? g.yes : "Rejected"}</Badge>
                   </ItemActions>
                 </Item>
               ))}
@@ -100,7 +100,7 @@ export function Hero() {
 function ProofStrip() {
   const block = useBlockNumber()
   const stats = [
-    { label: "Latest devnet block", value: block !== null ? `#${block.toLocaleString()}` : "…", live: true },
+    { label: "Latest Daisugi block", value: block !== null ? `#${block.toLocaleString()}` : "…", live: true },
     { label: "Falcon check onchain", value: `${proof.falconGas.toLocaleString()} gas` },
     { label: "Network fee per payment", value: `≈ ${proof.feeUsdc} USDC` },
     { label: "ETH the sender spends", value: "0 wei" },

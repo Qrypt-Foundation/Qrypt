@@ -27,7 +27,7 @@ type Step =
 const STAGES: { key: OnboardStage; title: string }[] = [
   { key: "key", title: "Generating your Falcon key on this device" },
   { key: "register", title: "Registering the public key" },
-  { key: "deploy", title: "Deploying and staking your account, adding 100 test USDC" },
+  { key: "deploy", title: "Deploying your account and adding 100 test USDC" },
 ]
 
 function Onboarding() {
@@ -100,7 +100,7 @@ function Onboarding() {
           <Card>
             <CardHeader>
               <CardTitle>Qrypt is already set up</CardTitle>
-              <CardDescription>This browser already has an Qrypt wallet. Open it from the toolbar, or here.</CardDescription>
+              <CardDescription>This browser already has a Qrypt wallet. Open it from the toolbar, or here.</CardDescription>
             </CardHeader>
             <CardFooter>
               <Button className="w-full" onClick={() => openFullscreen()}>

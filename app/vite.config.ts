@@ -20,9 +20,12 @@ function devApi(): Plugin {
   return {
     name: "qrypt-dev-api",
     configureServer(server) {
-      const operatorKeyFile = resolve(ROOT, ".qpay/deployer.hex")
-      if (!process.env.ONBOARD_KEY && existsSync(operatorKeyFile)) {
-        process.env.ONBOARD_KEY = readFileSync(operatorKeyFile, "utf8").trim()
+      for (const [env, file] of [
+        ["ONBOARD_KEY", ".qpay/daisugi-onboard.key"],
+        ["SPONSOR_KEY", ".qpay/daisugi-sponsor.key"],
+      ]) {
+        const path = resolve(ROOT, file)
+        if (!process.env[env] && existsSync(path)) process.env[env] = readFileSync(path, "utf8").trim()
       }
       loadEnvFile(resolve(ROOT, ".env.local"))
       server.middlewares.use("/api", async (req, res, next) => {

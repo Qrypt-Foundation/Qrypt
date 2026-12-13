@@ -5,7 +5,7 @@ import { StressTests } from "@/components/inspector/stress-tests"
 import type { Scenario } from "@/lib/qpay"
 import type { Run } from "@/lib/run"
 
-export type InspectorTab = "mempools" | "frames" | "stress"
+export type InspectorTab = "gates" | "frames" | "stress"
 
 interface Props {
   run: Run | null
@@ -23,17 +23,17 @@ export function Inspector({ run, tab, onTab, busy, canRun, onStress }: Props) {
         <span className="font-mono text-xs tracking-widest text-muted-foreground uppercase">Under the hood</span>
         <h2 className="text-lg font-semibold tracking-tight">One EIP-8141 frame transaction</h2>
         <p className="text-sm text-muted-foreground">
-          No bundler, no relayer, no paymaster server. Validation is code running in VERIFY frames, and this is what the
-          network sees.
+          No bundler and no relayer. Your account checks its own Falcon signature in a VERIFY frame, a sponsor pays gas and
+          is repaid in USDC in the same transaction, and this is what the network sees.
         </p>
       </div>
       <Tabs value={tab} onValueChange={(v) => onTab(v as InspectorTab)}>
         <TabsList variant="line">
-          <TabsTrigger value="mempools">Mempools</TabsTrigger>
+          <TabsTrigger value="gates">Gates</TabsTrigger>
           <TabsTrigger value="frames">Frames and gas</TabsTrigger>
           <TabsTrigger value="stress">Stress tests</TabsTrigger>
         </TabsList>
-        <TabsContent value="mempools" className="pt-4">
+        <TabsContent value="gates" className="pt-4">
           <Gates run={run} />
         </TabsContent>
         <TabsContent value="frames" className="pt-4">

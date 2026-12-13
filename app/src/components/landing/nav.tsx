@@ -7,7 +7,7 @@ import { links } from "@/lib/site"
 const NAV = [
   { href: "#wallet", label: "Wallet" },
   { href: "#how", label: "How it works" },
-  { href: "#mempool", label: "Alt mempool" },
+  { href: "#mempool", label: "Mempool" },
   { href: "#security", label: "Security" },
   { href: "/dapp", label: "Dapp demo" },
 ]

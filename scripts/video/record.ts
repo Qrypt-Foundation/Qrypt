@@ -49,7 +49,7 @@ const hood = (page: Page) => page.locator('section[aria-label="Under the hood"]'
 /** Waits for a transaction's status card to show inclusion, or throws if it was dropped or reverted. */
 async function waitIncluded(page: Page, scope = page.locator("body"), timeoutMs = 240_000) {
   const included = scope.getByText(/Included in block \d+/).first();
-  const failed = scope.getByText(/Dropped without being included|Reverted onchain/).first();
+  const failed = scope.getByText(/Not included in time|Reverted in block|but a call reverted/).first();
   const outcome = await Promise.race([
     included.waitFor({ timeout: timeoutMs }).then(() => "included" as const),
     failed.waitFor({ timeout: timeoutMs }).then(() => "failed" as const),
@@ -74,7 +74,7 @@ async function main() {
     await record("1-landing", page, async (clip) => {
       await sleep(3500);
       clip.mark("hero");
-      const target = await page.getByText("Too heavy for the canonical mempool.").evaluate((el) => el.getBoundingClientRect().top + scrollY - 120);
+      const target = await page.getByText("Post-quantum,", { exact: false }).first().evaluate((el) => el.getBoundingClientRect().top + scrollY - 120);
       await scroll(page, target, 5000);
       clip.mark("gas bars");
       await sleep(6000);
@@ -123,10 +123,10 @@ async function main() {
     await hood(page).waitFor({ timeout: 15_000 });
   }
 
-  // 3. The core: one signed transaction, three mempools, a real block, zero ETH, then the frames.
+  // 3. The core: one signed transaction, the sponsor and mempool gates, a real block, zero ETH, then the frames.
   await scene("3-send", async () => {
     await page.locator("aside nav").getByRole("button", { name: "Send", exact: true }).click();
-    await hood(page).getByRole("tab", { name: "Mempools" }).click();
+    await hood(page).getByRole("tab", { name: "Gates" }).click();
     await sleep(1000);
     const clip = await record("3-send", page, async (clip) => {
       await sleep(1500);
@@ -137,8 +137,8 @@ async function main() {
       await sleep(3500);
       await click(page, page.getByRole("button", { name: "Sign and send" }));
       clip.mark("signed");
-      // The three mempool answers fill in within a few seconds.
-      await hood(page).getByText(/Admitted|Rejected/).first().waitFor({ timeout: 30_000 });
+      // The sponsor and mempool answers fill in within a few seconds.
+      await hood(page).getByText(/Admitted|Refused/).first().waitFor({ timeout: 30_000 });
       await sleep(4500);
       clip.mark("verdicts");
       const verdicts = await hood(page).locator("[data-slot=item], [data-slot=card]").allInnerTexts();
@@ -156,7 +156,7 @@ async function main() {
       await click(page, hood(page).getByRole("tab", { name: "Frames and gas" }));
       clip.mark("frames");
       await sleep(6500);
-      const link = page.locator('a[href*="explorer.altmempool.wtf/tx/"]').first();
+      const link = page.locator('a[href*="explorer.daisugi.fyi/tx/"]').first();
       sendTx = { explorer: (await link.getAttribute("href")) ?? undefined };
       clip.fact("explorer", sendTx.explorer ?? "");
     });
@@ -165,7 +165,7 @@ async function main() {
 
   // 4. Try to break it: a tampered signature is rejected at frame 0.
   await scene("4-tamper", async () => {
-    await hood(page).getByRole("tab", { name: "Mempools" }).click();
+    await hood(page).getByRole("tab", { name: "Gates" }).click();
     await sleep(800);
     await record("4-tamper", page, async (clip) => {
       await sleep(1200);
@@ -176,7 +176,7 @@ async function main() {
       clip.mark("tamper sent");
       await page.getByText(/BadFalconSignature/).first().waitFor({ timeout: 60_000 });
       await sleep(800);
-      await click(page, hood(page).getByRole("tab", { name: "Mempools" }));
+      await click(page, hood(page).getByRole("tab", { name: "Gates" }));
       clip.mark("rejected");
       await sleep(5500);
     });

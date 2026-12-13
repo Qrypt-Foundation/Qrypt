@@ -8,6 +8,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { createQryptPopupProvider, type Eip1193Provider } from "@/lib/connect/popup-provider"
+import { CHAIN_ID } from "@/lib/connect/protocol"
 import { NODE_RPC } from "@/lib/site"
 import { short, units } from "@/lib/format"
 
@@ -18,7 +19,7 @@ interface Deployment {
   tokens: { address: Address; symbol: string; decimals: number }[]
 }
 const deployments = import.meta.glob<Deployment>("../../../deployments/[0-9]*.json", { eager: true, import: "default" })
-const token = Object.values(deployments).find((d) => d.chainId === 1337)?.tokens.find((t) => t.symbol === "tEUR")
+const token = Object.values(deployments).find((d) => d.chainId === CHAIN_ID)?.tokens.find((t) => t.symbol === "tEUR")
 
 const publicClient = createPublicClient({ transport: http(NODE_RPC) })
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
@@ -119,7 +120,7 @@ export default function DappPage() {
         "",
         `URI: ${window.location.origin}`,
         "Version: 1",
-        "Chain ID: 1337",
+        `Chain ID: ${CHAIN_ID}`,
         `Nonce: ${crypto.randomUUID().slice(0, 8)}`,
         `Issued At: ${new Date().toISOString()}`,
       ].join("\n")

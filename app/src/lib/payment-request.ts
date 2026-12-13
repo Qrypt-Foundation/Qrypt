@@ -2,7 +2,7 @@ import { formatUnits, getAddress, isAddress, type Address } from "viem"
 
 /**
  * What a QR code or link asks you to pay. Accepts our pay links (https://<any host>/pay?to=…&amount=…&asset=…),
- * EIP-681 URIs (ethereum:0x…@1337?value=…, ethereum:<token>@1337/transfer?address=…&uint256=…), and bare addresses.
+ * EIP-681 URIs (ethereum:0x…@701563864?value=…, ethereum:<token>@701563864/transfer?address=…&uint256=…), and bare addresses.
  * `amount` is human units ("5", "0.25"); `asset` is a symbol or token address, absent meaning USDC.
  */
 export interface PaymentRequest {

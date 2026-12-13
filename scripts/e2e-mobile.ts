@@ -100,7 +100,7 @@ async function main() {
     // Let the sheet finish sliding in before the screenshot.
     await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== "running"));
     await shot(page, "phone-hood");
-    step("the under-the-hood sheet shows the last transaction's mempools and frames");
+    step("the under-the-hood sheet shows the last transaction's gates and frames");
 
     for (const [hash, title] of [["receive", "Receive"], ["scan", "Scan to pay"]]) {
       await page.goto(`${WALLET}/app#${hash}`);

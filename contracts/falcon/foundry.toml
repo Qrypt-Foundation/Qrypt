@@ -9,4 +9,4 @@ optimizer = true
 # layout is the first that compiles the fused NTT); high runs keep SWAR constants as PUSH32
 via_ir = true
 optimizer_runs = 1000000
-fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read", path = "./helpers" }, { access = "read-write", path = "../../deployments" }]
+fs_permissions = [{ access = "read", path = "./test/fixtures" }, { access = "read", path = "../out/QryptAccount.yul" }]

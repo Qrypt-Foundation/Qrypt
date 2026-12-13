@@ -1,5 +1,7 @@
 # Demo script (4 minutes, plus 3 minutes of Q&A)
 
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
+
 **Setup before going on stage:**
 - The sidecar and tunnel are running detached (see `docs/runbook.md`). The app is live at https://qrypt.money.
 - Browser tab 1: https://qrypt.money (the landing page). Click **Open app** once beforehand so an account exists, then go back.

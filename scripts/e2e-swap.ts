@@ -12,6 +12,7 @@ const step = (msg: string) => console.log(`- ${msg}`);
 const shot = (page: Page, name: string) => (SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : Promise.resolve());
 
 async function onboard(page: Page) {
+  if (process.env.QRYPT_SHARE) await page.goto(process.env.QRYPT_SHARE);
   await page.goto(`${WALLET}/app`);
   await page.locator("#vault-password").fill("swap-e2e-password", { timeout: 30_000 });
   await page.locator("#vault-confirm").fill("swap-e2e-password");

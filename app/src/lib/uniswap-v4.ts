@@ -13,7 +13,7 @@ import { encodeAbiParameters, encodeFunctionData, keccak256, parseAbi, zeroAddre
  * minHopPriceX36 to the single-hop struct too; @uniswap/v4-sdk's v4Planner.ts tracks these versions.
  */
 
-/** Canonical Permit2; the devnet has it predeployed at the usual address. */
+/** Canonical Permit2, replayed onto Daisugi from its mainnet CREATE2 deployment (scripts/deploy-uniswap.ts). */
 export const PERMIT2: Address = "0x000000000022D473030F116dDEE9F6B43aC78BA3"
 /** v4 represents native ETH as the zero address. */
 export const NATIVE: Address = zeroAddress

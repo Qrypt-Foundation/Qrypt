@@ -4,9 +4,9 @@ import {
   CoinsIcon,
   DownloadIcon,
   ExternalLinkIcon,
-  HardDriveDownloadIcon,
   PlugIcon,
   RefreshCwIcon,
+  RepeatIcon,
   type LucideIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,8 +18,8 @@ const FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: CoinsIcon, title: "Gas in USDC, always", body: "Every transaction repays its gas in USDC inside the same frame transaction. You never need to hold ETH." },
   { icon: PlugIcon, title: "A real browser wallet", body: "The Qrypt extension is a full wallet in your toolbar, with a fullscreen dashboard and a password-locked key (Touch ID where the browser supports it). Dapps find it through EIP-6963." },
   { icon: BadgeCheckIcon, title: "Sign in with Qrypt", body: "Messages and typed data are signed with Falcon-512. Dapps check them onchain through the account's ERC-1271." },
-  { icon: HardDriveDownloadIcon, title: "Back up and restore", body: "A password-encrypted key file. Restoring checks onchain that the key still controls the account." },
-  { icon: RefreshCwIcon, title: "Rotate or close", body: "Replace your Falcon key with a transaction the old key signs, or unstake and sweep everything in one transaction." },
+  { icon: RepeatIcon, title: "Swap on Uniswap v4", body: "USDC, tEUR and ETH through Uniswap v4 pools. Approve, Permit2 and the swap run as one atomic batch, so a price that moves past your minimum undoes all of it." },
+  { icon: RefreshCwIcon, title: "Back up, recover, rotate", body: "A password-encrypted key file, Face ID recovery where the browser supports it, and key rotation with a transaction the old key signs." },
 ]
 
 export function Features() {

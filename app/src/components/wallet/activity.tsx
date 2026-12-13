@@ -28,16 +28,15 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
-import { endpoints } from "@/lib/qpay"
 import { formatAsset, type TokenTransfer } from "@/lib/assets"
 import { PHASE_BADGE, type ActivityEntry } from "@/lib/run"
-import { NODE_RPC, explorerTx } from "@/lib/site"
+import { explorerTx } from "@/lib/site"
 import { ago, short } from "@/lib/format"
 
 interface Props {
   /** Just the list, for screens that already have their own heading. */
   bare?: boolean
-  /** Names for known contracts, e.g. the staking registry, keyed by lowercase address. */
+  /** Names for known addresses, e.g. the gas sponsor, keyed by lowercase address. */
   names?: Record<string, string>
   /** Attempts from this browser that never landed: rejections, drops, and ones still pending. */
   local: ActivityEntry[]
@@ -61,7 +60,7 @@ export function Activity({ bare, local, transfers, names = {} }: Props) {
   ) : (
     <ItemGroup>
       {unfinished.map((e) => (
-        <Item key={e.hash} size="sm" variant="outline">
+        <Item key={e.hash ?? e.at} size="sm" variant="outline">
           <ItemMedia variant="icon">
             <ShieldAlertIcon />
           </ItemMedia>
@@ -78,10 +77,6 @@ export function Activity({ bare, local, transfers, names = {} }: Props) {
       ))}
       {transfers?.slice(0, 15).map((t) => {
         const incoming = t.direction === "in"
-        const node =
-          local.find((e) => e.hash === t.hash)?.via === "stock"
-            ? endpoints.stockAltMempool
-            : NODE_RPC
         return (
           <Item
             key={`${t.hash}-${t.logIndex}`}
@@ -89,7 +84,7 @@ export function Activity({ bare, local, transfers, names = {} }: Props) {
             variant="outline"
             render={
               <a
-                href={explorerTx(t.hash, node ?? NODE_RPC)}
+                href={explorerTx(t.hash)}
                 target="_blank"
                 rel="noreferrer"
               />

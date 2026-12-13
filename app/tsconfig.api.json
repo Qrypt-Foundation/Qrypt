@@ -8,6 +8,8 @@
     "skipLibCheck": true,
     "moduleResolution": "nodenext",
     "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
     "moduleDetection": "force",
     "noEmit": true,
     "strict": true,

@@ -1,5 +1,7 @@
 # Why a 700k-gas VERIFY frame is a reasonable public-mempool citizen
 
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
+
 The alt-mempool team asked every project, after they lifted the devnet's validation gas limits, to:
 
 > explain why spending 10 million gas in verify frame is not going to be a problem for the mempool nodes and block builders who will need to run all of this before getting paid one cent, and why this is not violating CROPS … The point is to have *some* viable public mempool option for your validations, not to whitelist your contract on Alchemy.

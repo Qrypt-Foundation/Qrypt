@@ -1,185 +1,182 @@
 # Qrypt
 
-**The post-quantum wallet on EIP-8141. Falcon-512 signatures, gas paid in USDC, zero ETH, zero middlemen.**
+**A post-quantum Ethereum wallet on EIP-8141. Falcon-512 signatures, gas paid in USDC, zero ETH in the account.**
 
-Qrypt was called Q-Pay, then Eyrie, while we built it, so the contracts (`QPayAccount` and the rest) and the `@qpay/*` packages keep the first name. Its home is [qrypt.money](https://qrypt.money). **Demo video (3:53):** [qrypt-demo-final.mp4](https://github.com/yashj09/Qrypt/releases/download/demo-video/qrypt-demo-final.mp4).
+Qrypt is a smart-account wallet whose only key is Falcon-512. There is no ECDSA key in the account. A brand-new account that holds only test USDC can send a payment: a gas sponsor pays the gas in ETH and is repaid in USDC inside the same transaction. Its home is [qrypt.money](https://qrypt.money).
 
-Qrypt is a smart-account wallet whose only key is **Falcon-512**; there is no ECDSA key anywhere. Payments are its first job: a brand-new account that holds only USDC sends a payment. A permissionless paymaster pays the gas and takes it back **in USDC inside the same transaction**. There is no bundler, relayer or paymaster server: the validation rules are code running in VERIFY frames.
+It runs on [Daisugi](https://daisugi.fyi), a public EIP-8141 devnet run on Nethermind (chain id 701563864). Everything is test money. Nothing here touches mainnet, and the contracts are not audited.
 
-| | |
-|---|---|
-| **Canonical mempool** (EIP-8141) | **Rejects** it: the Falcon check costs about 0.7M gas, over the 100k validation cap, and the paymaster reads storage outside `tx.sender` |
-| **Alternative mempool** (ERC-8421) | **Admits** it, under the per-entity validation budget (BUDGET-010) we implemented in the sidecar: the staked account gets up to 1M, and the unstaked paymaster stays under 100k |
+Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages and some storage keys keep the first name.
 
-Built at ETHGlobal Mumbai 2026. It targets the Ethereum Foundation "Best use of the Frame Transaction Alternative Mempool" prize, whose brief names PQ-secure smart wallets and ERC-20 paymasters (Qrypt does both in one transaction), and Uniswap's "Build with Uniswap" (swaps on a Uniswap v4 we deployed on the devnet).
-
-![Qrypt: the Send screen with the under-the-hood inspector pinned beside it, showing each mempool's verdict, the block, 0 wei of ETH on gas and the fee in USDC](docs/media/app.png)
-
-![Qrypt landing page](docs/media/landing.png)
-
-## Proof it runs on the public devnet
+## Proof it runs
 
 | | |
 |---|---|
-| Transaction | `0x18bde9fdb212daad6c5f197d13e0e84d67766b92d56e5d4b4e399832b8ad9c3b`, included in **block 726** of the public alt-mempool devnet (chain 1337), status success |
-| Admitted by | our ERC-8421 sidecar with BUDGET-010: [fork branch](https://github.com/yashj09/mempool-workshop-sidecar/tree/budget-010), [upstream PR](https://github.com/forshtat/mempool-workshop-sidecar/pull/2) |
-| Rejected by the stock alt mempool | [explorer record on the official Gateway node](https://explorer.altmempool.wtf/tx/0x18bde9fdb212daad6c5f197d13e0e84d67766b92d56e5d4b4e399832b8ad9c3b?node=https%3A%2F%2Faltmempoolgateway.forshtat.com%2Frpc): `1050100 exceeds MAX_VERIFY_GAS 100000` ([screenshot](docs/media/explorer-stock-rejection.png)) |
-| Rejected by the canonical mempool | ethrex: `Frame transaction prefix gas budget (frames + sig cost) exceeds MAX_VERIFY_GAS` |
+| Transaction | [`0xb9b798075bb0f521d3dcf9e0acb58f3feaeb57c0b4e82f72b583f323b3b7492e`](https://explorer.daisugi.fyi/tx/0xb9b798075bb0f521d3dcf9e0acb58f3feaeb57c0b4e82f72b583f323b3b7492e) |
+| Block | 175117 on Daisugi |
+| Sender | a Falcon-512 account holding 0 ETH |
+| Frame 0, Falcon VERIFY | 367,038 gas |
+| Frame 1, sponsor VERIFY | 2,600 gas |
+| Frame 2, repay gas in USDC | 32,212 gas |
+| Frame 3, the payment | 24,912 gas |
+| Gas fee | 0.041 test USDC |
 
-Check the receipt yourself:
+The same send with a tampered signature is refused by the mempool ("validation prefix frame reverted").
+
+Read the receipt yourself:
 
 ```sh
-cast receipt 0x18bde9fdb212daad6c5f197d13e0e84d67766b92d56e5d4b4e399832b8ad9c3b --rpc-url https://altmempool.forshtat.com
+curl -s -X POST -H 'content-type: application/json' https://rpc.daisugi-devnet-0.ethpandaops.io \
+  --data '{"jsonrpc":"2.0","id":1,"method":"eth_getTransactionReceipt","params":["0xb9b798075bb0f521d3dcf9e0acb58f3feaeb57c0b4e82f72b583f323b3b7492e"]}'
 ```
 
-The devnet can be reset at any time. If it has been, `pnpm setup` and `pnpm send` reproduce the result in a few minutes; see [docs/runbook.md](docs/runbook.md).
+## How a payment works
 
-### Measured numbers
+Every wallet transaction is one EIP-8141 frame transaction. A payment has four frames:
 
-| What | Value |
-|---|---|
-| Frame 0, Falcon-512 VERIFY (account, staked) | 676k–724k gas, 6.8–7.2x the canonical 100k cap. The cost varies per signature |
-| Frame 1, paymaster VERIFY (unstaked) | 27,922 gas, inside the unstaked 100k budget |
-| Frame 2, repay gas in USDC | 25,012 gas |
-| Frame 3, the payment | 15,012 gas |
-| Whole transaction | about 821k gas |
-| Gas fee, paid in USDC | 0.0169 USDC at the devnet's suggested gas price (about 0.002 gwei) |
-| Falcon signing in the browser | 3–7 ms |
-| Sender's ETH before and after | 0, then 0 |
+| # | Mode | Runs as | What it does |
+|---|---|---|---|
+| 0 | VERIFY, scope EXECUTION | your account | Copies the signature hash and the 1,064-byte Falcon signature, checks them with the Falcon verifier contract, approves execution |
+| 1 | VERIFY, scope PAYMENT | the sponsor (a plain EOA) | The node checks the sponsor's secp256k1 co-signature and approves payment |
+| 2 | SENDER | your account | `usdc.transfer(sponsor, fee)`: the gas is repaid in USDC |
+| 3 | SENDER | your account | `usdc.transfer(recipient, amount)` |
+
+1. The browser builds the frames and signs the transaction's signature hash with Falcon-512. The signature goes in an ARBITRARY signature entry, whose bytes are left out of the hash.
+2. The wallet sends the signed transaction to `/api/sponsor`. The sponsor checks the frame shapes, that frame 2 repays at least its quote, that the sender runs the Qrypt account code, and that the sender holds the USDC. Only then does it add its secp256k1 signature at index 1.
+3. The wallet submits the transaction to Daisugi's public mempool. The node runs both VERIFY frames before it admits it.
+
+Any call works after frame 2: a token or ETH send, a dapp's `eth_sendTransaction`, a key rotation, a Uniswap swap. Each call is one more SENDER frame.
+
+The fee is `ceil(maxFee * usdcPerEth / 1e18)`, where `maxFee` is the most the transaction can cost in wei. The rate is 3,000 USDC per ETH.
+
+See [docs/architecture.md](docs/architecture.md) for the wire format, the contracts and the sponsor policy.
+
+## Trade-offs
+
+- **Not NIST Falcon signatures.** The lattice math is Falcon-512 (ZKNOX's NTT code), but hash-to-point uses keccak256 in counter mode instead of SHAKE256. SHAKE256 alone costs about 478k gas in the EVM, and Daisugi's mempool caps VERIFY gas at 500k. With keccak a verify costs about 297k gas. Signatures from a standard Falcon library won't verify. The wallet signs with `@noble/post-quantum`, patched to the same hash (`patches/`).
+- **The gas sponsor is a server we run.** It holds an ETH float and co-signs transactions that repay it. It can't move your funds: its signature only approves payment, and only your Falcon key approves execution. But if it's down, the app can't send, and it could refuse to sign. If a repayment fails anyway, the sponsor loses that transaction's gas.
+- **The sponsor charges the maximum fee.** Unused gas isn't refunded yet.
+- **The verifier is experimental and unaudited** (ZKNOX ETHFALCON, `012e080`).
+- **Onboarding is open.** Each new key gets a deployed account and 100 test USDC from our float, with no sybil check. That's fine for test funds.
+- **Daisugi is a devnet.** It can be reset. Upstream EIP-8141 has already moved on (PROOF frames), so a later devnet will need another port.
 
 ## The wallet
 
 | Feature | How |
 |---|---|
-| Send and receive any asset | USDC, ETH and any ERC-20 you add. Receive shows your address as a QR code. Activity is read from chain logs, including ETH through the devnet's EIP-7708 transfer logs |
-| Gas in USDC | Every transaction is `[Falcon VERIFY, paymaster VERIFY, repay USDC, ...your calls]`. The paymaster only checks the frame after it, so the calls can be anything |
-| Browser extension | A full wallet in the toolbar (Talisman-style): balance, assets, send, receive, activity, and a **Fullscreen** dashboard tab with under the hood, connected sites and settings. The Falcon key lives in an encrypted vault: password unlock, auto-lock after 15 idle minutes, Touch ID where the browser supports WebAuthn PRF. Dapps find it through EIP-6963 and approve in the extension's own window |
+| Send and receive | USDC, ETH and any ERC-20 you add. Receive shows your address as a QR code. Activity is read from chain logs, including ETH through EIP-7708 transfer logs |
+| Gas in USDC | Every transaction is `[Falcon VERIFY, sponsor VERIFY, repay USDC, ...your calls]` |
+| Browser extension | A full wallet in the toolbar: balance, assets, send, receive, activity, and a fullscreen dashboard with under the hood, connected sites and settings. The Falcon key lives in an encrypted vault: password unlock, auto-lock after 15 idle minutes, Touch ID where the browser supports WebAuthn PRF. Dapps find it through EIP-6963 and approve in the extension's own window |
 | Connect without installing | An EIP-1193 provider opens the web wallet's `/connect` page in a popup. Try both ways at [/dapp](https://qrypt.money/dapp) |
-| Sign in with Qrypt | `personal_sign` and `eth_signTypedData_v4` return a Falcon signature over the EIP-191/712 hash; the account's `isValidSignature` (ERC-1271) checks it onchain |
-| On your phone | Below 768 px, `/app` becomes a phone wallet: a dollar balance, Receive / Send / Swap / Scan tiles, a number-pad send, payment-request QR codes and pay links (`/pay?to=…&amount=…`), scan to pay with the camera or a photo, and an "Under the hood" sheet. It installs to the home screen as a PWA |
-| Face ID unlock and recovery | The web wallet's key sits in an encrypted vault, unlocked by Face ID / Touch ID (a passkey's WebAuthn PRF) or a password, and locks after 15 idle minutes. With Face ID, an encrypted copy is saved to our server, so a new phone recovers the account with one Face ID prompt. The server only holds ciphertext, and only the account's own Falcon key can write it |
+| Sign in with Qrypt | `personal_sign` and `eth_signTypedData_v4` return a Falcon signature over the EIP-191 or EIP-712 hash. The account's `isValidSignature` (ERC-1271) checks it onchain |
+| On your phone | Below 768 px, `/app` becomes a phone wallet: a dollar balance, Receive, Send, Swap and Scan tiles, a number-pad send, payment-request QR codes and pay links (`/pay?to=…&amount=…`), scan to pay, and an "Under the hood" sheet. It installs to the home screen as a PWA |
+| Face ID unlock and recovery | The web wallet's key sits in an encrypted vault, unlocked by Face ID or Touch ID (a passkey's WebAuthn PRF) or a password. With Face ID, an encrypted copy is saved to our server, so a new phone recovers the account with one prompt. The server only holds ciphertext, and only the account's own Falcon key can write it |
 | Payment notifications | Turn them on in Settings and a push arrives when USDC, a token or ETH comes in, even with Qrypt closed. On iPhone this needs the home-screen app |
-| Swap | Uniswap v4, deployed on the devnet by us. USDC, tEUR and ETH, with tEUR↔ETH routed through USDC. Approve, a one-block Permit2 allowance and the swap run as **one atomic, Falcon-signed transaction** with gas paid in USDC: if the price moves past your minimum, all of it is undone |
+| Swap | Uniswap v4, which we deployed on Daisugi. USDC, tEUR and ETH, with tEUR to ETH routed through USDC. Approve, a one-block Permit2 allowance and the swap run as one atomic, Falcon-signed transaction: if the price moves past your minimum, all of it is undone |
 | Back up and restore | A password-encrypted file (PBKDF2-SHA-256, 600k rounds, AES-GCM), made and read in the browser. Restore checks onchain that the key still controls the account |
-| Rotate the key | A transaction signed by the current key calls `rotateKey`, which only the account itself can call. The old key and old backups stop working |
-| Close the account | One transaction unlocks and withdraws the stake and sweeps every balance to an address you choose |
+| Rotate the key | A transaction signed by the current key calls `rotateKey`, which only the account itself can call. The address stays the same. The old key and old backups stop working |
+| Close the account | One transaction sweeps every balance to an address you choose |
 
-**Install the extension:** download [qrypt-extension.zip](https://qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". (From a clone: `pnpm --filter app build:extension`, then load `extension/dist`.) Onboarding opens by itself: create a wallet or import a backup file from the web wallet. It isn't in the Chrome Web Store.
+**Install the extension:** download [qrypt-extension.zip](https://qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. Onboarding opens by itself: create a wallet, or import a backup file from the web wallet. It isn't in the Chrome Web Store. The extension creates accounts and gets co-signatures from `https://www.qrypt.money/api`, so that site has to be reachable.
 
-## Uniswap v4 (partner prize)
+## Run it locally
 
-The devnet had no DEX, so we deployed Uniswap v4 from the official npm artifacts and built swaps into the wallet:
-
-- **Deployment:** [`scripts/deploy-uniswap.ts`](https://github.com/yashj09/Qrypt/blob/main/scripts/deploy-uniswap.ts#L83). It deploys PoolManager, PositionManager, Universal Router 2.1.0, V4Quoter and StateView, and uses the predeployed canonical Permit2. It then initializes and seeds the [two pools](https://github.com/yashj09/Qrypt/blob/main/scripts/deploy-uniswap.ts#L107) with `PositionManager.multicall` ([L161](https://github.com/yashj09/Qrypt/blob/main/scripts/deploy-uniswap.ts#L161)). Addresses are in [`deployments/1337.json`](deployments/1337.json) under `uniswap`.
-- **Encoding:** [`app/src/lib/uniswap-v4.ts`](https://github.com/yashj09/Qrypt/blob/main/app/src/lib/uniswap-v4.ts#L173) builds the `V4_SWAP` command (`SWAP_EXACT_IN_SINGLE` or `SWAP_EXACT_IN`, then `SETTLE_ALL`, `TAKE_ALL`), the router 2.1.0 struct layouts, pool keys and price math.
-- **Routing, quoting, calls:**
-  - [`findRoute`](https://github.com/yashj09/Qrypt/blob/main/app/src/lib/swap.ts#L28) picks a direct pool, or two hops through USDC;
-  - [`quote`](https://github.com/yashj09/Qrypt/blob/main/app/src/lib/swap.ts#L65) asks V4Quoter, and measures price impact against `StateView.getSlot0`;
-  - [`swapCalls`](https://github.com/yashj09/Qrypt/blob/main/app/src/lib/swap.ts#L111) builds approve → `Permit2.approve(router, amount, 0)` → `execute`.
-- **One atomic transaction:** [`packages/frametx/src/qpay.ts`](https://github.com/yashj09/Qrypt/blob/main/packages/frametx/src/qpay.ts#L119) sets EIP-8141's ATOMIC_BATCH flag on the calls. `pnpm check:atomic` proves on the devnet that a revert undoes the earlier approvals.
-- **Wallet:** [`actions.swap`](https://github.com/yashj09/Qrypt/blob/main/app/src/hooks/use-wallet.ts#L222) re-quotes before signing. The UI ([`swap-panel.tsx`](https://github.com/yashj09/Qrypt/blob/main/app/src/components/swap/swap-panel.tsx)) shows the minimum received, price impact (5% and above needs a confirmation), slippage, the fee in USDC and the route. It's on desktop, phone and the extension.
-- **Feedback:** [`FEEDBACK.md`](FEEDBACK.md).
+Requirements: Node 24, pnpm, Foundry.
 
 ```sh
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm swap USDC tEUR 10      # CLI swap from the demo account
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm swap tEUR ETH 5        # two hops through USDC
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm swap USDC tEUR 1 --min-out-too-high   # reverts; only the fee is paid
-```
-
-## Live demo for judges
-
-**https://qrypt.money** is the landing page. **https://qrypt.money/app** creates your own post-quantum account in your browser and sends USDC with 0 ETH. Open `/app` on a phone for the phone wallet, and add it to the home screen for notifications. **https://qrypt.money/dapp** is a demo third-party dapp: connect, sign in (verified onchain by ERC-1271) and claim test euros through Qrypt. The Falcon key never leaves your device. Our BUDGET-010 sidecar runs on the presenter's laptop behind a tunnel. If it's offline, the organisers' hosted alt mempool still carries the transaction.
-
-**Is a 700k-gas VERIFY frame fair to mempool nodes and builders?** Yes, with measured numbers, and without breaking CROPS: see [docs/mempool-safety.md](docs/mempool-safety.md).
-
-## How it works
-
-See [docs/architecture.md](docs/architecture.md) for the full picture. In short:
-
-1. The app builds the frames: the account's VERIFY (Falcon), the paymaster's VERIFY (USDC repayment check), a SENDER `usdc.transfer(paymaster, fee)`, then one SENDER frame per call. A payment is one call, `usdc.transfer(recipient, amount)`; a dapp's `eth_sendTransaction` is one call to whatever it asked for.
-2. It signs the frame transaction's signature hash with Falcon-512 in the browser, and puts the 1064-byte signature in an ARBITRARY signature entry. That entry is left out of the hash.
-3. `QPayAccount` reads the hash (`TXPARAM`) and the signature (`SIGDATACOPY`) inside its VERIFY frame, checks them with the ZKNOX falcon8 verifier, and approves execution.
-4. `UsdcPaymaster` introspects the next frame (`FRAMEDATALOAD`), checks the fee against `TXPARAM.MAX_COST` and checks the sender's USDC balance, then approves payment.
-
-## Run it
-
-Requirements: Node 24, pnpm, Foundry, bun (for the sidecar).
-
-```sh
-pnpm install
+pnpm install                     # also applies the noble Falcon patch in patches/
 pnpm build:contracts && (cd contracts/falcon && forge build)
 
-# deploy to the public alt-mempool devnet (chain 1337)
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm setup
+pnpm setup                       # deploy verifier, key converter, MockUSDC, tEUR and a demo account; fund the sponsor and onboard keys
+pnpm deploy:uniswap              # Permit2, Uniswap v4, and the USDC/tEUR and ETH/USDC pools
+pnpm app                         # the site on http://localhost:5180, with /api served by Vite
 
-# run the ERC-8421 sidecar with our BUDGET-010 patch against that node
-git clone -b budget-010 https://github.com/yashj09/mempool-workshop-sidecar ../sidecar && (cd ../sidecar && bun install && bun run build)
-QPAY_NODE_RPC=https://altmempool.forshtat.com SIDECAR_DIR=../sidecar ./devnet/sidecar.sh
-
-# end to end from the CLI
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm send 0xRecipient 5
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm send 0xRecipient 5 --tamper   # rejected at VERIFY
-
-# the demo app
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm app
-
-# after changing QPayAccount: redeploy only the factory layer (factory, tEUR, demo account)
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm deploy:account
-
-# deploy Uniswap v4 and seed the USDC/tEUR and ETH/USDC pools (idempotent)
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm deploy:uniswap
-
-# rebuild the extension zip the landing page serves
-pnpm pack:extension
+pnpm send 0xRecipient 5          # CLI payment from the demo account
+pnpm send 0xRecipient 5 --tamper # refused at VERIFY
+pnpm swap USDC tEUR 10           # CLI swap; also: pnpm swap tEUR ETH 5, pnpm swap USDC tEUR 1 --min-out-too-high
 ```
 
-`devnet/up.sh` starts a local ethrex and Lighthouse devnet through Kurtosis, as an alternative to the public one.
+All of these talk to Daisugi. `pnpm setup` and `pnpm deploy:uniswap` are idempotent: every contract is CREATE2-deployed, so a rerun skips what exists. They need a funded deployer key; see [docs/runbook.md](docs/runbook.md).
+
+Keys live in `.qpay/`, which is never committed. They are disposable testnet keys: the deployer, the sponsor, the onboard operator and the demo account's Falcon seed.
+
+### Environment
+
+| Variable | Where | What |
+|---|---|---|
+| `ONBOARD_KEY` | server | The EOA that deploys new accounts and mints their test USDC (`/api/onboard`) |
+| `SPONSOR_KEY` | server | The gas sponsor's EOA (`/api/sponsor`). Its address must equal `sponsor` in `deployments/701563864.json` |
+| `QPAY_NODE_RPC` | server and scripts, optional | Node RPC. Default `https://rpc.daisugi-devnet-0.ethpandaops.io` |
+| `VITE_NODE_RPC` | browser build, optional | Node RPC for the browser. Default `https://daisugi.fyi/rpc` |
+| `QPAY_DEPLOYER_KEY` | scripts, optional | Deployer key, instead of `.qpay/daisugi-deployer.key` |
+| `BLOB_READ_WRITE_TOKEN` | server | Vercel Blob store for Face ID recovery and push subscriptions |
+
+In dev, `vite.config.ts` loads `ONBOARD_KEY` and `SPONSOR_KEY` from `.qpay/daisugi-onboard.key` and `.qpay/daisugi-sponsor.key` if they aren't set, then reads `.env.local`.
+
+The browser and the server use different RPCs on purpose. The ethpandaops endpoint returns the node's own rejection reasons but sends no CORS headers, so the browser uses `daisugi.fyi/rpc`, which allows any origin.
 
 ## Tests
 
 ```sh
-cd contracts/falcon && forge test   # noble Falcon signatures verify; tampering is rejected
-pnpm test:contracts                  # account v2: receive ETH, rotateKey only from itself, ERC-1271
-pnpm test:web                       # the web wallet: onboard and send
-pnpm test:passkey                    # Face ID (Chromium's virtual WebAuthn authenticator with PRF): create, lock, unlock,
-                                     # send, wipe and recover, rotate then recover again, forged recovery upload refused
-pnpm test:mobile                     # iPhone 15 profile: installable PWA, keypad send, pay link, scan a QR, shortcuts
-pnpm test:push                       # one phone turns on notifications, another pays it, the push watcher delivers
-                                     # "Received 1.00 USDC" through the real push service
-pnpm test:pay-request                # pay link / EIP-681 / address parsing
-pnpm test:swap                       # Uniswap v4: USDC -> tEUR and tEUR -> ETH (two hops) in the wallet, phone review
-pnpm test:swap-encoding              # v4 price math, pool keys, router calldata round-trips
-pnpm check:atomic                    # EIP-8141 atomic batch: a revert undoes the earlier calls (on the devnet)
-pnpm test:extension                  # needs `pnpm app` running (for /dapp): Playwright Chromium loads extension/dist,
-                                     # onboards with a password, locks/unlocks, sends from the popup, connects a dapp
-                                     # (EIP-6963), signs in (ERC-1271), claims tEUR, rotates, backs up, imports, sends
+pnpm build:contracts && (cd contracts/falcon && forge test)   # 6 tests: wallet signatures verify, tampering is
+                                                              # rejected, verify gas, account storage, ERC-1271,
+                                                              # rotateKey and setVerifier only from the account, ETH in
+pnpm check:api           # onboard a fresh key through api/onboard (twice, idempotent), pay through api/sponsor,
+                         # and see the sponsor refuse an underpayment
+pnpm send 0xRecipient 1 --tamper
+pnpm check:atomic        # ATOMIC_BATCH: a revert undoes the earlier calls, and without the flag it doesn't
+pnpm swap USDC tEUR 10   # and the other pairs, plus --min-out-too-high
+pnpm test:swap-encoding  # v4 price math, pool keys, router calldata
+pnpm test:pay-request    # pay link, EIP-681 and address parsing
 ```
 
-## Trade-offs and limits
+The Playwright suites need `pnpm app` running:
 
-- The Falcon verifier is ZKNOX's experimental, unaudited `falcon_core8` (ETHFALCON `012e080`), behind our adapter. It costs 590k–640k gas per verify.
-- The account stakes 0.02 ETH, which is refundable, so its expensive validation gets the staked budget. Its spendable ETH is 0.
-- Onboarding is open: each new key gets a sponsored account (0.02 ETH of stake and 100 test USDC from our float). That's fine on a devnet; a production version would need sybil protection or a paid onboarding path.
-- The paymaster charges on the transaction's maximum cost, not on gas actually used. A post-op refund frame would fix this.
-- The sidecar rule is a patch on the workshop sidecar. ERC-8421 BUDGET-010 is still a draft, and its numbers may change.
-- The Falcon key lives in the browser, encrypted. Face ID recovery depends on our Blob store and on the passkey surviving in iCloud Keychain; the backup file covers both. Someone who takes over your iCloud account could recover the key, the same trade-off as Coinbase Smart Wallet; password-only mode avoids it. There are no guardians or social recovery.
-- Face ID needs passkeys bound to `qrypt.money`, so it's offered there and on localhost only. Other hosts get the password vault.
-- Payment notifications come from a watcher on the presenter's laptop, like the sidecar. If it's off, no pushes arrive; nothing else breaks.
-- The extension is loaded unpacked. It fetches `/api/config` and `/api/onboard` from the hosted site, so creating an account needs that site reachable; signing and sending don't.
-- The web wallet and the extension hold separate keys. An account moves between them only through a backup file.
-- The fee bound adds 2% over our model of `max_cost`, because the chain's accounting has terms we don't model exactly. That's about 0.0003 USDC per transaction.
+```sh
+pnpm test:web        # onboard and send in /app, then a tampered signature and an underpaid fee, both refused
+pnpm test:swap       # swaps in the wallet, including two hops
+pnpm test:mobile     # iPhone profile: installable PWA, keypad send, pay link, scan a QR
+pnpm test:passkey    # Face ID with a virtual authenticator: create, lock, unlock, send, wipe and recover, rotate
+pnpm test:push       # one wallet turns on notifications, another pays it, the push watcher delivers it
+pnpm test:extension  # loads extension/dist (build it first): onboard, lock and unlock, send, connect a dapp, sign in, claim tEUR
+```
+
+All of these passed on Daisugi after the port.
+
+## Repo map
+
+| Path | What |
+|---|---|
+| `app/` | The site: landing page, `/app` wallet, `/connect`, `/dapp`, `/pay` |
+| `app/api/` | Vercel functions: `onboard`, `sponsor`, `recovery`, `push` |
+| `extension/` | MV3 extension shell. Its pages are built from `app/src` into `extension/dist` |
+| `packages/frametx/` | Frame transaction encoding, the wallet transaction builder, the sponsor policy, EOA transactions, CREATE2 accounts |
+| `packages/falcon/` | Falcon-512 signer on `@noble/post-quantum` |
+| `contracts/src/` | `QryptAccount.yul`, `MockUSDC`, `MockToken` (tEUR) |
+| `contracts/falcon/` | `QryptFalconVerifier`, `FalconKeyConverter`, forge tests |
+| `patches/` | The keccak hash-to-point patch for `@noble/post-quantum` |
+| `scripts/` | Deploy, CLI send and swap, API and atomic-batch checks, Playwright suites, push watcher |
+| `deployments/701563864.json` | Live Daisugi addresses, bundled into the app and the API |
+| `spikes/daisugi/` | The throwaway spike that proved Falcon fits Daisugi's mempool |
+| `.audit/daisugi-port.tsv` | Decision trail of the Daisugi port, with evidence |
+
+## History
+
+Qrypt started at ETHGlobal Mumbai 2026 on an ethrex EIP-8141 devnet (chain 1337), with a USDC paymaster contract, a staking registry, an account factory and an ERC-8421 alt-mempool sidecar rule. It targeted the EF alt-mempool prize and Uniswap's "Build with Uniswap" prize. The hackathon demo video (3:53) is [qrypt-demo-final.mp4](https://github.com/yashj09/Qrypt/releases/download/demo-video/qrypt-demo-final.mp4).
+
+That devnet is gone, and the stack now runs on Daisugi. These are kept as history and describe the old design: `devnet/`, `sidecar/`, [docs/mempool-safety.md](docs/mempool-safety.md), [docs/submission.md](docs/submission.md), [docs/hackathon-checklist.md](docs/hackathon-checklist.md), [docs/plan.md](docs/plan.md), [docs/progress.md](docs/progress.md), [docs/demo.md](docs/demo.md), [docs/video.md](docs/video.md) and [FEEDBACK.md](FEEDBACK.md). Why each piece changed is in [docs/decisions.md](docs/decisions.md).
 
 ## Built on
 
-ethrex `eip8141-tracer` (devnet), forshtat/mempool-workshop-sidecar (ERC-8421 sidecar), `@forshtat/hegota-support` (frame opcodes from Solidity), ZKNoxHQ/ETHFALCON (Falcon verifier), `@noble/post-quantum` (Falcon signer), Uniswap v4 (`@uniswap/v4-core`, `v4-periphery`, `universal-router` artifacts), viem, Foundry, Vite, React, shadcn/ui.
+Nethermind's EIP-8141 build (Daisugi), ZKNoxHQ/ETHFALCON (Falcon NTT verifier), `@noble/post-quantum` (Falcon signer, patched), Uniswap v4 (`@uniswap/v4-core`, `v4-periphery`, `universal-router` artifacts), viem, Foundry, Vite, React, shadcn/ui.
 
 ## AI usage
 
 Built with Claude Code (Anthropic) as the coding agent, directed by the author:
 
-- **Research and planning.** Claude Code gathered the protocol, tooling and prize research. `docs/plan.md` and `docs/decisions.md` record the plan and the decisions, and every major decision was approved by the author.
-- **Code.** Claude Code wrote most of the code in `contracts/`, `packages/`, `scripts/`, `app/` and `sidecar/budget-010.patch`. The author reviewed it, ran it and decided how it should work.
-- **Spike.** A Claude Code subagent ran the Falcon round-trip spike, whose results became `contracts/falcon/` and `packages/falcon/`.
+- **Research and planning.** Claude Code gathered the protocol, tooling and prize research. `docs/decisions.md` records the decisions, and the author approved every major one.
+- **Code.** Claude Code wrote most of the code in `contracts/`, `packages/`, `scripts/` and `app/`. The author reviewed it, ran it and decided how it should work.
+- **Spikes.** Claude Code subagents ran the Falcon round-trip spike (now `contracts/falcon/` and `packages/falcon/`) and the Daisugi spike (`spikes/daisugi/`).
 - **Commits.** Each commit carries a `Co-Authored-By: Claude` trailer.
 
 ## License

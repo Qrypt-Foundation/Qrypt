@@ -19,7 +19,6 @@ import {
 } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { Badge } from "@/components/ui/badge"
-import { endpoints } from "@/lib/qpay"
 import { PHASE_BADGE, runPhase, type Run, type RunPhase } from "@/lib/run"
 import { formatAsset } from "@/lib/assets"
 import { explorerTx } from "@/lib/site"
@@ -31,7 +30,8 @@ function steps(
   run: Run,
   phase: RunPhase
 ): { title: string; state: StepState }[] {
-  const admitted = phase === "pending" || phase === "included"
+  const sponsored = run.gates.sponsor?.ok === true
+  const admitted = run.gates.mempool?.ok === true
   return [
     {
       title: `Signed with Falcon in ${run.signMs.toFixed(0)} ms`,
@@ -39,28 +39,30 @@ function steps(
     },
     {
       title:
-        phase === "rejected"
-          ? "Rejected by every mempool, nothing charged"
-          : "Admitted by the alt mempool",
+        run.gates.sponsor?.ok === false
+          ? "The gas sponsor refused, nothing charged"
+          : run.gates.mempool?.ok === false
+            ? "Refused by the mempool, nothing charged"
+            : sponsored && admitted
+              ? "Gas sponsored and admitted to the mempool"
+              : sponsored
+                ? "Gas sponsored, sending to the mempool"
+                : "Asking the gas sponsor",
       state:
-        phase === "rejected"
-          ? "failed"
-          : admitted || phase === "reverted" || phase === "dropped"
-            ? "done"
-            : "active",
+        phase === "rejected" ? "failed" : admitted ? "done" : "active",
     },
     {
       title: run.included
-        ? `Included in block ${run.included.block}`
-        : phase === "reverted"
+        ? phase === "reverted"
           ? run.atomic
-            ? "Reverted onchain: the whole batch was undone. Only the gas fee was paid"
-            : "Reverted onchain"
-          : phase === "rejected"
-            ? "Never reached a block"
-            : phase === "dropped"
-              ? "Dropped without being included. Nothing was charged; send it again"
-              : "Included in a block",
+            ? `Reverted in block ${run.included.block}: the whole batch was undone. Only the gas fee was paid`
+            : `Included in block ${run.included.block}, but a call reverted`
+          : `Included in block ${run.included.block}`
+        : phase === "rejected"
+          ? "Never reached a block"
+          : phase === "dropped"
+            ? "Not included in time. Nothing was charged; send it again"
+            : "Included in a block",
       state:
         phase === "included"
           ? "done"
@@ -76,15 +78,13 @@ function steps(
 /** `onHood` adds a link to the full mempool and frame view. */
 export function TransferStatus({ run, onHood }: { run: Run; onHood?: () => void }) {
   const phase = runPhase(run)
-  const node =
-    (run.via === "stock" && endpoints.stockAltMempool) || endpoints.altMempool
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
       <Card>
         <CardHeader>
           <CardTitle>{run.title}</CardTitle>
           <CardDescription className="font-mono">
-            {short(run.hash, 8)}
+            {run.hash ? short(run.hash, 8) : "not submitted"}
           </CardDescription>
           <CardAction>
             <Badge variant={PHASE_BADGE[phase].variant}>
@@ -141,7 +141,7 @@ export function TransferStatus({ run, onHood }: { run: Run; onHood?: () => void 
               )}
               <Receipt
                 label="Fee"
-                value={`${usdcAmount(run.delta.paymaster)} USDC`}
+                value={`${usdcAmount(run.delta.sponsor)} USDC`}
               />
               <Receipt
                 label="ETH on gas"
@@ -154,7 +154,7 @@ export function TransferStatus({ run, onHood }: { run: Run; onHood?: () => void 
               nativeButton={false}
               render={
                 <a
-                  href={explorerTx(run.hash, node)}
+                  href={explorerTx(run.hash!)}
                   target="_blank"
                   rel="noreferrer"
                 />

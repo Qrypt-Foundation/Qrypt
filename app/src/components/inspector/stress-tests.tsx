@@ -10,14 +10,14 @@ const TESTS: { scenario: Exclude<Scenario, "send">; title: string; icon: LucideI
     title: "Tamper with the signature",
     icon: ShieldAlertIcon,
     expect:
-      "Flips one bit of the Falcon signature after signing. Frame 0 reverts with BadFalconSignature before approving, so every mempool rejects it and nobody pays.",
+      "Flips one bit of the Falcon signature after signing. The sponsor still co-signs (it checks the fee, not your key), but frame 0 reverts before approving, so the mempool refuses it and nobody pays.",
   },
   {
     scenario: "underpay",
     title: "Underpay the gas fee",
     icon: CoinsIcon,
     expect:
-      "The repay frame offers a tenth of the quote. The paymaster's VERIFY frame reverts with FeeTooLow before approving payment.",
+      "The repay frame offers a tenth of the quote. The sponsor refuses to co-sign, so without a payer the transaction can't even be submitted.",
   },
 ]
 

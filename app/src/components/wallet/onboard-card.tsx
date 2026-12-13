@@ -21,7 +21,7 @@ const STAGES: { key: OnboardStage; title: string; detail: string }[] = [
   {
     key: "deploy",
     title: "Deploy your account",
-    detail: "A factory deploys an account that accepts only this key, stakes it, and adds 100 test USDC.",
+    detail: "We deploy an account that accepts only this key, at an address fixed by the key, and add 100 test USDC.",
   },
 ]
 

@@ -1,49 +1,25 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import {
-  createPublicClient,
-  createWalletClient,
-  defineChain,
-  http,
-  type Abi,
-  type Address,
-  type Hex,
-  type PublicClient,
-} from "viem";
-import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { parseEther } from "viem";
-import { ROOT, STATE_DIR, endpoints, sharedFunderKey } from "./config.ts";
+import { createPublicClient, encodeDeployData, http, keccak256, toBytes, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
+import { Mode, create2Address, create2Frame, frame, sendEoaTx, type Frame } from "@qpay/frametx";
+import { NODE_RPC, ROOT, STATE_DIR } from "./config.ts";
 
-/** Our own deployer key in `.qpay/`, so we never race other teams on the shared genesis key's nonce. */
-function deployerKey(): Hex {
-  if (process.env.QPAY_DEPLOYER_KEY) return process.env.QPAY_DEPLOYER_KEY as Hex;
+/** A key in `.qpay/daisugi-<name>.key`, created on first use. Testnet only; never committed. */
+export function stateKey(name: string): Hex {
   mkdirSync(STATE_DIR, { recursive: true });
-  const path = resolve(STATE_DIR, "deployer.hex");
-  if (!existsSync(path)) writeFileSync(path, generatePrivateKey());
+  const path = resolve(STATE_DIR, `daisugi-${name}.key`);
+  if (!existsSync(path)) writeFileSync(path, generatePrivateKey(), { mode: 0o600 });
   return readFileSync(path, "utf8").trim() as Hex;
 }
 
-const DEPLOYER_FLOAT = parseEther("20");
-
 export async function connect() {
-  const probe = createPublicClient({ transport: http(endpoints.node) });
-  const id = await probe.getChainId();
-  const chain = defineChain({
-    id,
-    name: `qpay-devnet-${id}`,
-    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-    rpcUrls: { default: { http: [endpoints.node] } },
-  });
-  const account = privateKeyToAccount(deployerKey());
-  const publicClient = createPublicClient({ chain, transport: http(endpoints.node) }) as PublicClient;
-  const wallet = createWalletClient({ chain, account, transport: http(endpoints.node) });
-  if ((await publicClient.getBalance({ address: account.address })) < DEPLOYER_FLOAT / 2n) {
-    const funder = createWalletClient({ chain, account: privateKeyToAccount(sharedFunderKey), transport: http(endpoints.node) });
-    const hash = await funder.sendTransaction({ to: account.address, value: DEPLOYER_FLOAT, gas: 250_000n });
-    await publicClient.waitForTransactionReceipt({ hash });
-  }
-  return { chain, publicClient, wallet, deployer: account };
+  const client = createPublicClient({ transport: http(NODE_RPC) }) as PublicClient;
+  const chainId = BigInt(await client.getChainId());
+  const deployerKey = (process.env.QPAY_DEPLOYER_KEY as Hex | undefined) ?? stateKey("deployer");
+  return { chainId, rpc: NODE_RPC, client, deployerKey, deployer: privateKeyToAddress(deployerKey) };
 }
+export type Ctx = Awaited<ReturnType<typeof connect>>;
 
 export interface Artifact {
   abi: Abi;
@@ -51,27 +27,36 @@ export interface Artifact {
 }
 
 /** Reads a Foundry artifact from `contracts/out` or `contracts/falcon/out`. */
-export function artifact(project: "contracts" | "contracts/falcon", name: string): Artifact {
-  const json = JSON.parse(readFileSync(resolve(ROOT, project, "out", `${name}.sol`, `${name}.json`), "utf8"));
+export function artifact(project: "contracts" | "contracts/falcon", name: string, source = `${name}.sol`): Artifact {
+  const json = JSON.parse(readFileSync(resolve(ROOT, project, "out", source, `${name}.json`), "utf8"));
   return { abi: json.abi, bytecode: json.bytecode.object };
 }
 
-/** Deploys and waits; ethrex charges state gas for new code, so gas is estimated with headroom. */
-export async function deploy(
-  ctx: Awaited<ReturnType<typeof connect>>,
-  art: Artifact,
-  args: unknown[] = [],
-  value = 0n,
-): Promise<Address> {
-  const hash = await ctx.wallet.deployContract({ abi: art.abi, bytecode: art.bytecode, args, value });
-  const receipt = await ctx.publicClient.waitForTransactionReceipt({ hash });
-  if (receipt.status !== "success" || !receipt.contractAddress) throw new Error(`deploy reverted: ${hash}`);
-  return receipt.contractAddress;
+export const SALT = keccak256(toBytes("qrypt/daisugi/v1"));
+
+/** Sends the deployer's own frame transaction and fails loudly if any SENDER frame reverted. */
+export async function send(ctx: Ctx, calls: Omit<Frame, "mode">[], what: string) {
+  const { hash, receipt } = await sendEoaTx(ctx.rpc, ctx.chainId, ctx.deployerKey, calls);
+  const failed = (receipt.frameReceipts ?? []).findIndex((f) => f.status !== "0x1");
+  if (receipt.status !== "0x1" || failed >= 0) throw new Error(`${what} failed in frame ${failed} (${hash})`);
+  return receipt;
 }
 
-export async function deployRaw(ctx: Awaited<ReturnType<typeof connect>>, initCode: Hex): Promise<Address> {
-  const hash = await ctx.wallet.sendTransaction({ data: initCode, to: null });
-  const receipt = await ctx.publicClient.waitForTransactionReceipt({ hash });
-  if (receipt.status !== "success" || !receipt.contractAddress) throw new Error(`raw deploy reverted: ${hash}`);
-  return receipt.contractAddress;
+/** CREATE2-deploys `art` with `args` unless the address already holds code. Idempotent across reruns. */
+export async function deploy(ctx: Ctx, art: Artifact, args: unknown[] = [], salt = SALT): Promise<Address> {
+  const initcode = art.abi.some((x) => x.type === "constructor") ? encodeDeployData({ abi: art.abi, bytecode: art.bytecode, args }) : art.bytecode;
+  return deployInitcode(ctx, initcode, salt);
 }
+
+export async function deployInitcode(ctx: Ctx, initcode: Hex, salt = SALT): Promise<Address> {
+  const address = create2Address(salt, initcode);
+  if ((await ctx.client.getCode({ address }))?.length) return address;
+  await send(ctx, [create2Frame(salt, initcode)], `deploy ${address}`);
+  if (!(await ctx.client.getCode({ address }))?.length) throw new Error(`no code at ${address} after deploy`);
+  return address;
+}
+
+export const callFrame = (to: Address, data: Hex, value = 0n, execution = 300_000n) => {
+  const { mode: _m, ...f } = frame(Mode.SENDER, { target: to, data, value, execution });
+  return f;
+};

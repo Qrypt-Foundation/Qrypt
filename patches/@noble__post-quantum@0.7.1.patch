@@ -1,0 +1,61 @@
+diff --git a/falcon.js b/falcon.js
+index 7d5d78356c23bea0729cf432eb90e5a4b12d2858..b002231956615df5a4347c53600b36c8d6fa66f9 100644
+--- a/falcon.js
++++ b/falcon.js
+@@ -9,7 +9,7 @@ import { chacha20 } from '@noble/ciphers/chacha.js';
+ import { FFTCore } from '@noble/curves/abstract/fft.js';
+ import { invert } from '@noble/curves/abstract/modular.js';
+ import { bytesToNumberLE, numberToHexUnpadded } from '@noble/curves/utils.js';
+-import { shake256 } from '@noble/hashes/sha3.js';
++import { shake256, keccak_256 } from '@noble/hashes/sha3.js';
+ import { abytes, bytesToHex, createView, hexToBytes, randomBytes, swap32IfBE, u32, u8, } from '@noble/hashes/utils.js';
+ import { genCrystals } from "./_crystals.js";
+ import { baswap64If, cleanBytes, copyBytes, getMask, splitCoder, validateSigOpts, validateVerOpts, SIG_OPT_KEYS, } from "./utils.js";
+@@ -1755,31 +1755,25 @@ function genFalcon(opts) {
+         cleanBytes(t1, t2, tt);
+         return G;
+     }
++    // Qrypt: keccak256 in counter mode instead of SHAKE256, matching the on-chain verifier (ZKNOX hashToPointEVM).
++    // SHAKE256 alone costs ~478k gas in the EVM; this keeps verification under Daisugi's 500k VERIFY cap. Not NIST FN-DSA.
+     function HashToPoint(nonce, msg) {
+-        // Algorithm 3: HashToPoint(str, q, n)
+-        // (Page 31)
+-        // Require: A string str, a modulus q ≤ 2¹⁶, a degree n ∈ N*
+-        // Ensure: An polynomial c = Σᵢ cᵢxⁱ in Zq[x]
+-        // 1: k ← ⌈2¹⁶/q⌉
+-        // 2: ctx ← SHAKE-256-Init()
+-        // 3: SHAKE-256-Inject(ctx, str)
+-        // 4: i ← 0
+-        // 5: while i < n do
+-        // 6:     t ← SHAKE-256-Extract(ctx, 16)
+-        // 7:     if t < kq then
+-        // 8:         cᵢ ← t mod q
+-        // 9:         i ← i + 1
+-        // 10: return c
+-        const h = shake256.create().update(nonce).update(msg); // 3: SHAKE-256-Inject(ctx, str)
++        const seed = new Uint8Array(nonce.length + msg.length);
++        seed.set(nonce, 0);
++        seed.set(msg, nonce.length);
++        const ext = new Uint8Array(40);
++        ext.set(keccak_256(seed), 0);
++        const view = new DataView(ext.buffer);
+         const c = new Uint16Array(N);
+-        // Round-3 Falcon keeps 16-bit draws only in 0..61444, i.e. below 61445 = 5*q, the largest
+-        // 16-bit multiple of q below 2^16; a literal ceil(2^16/q)*q would accept every sample.
+         const kQ = 5 * Q;
+-        for (let i = 0; i < N;) {
+-            const tmp = h.xof(2); // 6:     t ← SHAKE-256-Extract(ctx, 16)
+-            let w = (tmp[0] << 8) | tmp[1];
+-            if (w < kQ)
+-                c[i++] = w % Q; // 8:         cᵢ ← t mod q
++        for (let i = 0, ctr = 0n; i < N; ctr++) {
++            view.setBigUint64(32, ctr);
++            const b = keccak_256(ext);
++            for (let k = 0; k < 16 && i < N; k++) {
++                const w = (b[2 * k] << 8) | b[2 * k + 1];
++                if (w < kQ)
++                    c[i++] = w % Q;
++            }
+         }
+         return c;
+     }

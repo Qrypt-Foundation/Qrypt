@@ -2,13 +2,13 @@
   "name": "qpay",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.16.1",
   "scripts": {
     "build:contracts": "forge build --root contracts",
     "test:contracts": "forge test --root contracts",
     "app": "pnpm --filter app dev",
     "setup": "tsx scripts/setup.ts",
     "send": "tsx scripts/send.ts",
-    "deploy:account": "tsx scripts/upgrade.ts",
     "pack:extension": "sh scripts/pack-extension.sh",
     "test:extension": "tsx scripts/e2e-extension.ts",
     "test:web": "tsx scripts/e2e-web.ts",
@@ -22,10 +22,10 @@
     "deploy:uniswap": "tsx scripts/deploy-uniswap.ts",
     "test:swap-encoding": "tsx scripts/check-swap.ts",
     "swap": "tsx scripts/swap.ts",
-    "test:swap": "tsx scripts/e2e-swap.ts"
+    "test:swap": "tsx scripts/e2e-swap.ts",
+    "check:api": "tsx scripts/check-api.ts"
   },
   "dependencies": {
-    "@forshtat/hegota-support": "0.0.1",
     "@qpay/falcon": "workspace:*",
     "@qpay/frametx": "workspace:*",
     "@types/node": "^26.6.6",

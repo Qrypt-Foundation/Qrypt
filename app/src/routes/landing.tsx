@@ -40,7 +40,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-8 text-sm text-muted-foreground">
           <div className="flex items-center gap-3">
             <Wordmark className="text-foreground" />
-            <span>Built at ETHGlobal Mumbai 2026 · MIT</span>
+            <span>Started at ETHGlobal Mumbai 2026 · MIT</span>
           </div>
           <div className="flex gap-1">
             <Button variant="ghost" size="sm" nativeButton={false} render={<a href={links.repo} target="_blank" rel="noreferrer" />}>

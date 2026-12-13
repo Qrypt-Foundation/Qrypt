@@ -1,110 +1,158 @@
 # Runbook
 
-## Check the devnet is alive
+How to operate Qrypt on Daisugi (chain id 701563864). Live addresses are in `deployments/701563864.json`.
+
+Never print, paste or commit a key. Everything in `.qpay/` is a disposable testnet key and stays out of git.
+
+## Check the chain is alive
 
 ```sh
 curl -s -X POST -H 'content-type: application/json' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' https://altmempool.forshtat.com
+  --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' https://rpc.daisugi-devnet-0.ethpandaops.io
 ```
 
-The block number should go up every 6 seconds. If it stays the same for a minute, the chain is stalled.
+Run it twice a few seconds apart. The block number should go up. The explorer is https://explorer.daisugi.fyi.
 
-## If the devnet was reset
+To check our contracts are still there, `eth_getCode` on `verifier`, `usdc` and `account` from the deployment JSON should return code, not `0x`.
 
-A reset wipes our contracts. To tell: `eth_getCode` on the account in `deployments/1337.json` returns `0x`, or the block number is suddenly small.
+## Keys
 
-1. Wait for Hegota. Frame transactions only work from **block 64** onward, about 6.5 minutes after the reset. Before that, sends fail.
-2. Redeploy, which takes about 1 minute. The deployer key in `.qpay/deployer.hex` gets refunded from the shared genesis key automatically.
-   ```sh
-   QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm setup
-   ```
-3. Restart the sidecar, so it reads the new staking registry from `deployments/1337.json`.
-   ```sh
-   pkill -f "skandha.js node"; QPAY_NODE_RPC=https://altmempool.forshtat.com ./devnet/sidecar.sh
-   ```
-4. Smoke test.
-   ```sh
-   QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm send 0x000000000000000000000000000000000000dEaD 1
-   ```
-   Expected: canonical rejected, stock rejected, ours accepted, `status OnChain`, `account ETH 0 -> 0`.
-5. Reload the app. It picks up the new `deployments/1337.json`, keyed by chain id.
+| Key | File | Used by | Needs ETH |
+|---|---|---|---|
+| Deployer | `.qpay/daisugi-deployer.key`, or `QPAY_DEPLOYER_KEY` | `pnpm setup`, `pnpm deploy:uniswap` | Yes. It pays for deploys, the floats, and the 3 ETH in the ETH/USDC pool |
+| Sponsor | `.qpay/daisugi-sponsor.key` | `/api/sponsor` (`SPONSOR_KEY`), CLI scripts | Yes. `pnpm setup` tops it up to 4 ETH when it drops below 2 |
+| Onboard | `.qpay/daisugi-onboard.key` | `/api/onboard` (`ONBOARD_KEY`) | Yes. `pnpm setup` tops it up to 1 ETH when it drops below 0.5 |
+| Demo account | `.qpay/falcon-seed.hex` | `pnpm send`, `pnpm swap`, `pnpm check:atomic` | No. It's a Falcon account that pays gas in USDC |
 
-The Falcon seed in `.qpay/falcon-seed.hex` is kept, so the account's key stays the same, but it gets a new address.
+Each file is created on first use. `pnpm setup` writes the sponsor's address into the deployment JSON as `sponsor`. The `SPONSOR_KEY` on Vercel must be the same key, or the sponsor signs for an address the transactions don't name and every send fails. The same goes for `ONBOARD_KEY` and the onboard key that `pnpm setup` funded.
 
-## If the hosted devnet is down for good: local devnet
+## Deploy order
 
-This needs Colima started with `--vm-type vz --vz-rosetta`, the Kurtosis CLI in `~/.local/bin`, and the arm64 ethrex image `ethrex:local-arm64`. See the header of `devnet/up.sh` for how to build that image.
+Build first. The scripts read Foundry artifacts from `contracts/out` and `contracts/falcon/out`.
 
 ```sh
-export PATH=$HOME/.local/bin:$PATH
-./devnet/up.sh                              # prints the ethrex RPC port at the end
-export QPAY_NODE_RPC=http://127.0.0.1:<port>
-pnpm setup && ./devnet/sidecar.sh           # in a second terminal: pnpm send …
-QPAY_NODE_RPC=$QPAY_NODE_RPC pnpm app
+pnpm install
+pnpm build:contracts && (cd contracts/falcon && forge build)
 ```
 
-The local chain also starts before Hegota: wait for block 64. There is no stock gateway locally, so the app's stock gate shows an error. Set `QPAY_STOCK_RPC` to the hosted gateway, or ignore that gate.
+1. **Fund the deployer.** Run `pnpm setup` once. It prints the deployer address and balance before it does anything else. Send Daisugi ETH to that address. The deployer needs enough for the sponsor float (4 ETH), the onboard float (1 ETH), the 3 ETH Uniswap seed, and gas. Code deposit is paid as execution gas on Daisugi (200 gas per byte), so deploys use a lot of gas, but the base fee is tiny.
+2. **Core contracts.**
+   ```sh
+   pnpm setup
+   ```
+   Deploys `QryptFalconVerifier`, `FalconKeyConverter`, `MockUSDC` and tEUR, tops up the sponsor and onboard keys, deploys the demo account with 1,000 test USDC, checks its runtime code matches the artifact, and writes `deployments/701563864.json`.
+3. **Uniswap.**
+   ```sh
+   pnpm deploy:uniswap
+   ```
+   Replays Permit2 at its canonical address, deploys PoolManager, PositionManager, Universal Router, V4Quoter and StateView, and seeds USDC/tEUR and ETH/USDC. It adds `uniswap` to the deployment JSON.
+4. **Smoke test.** See [Checks](#checks).
+5. **Ship.** Commit the deployment JSON and redeploy the site. The JSON is bundled into the app and the API.
 
-## Processes during the demo
+Both scripts are idempotent. Every contract is CREATE2-deployed through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with a fixed salt, so a rerun skips anything that already has code. `deploy:uniswap` skips a pool that already has liquidity. `pnpm setup` keeps the existing `startBlock` and `uniswap` entries.
 
-| Process | Command | Port |
-|---|---|---|
-| Our sidecar (BUDGET-010) | `./devnet/sidecar.sh` | 14337 |
-| App | `pnpm app` | 5180 |
+## Funding the floats
 
-## Public deployment for judges
+Rerun `pnpm setup`. It only sends ETH to the sponsor or onboard key when that key is under half its target. Nothing else changes if the contracts exist.
+
+To see the balances without changing anything, call `eth_getBalance` on `sponsor` from the deployment JSON and on the onboard address `pnpm setup` prints.
+
+When the sponsor runs dry, expect the mempool to refuse sends because the payer can't cover the max fee. When the onboard key runs dry, `/api/onboard` returns 502.
+
+## Redeploying a contract
+
+CREATE2 addresses follow from the initcode. Change a contract and rebuild, and `pnpm setup` deploys it at a new address. Unchanged contracts keep theirs.
+
+- **New verifier.** New accounts get new addresses, because the verifier address is part of the account's initcode. Existing accounts keep using the verifier in their slot 0 until they call `setVerifier` themselves.
+- **New account code.** `accountCode` and `accountCodeHash` change. The sponsor only co-signs for senders whose code hash matches, so existing accounts stop being sponsored, and every user gets a new address. The app keys its saved account by code hash and verifier, so users go through onboarding again. Their Falcon key is reused.
+- **New MockUSDC.** Balances start from zero. Rerun `pnpm deploy:uniswap` too, so new pools are made against the new token.
+
+After any redeploy: commit `deployments/701563864.json`, redeploy the site, and rebuild the extension.
+
+If Daisugi is reset, every contract and balance is gone. Fund the deployer again and run the deploy order from step 2. Permit2 lands at the same canonical address. `startBlock` stays at its old value, so delete it from the JSON first if the new chain starts lower.
+
+## Public deployment
 
 | Piece | Where |
 |---|---|
-| App and onboarding function | Vercel project `qpay` (root `app/`), https://qrypt.money (the apex redirects to www). The old host https://qpay-psi.vercel.app redirects everything except `/app`, `/connect` and `/api` there; those stay, because accounts made on it keep their key in that origin's storage, and `/app` shows a banner asking them to move by backup file |
-| Our BUDGET-010 sidecar | Laptop: `./devnet/sidecar.sh`, exposed with `cloudflared tunnel --url http://127.0.0.1:14337` |
-| Push watcher (payment notifications) | Laptop: `pnpm push-watcher`, reads `.qpay/push.env` (VAPID keys) and `.env.local` (Blob token) |
+| Site and API | Vercel project `qpay` (root `app/`), https://qrypt.money. The apex redirects to www. Deploy from the repo root, not `app/` |
 | Recovery and push records | Private Vercel Blob store `qrypt-recovery`: `recovery/*` (Face ID recovery ciphertext), `push/*` (push subscriptions) |
-| Vercel env | `ONBOARD_KEY` (devnet operator key = `.qpay/deployer.hex`), `QPAY_FACTORY`, `QPAY_NODE_RPC`, `VITE_ALT_RPC` (tunnel URL + `/rpc/`), `BLOB_READ_WRITE_TOKEN` (from the connected store) |
+| Push watcher | A machine we operate: `pnpm push-watcher`. It reads `.qpay/push.env` (VAPID keys) and `.env.local` (Blob token) |
 
-**Keep the sidecar and tunnel running as detached processes,** so closing a terminal or an agent session doesn't kill them:
+Vercel environment variables:
+
+| Variable | Value |
+|---|---|
+| `ONBOARD_KEY` | The onboard key `pnpm setup` funded |
+| `SPONSOR_KEY` | The sponsor key whose address is `sponsor` in the deployment JSON |
+| `QPAY_NODE_RPC` | Optional. Defaults to the `rpc` in the deployment JSON (`https://rpc.daisugi-devnet-0.ethpandaops.io`) |
+| `BLOB_READ_WRITE_TOKEN` | From the connected Blob store |
+
+`VITE_NODE_RPC` is optional and build-time. It defaults to `https://daisugi.fyi/rpc`. Don't point it at the ethpandaops RPC: that endpoint sends no CORS headers, so browsers can't call it.
+
+To set a key without echoing it, pipe it from its file:
 
 ```sh
-QPAY_NODE_RPC=https://altmempool.forshtat.com nohup ./devnet/sidecar.sh > .qpay/sidecar.log 2>&1 < /dev/null & disown
-nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:14337 > .qpay/tunnel.log 2>&1 < /dev/null & disown
+npx vercel env add SPONSOR_KEY production --force < .qpay/daisugi-sponsor.key
+npx vercel env add ONBOARD_KEY production --force < .qpay/daisugi-onboard.key
+npx vercel deploy --prod --yes   # from the repo root
+```
+
+The old hackathon variables `QPAY_FACTORY` and `VITE_ALT_RPC` are no longer read, and `/api/config` is gone. They can be removed.
+
+**Payment notifications.** The watcher polls Daisugi for `Transfer` logs to subscribed accounts and sends Web Push. It reloads subscriptions from Blob every minute and deletes ones the push service reports gone (404 or 410). Its cursor is in `.qpay/push-watcher.json`. `.qpay/push.env` holds the VAPID key pair. Its public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`. If you regenerate the pair, update that constant and redeploy, and every browser must subscribe again. Keep it running as a detached process:
+
+```sh
 nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 ```
 
-To check them: `ps -ax | grep -E "skandha.js node|cloudflared tunnel --no-autoupdate --url|push-watcher"`. Keep the laptop awake with `caffeinate -dimsu &`.
-
-**If the tunnel restarts,** its URL changes. Point the app at the new URL and redeploy (about 1 minute):
-
-```sh
-U=$(grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" .qpay/tunnel.log | tail -1)
-printf '%s' "$U/rpc/" | npx vercel env add VITE_ALT_RPC production --force
-npx vercel deploy --prod --yes
-```
-
-Until you redeploy, judges' transactions still land through the organisers' hosted alt mempool, which now admits them. The app falls back to it automatically.
-
-**After a devnet reset,** run the reset steps above. Then update `QPAY_FACTORY` from the new `deployments/1337.json`, commit, and redeploy. The deployment JSON is bundled into the app.
-
-**Factory float:** each new account uses 0.02 ETH of stake from `QPayFactory`. The factory was funded with 4 ETH, enough for about 200 accounts. Top it up with a plain transfer from the deployer key.
-
-**Payment notifications.** The watcher polls the chain every 4 seconds for `Transfer` logs to subscribed accounts and sends Web Push through the browser's push service. It reloads subscriptions from Blob every minute and deletes ones the push service reports gone (404/410). Its cursor is in `.qpay/push-watcher.json`; after downtime it catches up at most 1,000 blocks. `.qpay/push.env` holds the VAPID key pair. Its public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`; if you regenerate the pair, update that constant, redeploy, and every browser must subscribe again. `pnpm test:push` runs it end to end (needs `pnpm app`).
-
-## Changing the account contract
-
-The factory embeds the account's code, so a change to `QPayAccount` means a new factory. Everything else stays.
-
-```sh
-pnpm build:contracts
-QPAY_NODE_RPC=https://altmempool.forshtat.com pnpm deploy:account   # new tEUR, factory (4 ETH float), demo account
-printf '%s' "<new factory from deployments/1337.json>" | npx vercel env add QPAY_FACTORY production --force
-printf '%s' "<new factory from deployments/1337.json>" | npx vercel env add QPAY_FACTORY preview --force
-npx vercel deploy --prod --yes   # run from the repo root, not app/
-```
-
-Accounts made by the old factory keep working on chain, but the app looks up accounts per factory, so users onboard again. Their Falcon key is reused.
-
 ## Extension
 
-- `pnpm --filter app build:extension` builds `extension/dist` (load it unpacked). `pnpm --filter app dev:extension` rebuilds on change; reload the extension in `chrome://extensions` after each build.
-- `pnpm pack:extension` builds and zips `extension/dist` into `app/public/qrypt-extension.zip`, which the landing page serves.
-- `pnpm test:extension` runs the whole extension flow in Playwright's Chromium (with `pnpm app` running for the demo dapp).
-- The extension reads the alt-mempool URL from `https://www.qrypt.money/api/config` (builds before the rename use `https://qpay-psi.vercel.app/api/config`, which still works), which returns the Vercel env `VITE_ALT_RPC`. After a tunnel restart, updating that env and redeploying is enough; the extension doesn't need rebuilding.
+- `pnpm --filter app build:extension` builds `extension/dist`. Load it unpacked. `pnpm --filter app dev:extension` rebuilds on change. Reload the extension in `chrome://extensions` after each build.
+- `pnpm pack:extension` builds and zips `extension/dist` into `app/public/qrypt-extension.zip`, which the landing page serves. Run it after any change to the deployment JSON or the app code, then redeploy the site.
+- The extension bundles the deployment JSON and calls `/api/onboard` and `/api/sponsor` on `VITE_API_BASE`, set at build time. It defaults to `https://www.qrypt.money`. Set it to build an extension that talks to another host.
+
+## Checks
+
+Run these after a deploy, a redeploy or a change to the frametx package:
+
+```sh
+(cd contracts/falcon && forge test)                     # 6 tests (needs pnpm build:contracts first)
+pnpm check:api                                          # onboard twice (idempotent), sponsored payment, underpayment refused (422)
+pnpm send 0x000000000000000000000000000000000000dEaD 1  # PASS: recipient +1, sponsor +fee, account ETH unchanged
+pnpm send 0x000000000000000000000000000000000000dEaD 1 --tamper   # rejected at admission
+pnpm check:atomic                                       # PASS: ATOMIC_BATCH undoes the batch
+pnpm swap USDC tEUR 10
+pnpm swap USDC ETH 10
+pnpm swap tEUR ETH 5                                    # two hops through USDC
+pnpm swap ETH USDC 0.001
+pnpm swap USDC tEUR 1 --min-out-too-high                # reverts; only the gas fee is paid
+```
+
+`check:api` runs the API handlers in-process with the keys from `.qpay/`, so it tests the server path without Vercel.
+
+Then the browser suites, with `pnpm app` running on port 5180:
+
+```sh
+pnpm test:web
+pnpm test:swap
+pnpm test:mobile
+pnpm test:passkey
+pnpm test:push          # starts its own push watcher; needs .qpay/push.env and the Blob token
+pnpm --filter app build:extension && pnpm test:extension
+```
+
+Set `QRYPT_WALLET` (or `QRYPT_DAPP` for the extension suite) to run them against another host.
+
+## Reading rejections
+
+`explainRejection` in `packages/frametx/src/rpc.ts` turns the node's messages into plain language. The common ones:
+
+| Node message | Meaning |
+|---|---|
+| `validation prefix frame reverted` | A VERIFY frame reverted: the Falcon signature, the sponsor's signature or the account check failed |
+| `legacy nonce is not allowed` | The transaction has no `nonceKeys` list |
+| nonce too low | The nonce was used. Refresh and retry |
+| insufficient balance | The payer (the sponsor) can't cover the max fee. Top up the float |
+
+A refusal from the sponsor comes back from `/api/sponsor` as HTTP 422 with the reason, before anything reaches the node.

@@ -29,7 +29,7 @@ export const CARDS = {
   close: page(`
     <h1>${mark(120)}Qrypt</h1>
     <div class="sub">No ECDSA. <span class="lime">No ETH.</span> No middlemen.</div>
-    <div class="tags"><span class="tag">Falcon-512</span><span class="tag">EIP-8141</span><span class="tag">ERC-8421 BUDGET-010</span><span class="tag">Uniswap v4</span></div>
+    <div class="tags"><span class="tag">Falcon-512</span><span class="tag">EIP-8141</span><span class="tag">Daisugi devnet</span><span class="tag">Uniswap v4</span></div>
     <div class="foot">qrypt.money · github.com/yashj09/qpay</div>`),
 };
 

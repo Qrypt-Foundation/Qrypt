@@ -1,15 +1,13 @@
 import type { Address, Hex } from "viem"
-import type { Verdict } from "@qpay/frametx"
-import type { Call, FrameLabel, Inclusion, Scenario } from "@/lib/qpay"
+import type { Call, FrameLabel, Gate, Inclusion, Scenario } from "@/lib/qpay"
 import type { Asset } from "@/lib/assets"
 
-export type MempoolKey = "canonical" | "stock" | "alt"
-
-export const MEMPOOLS: { key: MempoolKey; name: string; rule: string }[] = [
-  { key: "canonical", name: "Canonical mempool", rule: "EIP-8141 defaults · 100k VERIFY cap" },
-  { key: "stock", name: "Hosted alt mempool", rule: "Organisers' ERC-8421 node · limits lifted" },
-  { key: "alt", name: "Qrypt alt mempool", rule: "ERC-8421 BUDGET-010 · 1M gas for staked entities" },
-]
+/** The two places a transaction can be refused before it reaches a block, in order. */
+export const GATES = [
+  { key: "sponsor", name: "Gas sponsor", rule: "Co-signs only if frame 2 repays its USDC quote and you hold it" },
+  { key: "mempool", name: "Daisugi public mempool", rule: "Runs both VERIFY frames · 500k VERIFY gas budget" },
+] as const
+export type GateKey = (typeof GATES)[number]["key"]
 
 export interface SwapIntent {
   from: Asset
@@ -31,7 +29,8 @@ export interface Intent {
 
 export interface Run {
   scenario: Scenario
-  hash: Hex
+  /** Known once the sponsor co-signs; the hash covers both signatures. */
+  hash?: Hex
   title: string
   transfer?: Intent["transfer"]
   swap?: SwapIntent
@@ -40,24 +39,20 @@ export interface Run {
   fee: bigint
   signMs: number
   at: number
-  verdicts: Partial<Record<MempoolKey, Verdict>>
-  via?: "alt" | "stock"
-  status?: string
-  /** Balance changes after inclusion. `gasEth` is the sender's ETH change not explained by an ETH transfer. */
-  delta?: { recipient?: bigint; paymaster: bigint; gasEth: bigint; swapReceived?: bigint }
-  included?: Inclusion
+  gates: Partial<Record<GateKey, Gate>>
+  /** Set once the wait for a block ends: the receipt, or null if it never came. */
+  included?: Inclusion | null
+  /** Balance changes after inclusion. `gasEth` is the sender's ETH change not explained by an ETH transfer or swap. */
+  delta?: { recipient?: bigint; sponsor: bigint; gasEth: bigint; swapReceived?: bigint }
 }
 
 export type RunPhase = "submitting" | "pending" | "included" | "rejected" | "reverted" | "dropped"
 
 export function runPhase(r: Run): RunPhase {
-  if (r.status === "OnChain") return "included"
-  if (r.status === "Reverted") return "reverted"
-  if (r.status === "Cancelled") return "dropped"
-  const answered = MEMPOOLS.every((m) => r.verdicts[m.key])
-  const admitted = MEMPOOLS.some((m) => r.verdicts[m.key]?.accepted)
-  if (answered && !admitted) return "rejected"
-  return admitted ? "pending" : "submitting"
+  if (r.included === null) return "dropped"
+  if (r.included) return r.included.ok ? "included" : "reverted"
+  if (GATES.some((g) => r.gates[g.key]?.ok === false)) return "rejected"
+  return r.gates.mempool?.ok ? "pending" : "submitting"
 }
 
 export const PHASE_BADGE: Record<RunPhase, { label: string; variant: "success" | "destructive" | "outline" }> = {
@@ -77,11 +72,11 @@ export const SCENARIO_LABEL: Record<Scenario, string> = {
 
 /** What the activity list keeps between visits. */
 export interface ActivityEntry {
-  hash: Hex
+  /** Absent when the sponsor refused, so the transaction never got its final hash. */
+  hash?: Hex
   scenario: Scenario
   title: string
   phase: RunPhase
-  via?: "alt" | "stock"
   block?: string
   at: number
 }
@@ -91,7 +86,6 @@ export const toActivity = (r: Run): ActivityEntry => ({
   scenario: r.scenario,
   title: r.title,
   phase: runPhase(r),
-  via: r.via,
   block: r.included?.block.toString(),
   at: r.at,
 })

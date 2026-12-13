@@ -82,25 +82,45 @@ export interface TokenTransfer {
 const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)")
 
 /** EIP-7708: this chain logs plain ETH transfers as ERC-20-style `Transfer` events from this system address. */
-const ETH_TRANSFER_LOG_ADDRESS: Address = "0xfffffffffffffffffffffffffffffffffffffffe"
+/** Daisugi's node serves at most this many blocks per eth_getLogs request. */
+const LOG_WINDOW = 9_999n
 
-const logAddress = (a: Asset): Address => (a.kind === "eth" ? ETH_TRANSFER_LOG_ADDRESS : a.address)
+interface TransferCache {
+  /** Last block scanned, inclusive. */
+  to: string
+  transfers: (Omit<TokenTransfer, "block" | "amount" | "asset"> & { block: string; amount: string; asset: string })[]
+}
+
+const cacheKey = (d: Deployment, account: Address, asset: Asset) => `qpay.transfers.${d.chainId}.${account.toLowerCase()}.${assetKey(asset)}`
+
+function loadCache(key: string): TransferCache | null {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null") as TransferCache | null
+  } catch {
+    return null
+  }
+}
 
 /**
- * Every token and ETH transfer into or out of the account, newest first. Gas repayments to the paymaster are left
- * out: they're fees, shown on each payment instead.
+ * One token's transfers into or out of the account. Scans from the deployment's start block in windows the node
+ * accepts, and remembers how far it got, so a returning visit only reads the new blocks.
  */
-export async function readTransfers(d: Deployment, account: Address, assets: Asset[]): Promise<TokenTransfer[]> {
-  const batches = await Promise.all(
-    assets.flatMap((asset) =>
-      (["in", "out"] as const).map(async (direction) => {
-        const logs = await client.getLogs({
-          address: logAddress(asset),
-          event: transferEvent,
-          args: direction === "in" ? { to: account } : { from: account },
-          fromBlock: 0n,
-        })
-        return logs.map((l) => ({
+async function tokenTransfers(d: Deployment, account: Address, asset: Asset & { kind: "erc20" }, head: bigint): Promise<TokenTransfer[]> {
+  const key = cacheKey(d, account, asset)
+  const cached = loadCache(key)
+  const fresh: TokenTransfer[] = []
+  for (let from = cached ? BigInt(cached.to) + 1n : BigInt(d.startBlock); from <= head; from += LOG_WINDOW + 1n) {
+    const to = from + LOG_WINDOW > head ? head : from + LOG_WINDOW
+    for (const direction of ["in", "out"] as const) {
+      const logs = await client.getLogs({
+        address: asset.address,
+        event: transferEvent,
+        args: direction === "in" ? { to: account } : { from: account },
+        fromBlock: from,
+        toBlock: to,
+      })
+      for (const l of logs)
+        fresh.push({
           hash: l.transactionHash,
           block: l.blockNumber,
           logIndex: l.logIndex,
@@ -108,13 +128,32 @@ export async function readTransfers(d: Deployment, account: Address, assets: Ass
           asset,
           amount: l.args.value ?? 0n,
           counterparty: (direction === "in" ? l.args.from : l.args.to) as Address,
-        }))
-      }),
-    ),
-  )
+        })
+    }
+  }
+  const all = [
+    ...(cached?.transfers ?? []).map((t) => ({ ...t, block: BigInt(t.block), amount: BigInt(t.amount), asset })),
+    ...fresh,
+  ]
+  const store: TransferCache = {
+    to: head.toString(),
+    transfers: all.map((t) => ({ ...t, block: t.block.toString(), amount: t.amount.toString(), asset: assetKey(asset) })),
+  }
+  localStorage.setItem(key, JSON.stringify(store))
+  return all
+}
+
+/**
+ * Every token transfer into or out of the account, newest first. Gas repayments to the sponsor are left out: they're
+ * fees, shown on each payment instead. Daisugi doesn't log plain ETH transfers, so ETH movements only show up in the
+ * wallet's own activity.
+ */
+export async function readTransfers(d: Deployment, account: Address, assets: Asset[]): Promise<TokenTransfer[]> {
+  const head = await client.getBlockNumber()
+  const batches = await Promise.all(assets.flatMap((a) => (a.kind === "erc20" ? [tokenTransfers(d, account, a, head)] : [])))
   return batches
     .flat()
-    .filter((t) => !(t.direction === "out" && t.counterparty.toLowerCase() === d.paymaster.toLowerCase()))
+    .filter((t) => !(t.direction === "out" && t.counterparty.toLowerCase() === d.sponsor.toLowerCase()))
     .sort((a, b) => Number(b.block - a.block) || b.logIndex - a.logIndex)
 }
 

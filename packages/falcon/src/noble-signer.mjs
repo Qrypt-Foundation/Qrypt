@@ -1,5 +1,7 @@
 // Falcon-512 via @noble/post-quantum (pure JS, fresh randomness per signature),
-// re-encoded for the ZKNOX NIST verifiers. The public key comes out in the
+// re-encoded for QryptFalconVerifier. noble is patched (patches/) to hash the
+// message to a point with keccak256 in counter mode instead of SHAKE256, so these
+// signatures verify against Qrypt's verifier, not NIST FN-DSA. The public key comes out in the
 // COEFFICIENT domain: the on-chain key is Compact(NTT(h)), computed once with
 // ETHFALCON's _ZKNOX_NTTFW_vectorized (see test/NobleRoundTrip.t.sol).
 import { falcon512 } from '@noble/post-quantum/falcon.js';

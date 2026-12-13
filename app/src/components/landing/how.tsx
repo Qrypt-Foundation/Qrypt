@@ -1,11 +1,11 @@
 import { Badge } from "@/components/ui/badge"
 import { Section, SectionHeading } from "@/components/landing/section"
-import { CANONICAL_VERIFY_CAP, FRAMES, proof } from "@/lib/site"
+import { FRAMES, proof } from "@/lib/site"
 
 const STEPS = [
   { title: "A key is born in your browser", body: "Falcon-512 keys are generated locally. Only the public key ever leaves the device." },
-  { title: "An account is deployed for it", body: "A factory deploys an account that accepts nothing but that key, and stakes it for the alt mempool." },
-  { title: "You pay with one transaction", body: "Four frames: check the signature, approve the paymaster, repay gas in USDC, send the payment." },
+  { title: "An account is deployed for it", body: "Its address follows from your key. We deploy an account that accepts nothing but that key, with 100 test USDC in it." },
+  { title: "You pay with one transaction", body: "Four frames: check the signature, a sponsor covers the gas, repay it in USDC, send the payment." },
 ]
 
 export function How() {
@@ -38,7 +38,7 @@ export function How() {
               <span className="font-medium">{f.name}</span>
               <span className="text-xs text-muted-foreground">{f.runsAs}</span>
               <span
-                data-heavy={f.expectedGas > CANONICAL_VERIFY_CAP || undefined}
+                data-heavy={f.expectedGas > 100_000n || undefined}
                 className="mt-auto font-mono text-sm tabular-nums data-heavy:text-success"
               >
                 {Number(f.expectedGas).toLocaleString()} gas
@@ -47,8 +47,8 @@ export function How() {
           ))}
         </ol>
         <p className="mt-6 text-sm text-muted-foreground">
-          If any check fails, the whole transaction is invalid before anyone is charged: a bad signature stops at frame 0, an
-          underpaid fee at frame 1.
+          If a check fails, nobody is charged. A bad signature makes frame 0 revert and the mempool turns it away. An
+          underpaid fee never gets the sponsor's signature, so frame 1 can't approve payment.
         </p>
       </div>
     </Section>

@@ -24,7 +24,7 @@ import {
   type PushAvailability,
 } from "@/lib/push"
 
-/** Payment notifications, delivered by the push watcher that runs next to our sidecar. */
+/** Payment notifications, delivered by the push watcher (scripts/push-watcher.ts). */
 export function NotificationsCard({ account }: { account: Address }) {
   const [state, setState] = useState<PushAvailability | null>(null)
   const [working, setWorking] = useState(false)

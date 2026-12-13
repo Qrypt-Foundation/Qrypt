@@ -1,7 +1,7 @@
 // The wallet's background worker. Reads go to the node; approvals open the extension's own approval window, which
 // holds the Falcon key (through the vault) and answers over internal messages.
-const RPC = "https://altmempool.forshtat.com"
-const CHAIN_ID_HEX = "0x539"
+const RPC = "https://daisugi.fyi/rpc"
+const CHAIN_ID_HEX = "0x29d103d8"
 const APPROVAL = new Set(["eth_requestAccounts", "eth_sendTransaction", "personal_sign", "eth_signTypedData_v4"])
 const REJECTED = { code: 4001, message: "User rejected the request." }
 
@@ -35,7 +35,7 @@ async function approve(origin, method, params) {
 
 async function handle(origin, method, params) {
   if (method === "eth_chainId") return { result: CHAIN_ID_HEX }
-  if (method === "net_version") return { result: "1337" }
+  if (method === "net_version") return { result: "701563864" }
   if (method === "eth_accounts") {
     const account = (await connectedSites())[origin]
     return { result: account ? [account] : [] }
@@ -43,7 +43,7 @@ async function handle(origin, method, params) {
   if (method === "wallet_switchEthereumChain") {
     return params?.[0]?.chainId?.toLowerCase() === CHAIN_ID_HEX
       ? { result: null }
-      : { error: { code: 4902, message: "Qrypt only runs on the EIP-8141 devnet (chain 1337)." } }
+      : { error: { code: 4902, message: "Qrypt only runs on the Daisugi EIP-8141 devnet (chain 701563864)." } }
   }
   if (APPROVAL.has(method)) return approve(origin, method, params)
   return read(method, params)

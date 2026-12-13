@@ -37,7 +37,7 @@ export function ReceiveDialog({ open, onOpenChange, account, chainId, assets }: 
         <DialogHeader>
           <DialogTitle>Receive</DialogTitle>
           <DialogDescription>
-            Send {assets.map(assetSymbol).join(", ")} to this address on the EIP-8141 devnet (chain {chainId}).
+            Send {assets.map(assetSymbol).join(", ")} to this address on the Daisugi devnet (chain {chainId}).
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col items-center gap-4">

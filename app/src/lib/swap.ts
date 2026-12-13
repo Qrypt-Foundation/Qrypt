@@ -94,12 +94,12 @@ export async function quote(client: PublicClient, u: UniswapDeployment, route: R
 }
 
 /**
- * Gas budget per frame. The devnet charges Amsterdam "state gas" for fresh storage (a first approval, Permit2's
- * allowance slot), so approvals get the same budget as a token transfer. Measured with `pnpm swap … --simulate`.
+ * Execution gas per frame. Daisugi bills fresh storage (a first approval, Permit2's allowance slot) from execution gas,
+ * so these leave room for a few new slots.
  */
-const APPROVE_GAS = { execution: 150_000n, state: 250_000n }
-const PERMIT2_GAS = { execution: 150_000n, state: 250_000n }
-const swapGas = (hops: number) => ({ execution: 400_000n + 200_000n * BigInt(hops), state: 400_000n })
+const APPROVE_GAS = { execution: 120_000n, state: 0n }
+const PERMIT2_GAS = { execution: 120_000n, state: 0n }
+const swapGas = (hops: number) => ({ execution: 500_000n + 250_000n * BigInt(hops), state: 0n })
 
 /**
  * The account's calls for an exact-input swap, meant to run as one atomic batch:

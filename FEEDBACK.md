@@ -1,5 +1,7 @@
 # Uniswap developer feedback
 
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](README.md) and [docs/architecture.md](docs/architecture.md) for how it works today.
+
 Qrypt is a post-quantum smart-account wallet on an EIP-8141 devnet (chain 1337). We deployed Uniswap v4 there ourselves and built swaps into the wallet. Each swap is one Falcon-signed frame transaction: approve to Permit2, a one-block Permit2 allowance, and `UniversalRouter.execute`, run as an atomic batch with gas paid in USDC. Code: [`scripts/deploy-uniswap.ts`](scripts/deploy-uniswap.ts), [`app/src/lib/uniswap-v4.ts`](app/src/lib/uniswap-v4.ts), [`app/src/lib/swap.ts`](app/src/lib/swap.ts).
 
 ## What worked well

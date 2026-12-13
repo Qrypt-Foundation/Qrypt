@@ -12,9 +12,9 @@ assert.deepEqual(parsePaymentRequest(`https://qrypt.money/pay?to=${A}&amount=5`)
 assert.deepEqual(parsePaymentRequest(`http://localhost:5180/pay?to=${A}&amount=0.25&asset=tEUR`), { to: A, amount: "0.25", asset: "tEUR" }, "any host, asset");
 assert.equal(parsePaymentRequest(`https://qrypt.money/pay?to=${A}&amount=1e3`), null, "rejects odd amounts in pay links");
 assert.equal(parsePaymentRequest(`https://qrypt.money/app?to=${A}`), null, "only /pay links");
-assert.deepEqual(parsePaymentRequest(`ethereum:${A}@1337?value=2.5e16`), { to: A, asset: "ETH", amount: "0.025" }, "EIP-681 ETH value");
+assert.deepEqual(parsePaymentRequest(`ethereum:${A}@701563864?value=2.5e16`), { to: A, asset: "ETH", amount: "0.025" }, "EIP-681 ETH value");
 assert.deepEqual(
-  parsePaymentRequest(`ethereum:${T}@1337/transfer?address=${A}&uint256=5000000`),
+  parsePaymentRequest(`ethereum:${T}@701563864/transfer?address=${A}&uint256=5000000`),
   { to: A, asset: getAddress(T), amount: "5" },
   "EIP-681 ERC-20 transfer, 6 decimals",
 );

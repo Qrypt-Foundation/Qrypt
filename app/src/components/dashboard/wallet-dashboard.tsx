@@ -275,7 +275,7 @@ function SendHint({ onHood }: { onHood?: () => void }) {
         <CardTitle>One transaction, no ETH</CardTitle>
         <CardDescription>
           {BRAND} signs with Falcon-512 and repays the gas in USDC inside the same frame transaction.{" "}
-          {onHood ? "Watch it go through the mempools under the hood." : "Watch it go through the mempools in the panel beside."}
+          {onHood ? "Watch it go through the sponsor and the mempool under the hood." : "Watch it go through the sponsor and the mempool in the panel beside."}
         </CardDescription>
       </CardHeader>
       {onHood && (

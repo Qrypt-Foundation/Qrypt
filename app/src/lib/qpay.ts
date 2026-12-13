@@ -1,54 +1,43 @@
-import { createPublicClient, erc20Abi, http, type Address, type Hex } from "viem"
+import { createPublicClient, erc20Abi, http, isAddressEqual, type Address, type Hex } from "viem"
 import { falconFromSeed } from "@qpay/falcon"
 import {
+  accountAddress,
   buildWalletTx,
-  defaultGas,
-  erc20Transfer,
   bytesToHex,
+  defaultGas,
+  encodeTx,
+  erc20Transfer,
+  explainRejection,
   frameTxHash,
   hexToBytes,
-  signQPay,
-  submitAlt,
-  submitCanonical,
-  submitStock,
-  altStatus,
+  RpcError,
+  sendFrameTx,
+  signFalcon,
+  waitForReceipt,
+  withSponsorSignature,
   type Call,
-  type Endpoints,
   type FrameLabel,
-  type Verdict,
+  type FrameTx,
 } from "@qpay/frametx"
-import type { FrameTx } from "@forshtat/hegota-support/tx"
 import type { UniswapDeployment } from "@/lib/uniswap-v4"
 import { API_BASE, NODE_RPC } from "@/lib/site"
 import { keyStore } from "@/lib/keystore"
 
-/** All three RPCs allow any origin, so the browser calls them directly. Override at build time with VITE_*_RPC. */
-export const endpoints: Endpoints = {
-  node: NODE_RPC,
-  altMempool: import.meta.env.VITE_ALT_RPC ?? "http://127.0.0.1:14337/rpc/",
-  stockAltMempool: import.meta.env.VITE_STOCK_RPC ?? "https://altmempoolgateway.forshtat.com/rpc",
-}
-
-/** Points the wallet at the alt mempool the server currently advertises; keeps the built-in default on any failure. */
-export async function applyRemoteConfig(timeoutMs = 3000) {
-  try {
-    const res = await fetch(`${API_BASE}/api/config`, { signal: AbortSignal.timeout(timeoutMs) })
-    const cfg = (await res.json()) as { altMempool?: string | null }
-    if (cfg.altMempool) endpoints.altMempool = cfg.altMempool
-  } catch {
-    // Offline or an old deployment without /api/config: the build-time endpoint stands.
-  }
-}
-
 export interface Deployment {
   chainId: number
+  rpc: string
+  explorer: string
+  /** No Qrypt contract existed before this block, so log scans start here. */
+  startBlock: number
   verifier: Address
-  usdc: Address
-  paymaster: Address
-  factory: Address
   keyConverter: Address
+  usdc: Address
+  /** The gas sponsor's EOA: pays gas in ETH, repaid in USDC by each transaction (api/sponsor). */
+  sponsor: Address
+  /** QryptAccount initcode; an account's address follows from it, the verifier and the key (CREATE2). */
+  accountCode: Hex
+  accountCodeHash: Hex
   usdcPerEth: string
-  stakingRegistry: Address
   tokens: { address: Address; symbol: string; name: string; decimals: number }[]
   /** Qrypt's Uniswap v4 deployment and pools (scripts/deploy-uniswap.ts). */
   uniswap?: UniswapDeployment
@@ -56,7 +45,7 @@ export interface Deployment {
 
 const deployments = import.meta.glob<Deployment>("../../../deployments/[0-9]*.json", { eager: true, import: "default" })
 
-export const client = createPublicClient({ transport: http(endpoints.node) })
+export const client = createPublicClient({ transport: http(NODE_RPC) })
 
 export async function loadDeployment(): Promise<Deployment> {
   const chainId = await client.getChainId()
@@ -65,7 +54,7 @@ export async function loadDeployment(): Promise<Deployment> {
   return d
 }
 
-const accountKey = (d: Deployment) => `qpay.account.${d.chainId}.${d.factory.toLowerCase()}`
+const accountKey = (d: Deployment) => `qpay.account.${d.chainId}.${d.accountCodeHash.slice(2, 10)}.${d.verifier.toLowerCase()}`
 
 export const newSeed = (): Hex => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))
 export const signerFromSeed = (seed: Hex) => falconFromSeed(hexToBytes(seed))
@@ -119,60 +108,41 @@ const converterAbi = [
   },
 ] as const
 
-/** Converts this browser's Falcon key to the verifier's NTT form (free eth_call) and asks the onboarding service for an account. */
 export type OnboardStage = "key" | "register" | "deploy"
 
+/** Converts this browser's Falcon key to the verifier's NTT form (free eth_call) and asks the onboarding service to deploy its account. */
 export async function createAccount(d: Deployment, onStage: (stage: OnboardStage) => void = () => {}): Promise<Address> {
   onStage("key")
   const seed = await ensureSeed()
   onStage("register")
-  const pubkey = await client.readContract({
-    address: d.keyConverter,
-    abi: converterAbi,
-    functionName: "toNttKey",
-    args: [bytesToHex(signerFromSeed(seed).publicKeyCoeffs)],
-  })
+  const pubkey = await nttKeyOf(d, seed)
+  const expected = accountAddress(d.accountCode, d.verifier, pubkey)
   onStage("deploy")
   const res = await fetch(`${API_BASE}/api/onboard`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pubkey, factory: d.factory }),
+    body: JSON.stringify({ pubkey }),
   })
   const body = (await res.json().catch(() => ({}))) as { account?: Address; error?: string }
   if (!res.ok || !body.account) throw new Error(body.error ?? `onboarding failed (${res.status})`)
-  localStorage.setItem(accountKey(d), body.account)
-  return body.account
+  if (!isAddressEqual(body.account, expected)) throw new Error(`onboarding returned ${body.account}, expected ${expected}`)
+  localStorage.setItem(accountKey(d), expected)
+  return expected
 }
 
 export interface Balances {
   eth: bigint
   usdc: bigint
-  stake: bigint
   nonce: number
 }
 
-const registryAbi = [
-  {
-    type: "function",
-    name: "getDepositInfo",
-    stateMutability: "view",
-    inputs: [{ name: "account", type: "address" }],
-    outputs: [
-      { name: "stake", type: "uint256" },
-      { name: "unstakeDelaySec", type: "uint32" },
-      { name: "withdrawTime", type: "uint64" },
-    ],
-  },
-] as const
-
 export async function readBalances(d: Deployment, who: Address): Promise<Balances> {
-  const [eth, usdc, deposit, nonce] = await Promise.all([
+  const [eth, usdc, nonce] = await Promise.all([
     client.getBalance({ address: who }),
     client.readContract({ address: d.usdc, abi: erc20Abi, functionName: "balanceOf", args: [who] }),
-    client.readContract({ address: d.stakingRegistry, abi: registryAbi, functionName: "getDepositInfo", args: [who] }),
     client.getTransactionCount({ address: who }),
   ])
-  return { eth, usdc, stake: deposit[0], nonce }
+  return { eth, usdc, nonce }
 }
 
 export const usdcBalance = (d: Deployment, who: Address) =>
@@ -182,31 +152,35 @@ export type { Call, FrameLabel }
 
 export type Scenario = "send" | "tamper" | "underpay"
 
+/** Built and Falcon-signed, not yet co-signed by the sponsor. */
 export interface Prepared {
   tx: FrameTx
-  hash: Hex
   fee: bigint
   signMs: number
   frames: FrameLabel[]
 }
 
-const FEE_CAPS = { maxFeePerGas: 3_000_000n, maxPriorityFeePerGas: 2_000_000n }
+/**
+ * Fee caps. Daisugi's base fee sits around 7 wei, so 0.02 gwei leaves plenty of headroom; the sponsor charges for the
+ * maximum, so these also set the USDC fee.
+ */
+const FEE_CAPS = { maxFeePerGas: 20_000_000n, maxPriorityFeePerGas: 1_000_000n }
 
 export interface CallOptions {
   /** One EIP-8141 atomic batch: if any call reverts, they all do. */
   atomic?: boolean
 }
 
-/** The paymaster's quote depends only on the frames' gas limits and the fee caps, so nothing is signed. */
+/** The sponsor's quote depends only on the frames' gas limits and the fee caps, so nothing is signed. */
 export const estimateFee = (d: Deployment, account: Address, calls: Call[], opts: CallOptions = {}): bigint =>
   buildWalletTx({ ...txBase(d, account, 0n), calls, atomic: opts.atomic }).fee
 
-const txBase = (d: Deployment, account: Address, nonceSeq: bigint) => ({
+const txBase = (d: Deployment, account: Address, nonce: bigint) => ({
   chainId: BigInt(d.chainId),
   account,
-  paymaster: d.paymaster,
+  sponsor: d.sponsor,
   usdc: d.usdc,
-  nonceSeq,
+  nonce,
   ...FEE_CAPS,
   usdcPerEth: BigInt(d.usdcPerEth),
 })
@@ -226,37 +200,68 @@ export async function prepareCalls(
   scenario: Scenario = "send",
   opts: CallOptions = {},
 ): Promise<Prepared> {
-  const base = { ...txBase(d, account, BigInt(await client.getTransactionCount({ address: account }))), atomic: opts.atomic }
+  const nonce = BigInt(await client.getTransactionCount({ address: account, blockTag: "pending" }))
+  const base = { ...txBase(d, account, nonce), atomic: opts.atomic }
   const quoted = buildWalletTx({ ...base, calls })
   const { tx, fee, frames } = scenario === "underpay" ? buildWalletTx({ ...base, calls, feeOverride: quoted.fee / 10n }) : quoted
   const falcon = await signer()
   const started = performance.now()
-  let signed = await signQPay(tx, (digest) => falcon.sign(digest))
+  let signed = await signFalcon(tx, (digest) => falcon.sign(digest))
   const signMs = performance.now() - started
   if (scenario === "tamper") {
     const sig = hexToBytes(signed.signatures[0].signature)
     sig[100] ^= 0x01
-    signed = { ...signed, signatures: [{ ...signed.signatures[0], signature: bytesToHex(sig) }] }
+    signed = { ...signed, signatures: signed.signatures.map((s, i) => (i === 0 ? { ...s, signature: bytesToHex(sig) } : s)) }
   }
-  return { tx: signed, hash: frameTxHash(signed), fee, signMs, frames }
+  return { tx: signed, fee, signMs, frames }
 }
 
-export const toCanonical = (p: Prepared): Promise<Verdict> => submitCanonical(endpoints, p.tx)
-export const toStock = (p: Prepared): Promise<Verdict> => submitStock(endpoints, p.tx)
-export const toAlt = (p: Prepared): Promise<Verdict> => submitAlt(endpoints, p.tx)
-export const statusOf = (hash: Hex, via: "alt" | "stock" = "alt") =>
-  altStatus(endpoints, hash, via === "stock" ? endpoints.stockAltMempool : endpoints.altMempool)
+/** A step that can refuse the transaction: the sponsor's co-signature, then the node's mempool. */
+export type Gate = { ok: true } | { ok: false; reason: string }
+
+/** Asks api/sponsor to co-sign. On success the transaction is complete and has its final hash. */
+export async function sponsor(p: Prepared): Promise<{ gate: Gate; tx?: FrameTx; hash?: Hex }> {
+  try {
+    const res = await fetch(`${API_BASE}/api/sponsor`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tx: encodeTx(p.tx) }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { signature?: Hex; error?: string }
+    if (!res.ok || !body.signature) return { gate: { ok: false, reason: body.error ?? `the sponsor answered ${res.status}` } }
+    const tx = withSponsorSignature(p.tx, body.signature)
+    return { gate: { ok: true }, tx, hash: frameTxHash(tx) }
+  } catch (e) {
+    return { gate: { ok: false, reason: `couldn't reach the sponsor: ${(e as Error).message}` } }
+  }
+}
+
+/** Sends to Daisugi's public mempool, which runs both VERIFY frames before admitting it. */
+export async function submit(tx: FrameTx): Promise<Gate> {
+  try {
+    await sendFrameTx(NODE_RPC, tx)
+    return { ok: true }
+  } catch (e) {
+    const message = e instanceof RpcError ? e.message : String((e as Error)?.message ?? e)
+    return { ok: false, reason: explainRejection(message) }
+  }
+}
 
 export interface Inclusion {
   block: bigint
   frameGas: bigint[]
+  /** Every frame succeeded. A failed SENDER frame (or an atomic batch it belongs to) still leaves the tx included. */
+  ok: boolean
 }
 
-/** Per-frame execution gas from the onchain receipt (ethrex adds `frameReceipts` to frame transaction receipts). */
-export async function inclusion(hash: Hex): Promise<Inclusion> {
-  const r = (await client.request({ method: "eth_getTransactionReceipt" as never, params: [hash] as never })) as {
-    blockNumber: Hex
-    frameReceipts: { gasUsed: Hex }[]
+/** Waits for the receipt; resolves to null if the transaction is still not in a block after `timeoutMs`. */
+export async function inclusion(hash: Hex, timeoutMs = 180_000): Promise<Inclusion | null> {
+  const r = await waitForReceipt(NODE_RPC, hash, timeoutMs).catch(() => null)
+  if (!r) return null
+  const frames = r.frameReceipts ?? []
+  return {
+    block: BigInt(r.blockNumber),
+    frameGas: frames.map((f) => BigInt(f.gasUsed)),
+    ok: r.status === "0x1" && frames.every((f) => f.status === "0x1"),
   }
-  return { block: BigInt(r.blockNumber), frameGas: r.frameReceipts.map((f) => BigInt(f.gasUsed)) }
 }

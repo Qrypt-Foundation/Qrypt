@@ -29,7 +29,7 @@ export type PopupMessage =
   | { type: "qrypt:response"; response: QryptResponse }
 
 export const USER_REJECTED: RpcError = { code: 4001, message: "User rejected the request." }
-export const UNSUPPORTED_CHAIN: RpcError = { code: 4902, message: "Qrypt only runs on the EIP-8141 devnet (chain 1337)." }
+export const UNSUPPORTED_CHAIN: RpcError = { code: 4902, message: "Qrypt only runs on the Daisugi EIP-8141 devnet (chain 701563864)." }
 
-export const CHAIN_ID = 1337
-export const CHAIN_ID_HEX = "0x539"
+export const CHAIN_ID = 701563864
+export const CHAIN_ID_HEX = "0x29d103d8"

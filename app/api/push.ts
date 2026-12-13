@@ -4,7 +4,7 @@ import { isPushEndpoint, pushMessage, pushPath, type PushRecord } from "../src/l
 import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
 
 /**
- * Payment-notification subscriptions, read by the push watcher next to our sidecar.
+ * Payment-notification subscriptions, read by the push watcher (scripts/push-watcher.ts).
  *
  * POST { record, ts, signature } -> stores the browser's push subscription for the account, if `signature` is the
  *                                   account's current Falcon key signing pushMessage(record, ts) (ERC-1271).

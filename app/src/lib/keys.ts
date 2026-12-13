@@ -5,8 +5,6 @@ import { keyStore } from "@/lib/keystore"
 import { assetKey, usdcAsset, type Asset, type Holdings } from "@/lib/assets"
 
 const accountAbi = parseAbi(["function falconPubkey() view returns (bytes)", "function rotateKey(bytes newNttPubkey)"])
-const registryAbi = parseAbi(["function unlockStake()", "function withdrawStake(address withdrawAddress)"])
-
 const PBKDF2_ITERATIONS = 600_000
 
 /** Proves a seed controls an account by comparing its NTT key with the one the account stores. */
@@ -24,7 +22,7 @@ export interface KeyBackup {
   v: 1
   kind: "eyrie-key-backup"
   chainId: number
-  factory: Address
+  verifier: Address
   account: Address
   kdf: { name: "PBKDF2"; hash: "SHA-256"; iterations: number; salt: Hex }
   cipher: { name: "AES-GCM"; iv: Hex }
@@ -57,7 +55,7 @@ export async function createBackup(d: Deployment, account: Address, password: st
     v: 1,
     kind: "eyrie-key-backup",
     chainId: d.chainId,
-    factory: d.factory,
+    verifier: d.verifier,
     account,
     kdf: { name: "PBKDF2", hash: "SHA-256", iterations: PBKDF2_ITERATIONS, salt: toHex(salt) },
     cipher: { name: "AES-GCM", iv: toHex(iv) },
@@ -78,9 +76,9 @@ export async function openBackup(d: Deployment, file: File, password: string): P
   try {
     backup = JSON.parse(await file.text())
   } catch {
-    throw new Error("That file isn't an Qrypt key backup.")
+    throw new Error("That file isn't a Qrypt key backup.")
   }
-  if (backup.kind !== "eyrie-key-backup" || backup.v !== 1) throw new Error("That file isn't an Qrypt key backup.")
+  if (backup.kind !== "eyrie-key-backup" || backup.v !== 1) throw new Error("That file isn't a Qrypt key backup.")
   if (backup.chainId !== d.chainId) throw new Error(`This backup is for chain ${backup.chainId}, not ${d.chainId}.`)
   let seed: Hex
   try {
@@ -117,7 +115,8 @@ export async function prepareRotation(d: Deployment, account: Address): Promise<
     to: account,
     data: encodeFunctionData({ abi: accountAbi, functionName: "rotateKey", args: [ntt] }),
     label: "Rotate Falcon key",
-    gas: { execution: 400_000n, state: 400_000n },
+    // 32 storage writes for the key, billed from execution gas on Daisugi.
+    gas: { execution: 600_000n, state: 0n },
   }
 }
 
@@ -138,29 +137,20 @@ export async function settleRotation(d: Deployment, account: Address): Promise<"
 
 // ---------------------------------------------------------------------------------------------- closing -------
 
-/**
- * Unstakes and sweeps everything to `to` in one transaction. Both registry calls fit in one transaction because the
- * account's unstake delay is 0. USDC is swept last and keeps back exactly the fee this transaction pays.
- */
+/** Sweeps everything to `to` in one transaction. USDC goes last and keeps back exactly the fee this transaction pays. */
 export function closeAccountCalls(d: Deployment, account: Address, to: Address, assets: Asset[], holdings: Holdings): Call[] {
   const usdcKey = assetKey(usdcAsset(d))
-  const base: Call[] = [
-    { to: d.stakingRegistry, data: encodeFunctionData({ abi: registryAbi, functionName: "unlockStake" }), label: "Unlock stake" },
-    {
-      to: d.stakingRegistry,
-      data: encodeFunctionData({ abi: registryAbi, functionName: "withdrawStake", args: [to] }),
-      label: "Withdraw stake",
-    },
-    ...assets
-      .filter((a) => assetKey(a) !== usdcKey && (holdings[assetKey(a)] ?? 0n) > 0n)
-      .map((a): Call =>
-        a.kind === "eth"
-          ? { to, value: holdings.eth, label: "Sweep ETH" }
-          : { to: a.address, data: erc20Transfer(to, holdings[assetKey(a)]), label: `Sweep ${a.symbol}` },
-      ),
-  ]
+  const base: Call[] = assets
+    .filter((a) => assetKey(a) !== usdcKey && (holdings[assetKey(a)] ?? 0n) > 0n)
+    .map((a): Call =>
+      a.kind === "eth"
+        ? { to, value: holdings.eth, label: "Sweep ETH" }
+        : { to: a.address, data: erc20Transfer(to, holdings[assetKey(a)]), label: `Sweep ${a.symbol}` },
+    )
   const usdcBalance = holdings[usdcKey] ?? 0n
   const sweepUsdc = (amount: bigint): Call => ({ to: d.usdc, data: erc20Transfer(to, amount), label: "Sweep USDC" })
   const fee = estimateFee(d, account, [...base, sweepUsdc(usdcBalance)])
-  return usdcBalance > fee ? [...base, sweepUsdc(usdcBalance - fee)] : base
+  const calls = usdcBalance > fee ? [...base, sweepUsdc(usdcBalance - fee)] : base
+  if (calls.length === 0) throw new Error("There's nothing to move out of this account.")
+  return calls
 }

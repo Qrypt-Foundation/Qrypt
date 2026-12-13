@@ -2,7 +2,7 @@
 import { createNobleFalconSigner } from "./noble-signer.mjs";
 
 export interface FalconSigner {
-  /** 897-byte NIST public key, `0x09 || 512 x 14-bit` coefficients. */
+  /** 897-byte Falcon-512 public key in the standard encoding, `0x09 || 512 x 14-bit` coefficients. */
   rawPublicKey: Uint8Array;
   /** Coefficient-domain key in the ZKNOX compact layout; convert once with FalconKeyConverter.toNttKey. */
   publicKeyCoeffs: Uint8Array;

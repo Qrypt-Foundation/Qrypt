@@ -1,5 +1,7 @@
 # Q-Pay implementation plan
 
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
+
 ## Context
 
 **Event.** ETHGlobal Mumbai. Solo, with Claude Code writing the code. Submissions are due **Sat 7 Nov 09:00 IST**, and you have about 20 or more build hours.

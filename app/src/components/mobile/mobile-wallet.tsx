@@ -218,7 +218,7 @@ export function MobileWallet({ w, account, request, onLock, settings }: Props) {
         <SheetContent side="bottom" className="dark max-h-[85svh] overflow-y-auto bg-lattice p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           <SheetHeader className="sr-only">
             <SheetTitle>Under the hood</SheetTitle>
-            <SheetDescription>Mempool verdicts and frames for your last transaction.</SheetDescription>
+            <SheetDescription>The sponsor and mempool answers, and the frames, for your last transaction.</SheetDescription>
           </SheetHeader>
           <Inspector run={run} tab={tab} onTab={setTab} busy={busy} canRun={!!deployment} onStress={actions.stress} />
         </SheetContent>
