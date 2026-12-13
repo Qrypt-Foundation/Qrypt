@@ -27,6 +27,8 @@ const deployer =
   "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 const recipient = "0x4523452345234523452345234523452345234523";
 const site = "https://localhost";
+// Same WebAuthn relying party, independent origin storage. Both sites are intercepted.
+const recoverySite = "https://localhost:8443";
 const browser = await chromium.launch({ channel: "chromium" });
 let nonce = 0n,
   funds = 0n,
@@ -89,7 +91,11 @@ function rpc(method: string, params: Hex[]) {
         dollars -= 1250000n;
         logs.push({
           address: action.target,
-          topics: [keccak256(toHex("Transfer(address,address,uint256)")), pad(tx.sender.toLowerCase() as Hex), pad(recipient)],
+          topics: [
+            keccak256(toHex("Transfer(address,address,uint256)")),
+            pad(tx.sender.toLowerCase() as Hex),
+            pad(recipient),
+          ],
           data: toHex(1250000n, { size: 32 }),
         });
       } else if (action.data === "0x") {
@@ -112,7 +118,9 @@ function rpc(method: string, params: Hex[]) {
         status: "0x1",
         blockNumber: "0x10",
         blockHash: genesis,
-        frameReceipts: tx.frames.map((_, i) => ({ status: failExecution && i === tx.frames.length - 1 ? "0x0" : "0x1" })),
+        frameReceipts: tx.frames.map((_, i) => ({
+          status: failExecution && i === tx.frames.length - 1 ? "0x0" : "0x1",
+        })),
       };
       return receipt.transactionHash;
     }
@@ -142,7 +150,10 @@ function rpc(method: string, params: Hex[]) {
         );
       if (data.startsWith("0x70a08231"))
         return toHex(to.toLowerCase() === deployment.usdc.toLowerCase() ? dollars : 0n, { size: 32 });
-      const { args } = decodeFunctionData({ abi: parseAbi(["function isValidSignature(bytes32,bytes) returns (bytes4)"]), data });
+      const { args } = decodeFunctionData({
+        abi: parseAbi(["function isValidSignature(bytes32,bytes) returns (bytes4)"]),
+        data,
+      });
       valid(appDigest(to, args[0]), args[1]);
       return "0x1626ba7e" + "00".repeat(28);
     }
@@ -172,7 +183,7 @@ async function intercept(context: BrowserContext) {
         const { method, params = [], id } = body;
         return await route.fulfill({ headers, json: { id, jsonrpc: "2.0", result: rpc(method, params) } });
       }
-      if (url.origin === site && !url.pathname.startsWith("/api/")) {
+      if ((url.origin === site || url.origin === recoverySite) && !url.pathname.startsWith("/api/")) {
         return await route.fulfill({
           path: "app/dist" + (["/app", "/connect"].includes(url.pathname) ? "/index.html" : url.pathname),
         });
@@ -183,7 +194,7 @@ async function intercept(context: BrowserContext) {
         assert.equal(tx.signatures.length, 2);
         return await route.fulfill({ status: 422, json: { error: "Sponsor denied test payment" } });
       }
-      if (saving && url.origin === site && url.pathname === "/api/recovery") {
+      if (saving && (url.origin === site || url.origin === recoverySite) && url.pathname === "/api/recovery") {
         if (req.method() === "PUT") {
           const { id, record, ts, signature } = req.postDataJSON();
           valid(appDigest(record.account, hashMessage(recoveryMessage(id, record, ts))), signature);
@@ -225,7 +236,8 @@ async function protect(p: Page, action: string) {
     .or(root.locator("button:enabled").filter({ hasText: action + " with Face ID" }))
     .first()
     .waitFor();
-  if (await root.getByText("Use a password instead").isVisible()) await root.getByText("Use a password instead").click();
+  if (await root.getByText("Use a password instead").isVisible())
+    await root.getByText("Use a password instead").click();
   await root.locator("#vault-password").fill(password);
   await root.locator("#vault-confirm").fill(password);
   await click(p, action + " with a password");
@@ -234,7 +246,11 @@ async function backup(p: Page) {
   await p.getByLabel("Backup password").fill(filePassword);
   const download = p.waitForEvent("download");
   await click(p, "Download backup");
-  const file = { name: "backup.json", mimeType: "application/json", buffer: readFileSync(await (await download).path()) };
+  const file = {
+    name: "backup.json",
+    mimeType: "application/json",
+    buffer: readFileSync(await (await download).path()),
+  };
   await p.getByLabel("Reopen backup file").setInputFiles(file);
   await click(p, "Verify backup");
   return file;
@@ -350,7 +366,10 @@ try {
       if (event.origin !== location.origin) return;
       if (event.data.type === "qrypt:ready")
         win!.postMessage(
-          { type: "qrypt:request", request: { method: "personal_sign", id: "demo", params: ["test app approval", address] } },
+          {
+            type: "qrypt:request",
+            request: { method: "personal_sign", id: "demo", params: ["test app approval", address] },
+          },
           location.origin,
         );
       if (event.data.type === "qrypt:response") document.title = String(event.data.response.result?.length);
@@ -369,12 +388,11 @@ try {
   const currentRecovery = recovery;
   assert(currentRecovery && currentRecovery.id === staleRecovery.id);
   assert.notDeepEqual(currentRecovery.record, staleRecovery.record);
-  // Clear only the disposable test origin in the isolated browser.
-  await p.evaluate(() => {
-    localStorage.clear();
-    sessionStorage.clear();
-  });
-  await p.reload();
+  // Keep the original vault intact. Only the virtual authenticator and the
+  // encrypted server record are available at this second origin.
+  await p.goto(recoverySite + "/app");
+  await button(p, "Recover with passkey").waitFor();
+  assert.equal(await p.evaluate(() => Object.keys(localStorage).some((k) => k.endsWith(".vault"))), false);
   // A server can return an older, correctly encrypted record for this credential.
   recovery = staleRecovery;
   await click(p, "Recover with passkey");
@@ -384,8 +402,10 @@ try {
   recovery = currentRecovery;
   await click(p, "Recover with passkey");
   assert.equal(await button(p, "Copy address").innerText(), address);
+  await click(p, "Check app signature");
+  await p.getByText(/ERC-1271 proof verified/).waitFor();
   saving = false;
-  console.log("PASS dapp popup signature, stale passkey record rejection and refreshed passkey recovery");
+  console.log("PASS dapp popup signature, stale passkey rejection, fresh-origin recovery and recovered app proof");
   await p.context().close();
   for (const file of [old, rotated]) {
     p = await open("/app");
@@ -432,7 +452,11 @@ try {
     const extension = await chromium.launchPersistentContext("", {
       channel: "chromium",
       headless: true,
-      args: ["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-extensions-except=" + dist, "--load-extension=" + dist],
+      args: [
+        "--host-resolver-rules=MAP * ~NOTFOUND",
+        "--disable-extensions-except=" + dist,
+        "--load-extension=" + dist,
+      ],
     });
     try {
       await intercept(extension);
