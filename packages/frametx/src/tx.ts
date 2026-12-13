@@ -94,7 +94,7 @@ const toAddress = (v: Rlp | undefined): Address | null => (asHex(v) === "0x" ? n
 
 /** Inverse of `encodeTx`. Throws on anything that is not a well-formed frame transaction. */
 export function decodeTx(raw: Hex): FrameTx {
-  if (!raw.startsWith(FRAME_TX_TYPE)) throw new Error("not a frame transaction");
+  if (!/^0x06(?:[0-9a-fA-F]{2})+$/.test(raw)) throw new Error("not a frame transaction");
   const fields = asList(fromRlp(`0x${raw.slice(4)}`) as Rlp);
   // Both revisions use type 0x06. Daisugi has a separate signature list and no blobs here.
   if (fields.length !== 8 || asList(fields[7]).length !== 0) throw Error("unsupported Daisugi envelope");
@@ -102,7 +102,7 @@ export function decodeTx(raw: Hex): FrameTx {
   const [maxFee, maxPriorityFeePerGas] = asList(fees);
   const from = toAddress(sender);
   if (!from) throw new Error("frame transaction has no sender");
-  return {
+  const tx: FrameTx = {
     chainId: toInt(chainId),
     nonceKeys: asList(nonceKeys).map(toInt),
     nonce: toInt(nonce),
@@ -110,14 +110,19 @@ export function decodeTx(raw: Hex): FrameTx {
     frames: asList(frames).map((f) => {
       const [mode, flags, target, limits, value, data] = asList(f);
       const [execution, state] = asList(limits);
+      if (toInt(mode) > 2n || toInt(flags) > 7n) throw new Error("unsupported Daisugi mode or flags");
       return { mode: Number(toInt(mode)) as Mode, flags: Number(toInt(flags)), target: toAddress(target), limits: { execution: toInt(execution), state: toInt(state) }, value: toInt(value), data: asHex(data) };
     }),
     signatures: asList(signatures).map((s) => {
       const [scheme, signer, msg, signature] = asList(s);
+      if (toInt(scheme) > 2n) throw new Error("unsupported Daisugi signature scheme");
       return { scheme: Number(toInt(scheme)) as Scheme, signer: toAddress(signer), msg: asHex(msg) === "0x" ? null : asHex(msg), signature: asHex(signature) };
     }),
     fees: { maxFee: toInt(maxFee), maxPriorityFeePerGas: toInt(maxPriorityFeePerGas) },
   };
+  // Never display or co-sign a normalized version of a different wire payload.
+  if (encodeTx(tx) !== raw.toLowerCase()) throw new Error("non-canonical Daisugi encoding");
+  return tx;
 }
 
 /** The identifying hash the node returns from `eth_sendRawTransaction`. */

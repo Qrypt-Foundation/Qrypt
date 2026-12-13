@@ -2,7 +2,7 @@ import { decodeHegota, encodeHegota, hegotaHashes, leanProofFrame } from "../pac
 import { decodeTx, encodeTx, sigHash } from "@qpay/frametx";
 import vectors from "./fixtures/hegota-hashes-58942c65b3.json";
 import assert from "node:assert/strict";
-import { keccak256, size, slice, toHex, type Hex } from "viem";
+import { concat, fromRlp, keccak256, size, slice, toHex, toRlp, type Hex } from "viem";
 import { daisugiLean as current, hegotaFixture as next, checkNetwork } from "../packages/protocol/src/profiles.ts";
 import { identity, build } from "../app/src/lib/lean/account.ts";
 import vector from "./fixtures/hegota-58942c65b3.json";
@@ -76,3 +76,18 @@ assert.throws(() => encodeHegota({ ...mixed, frames: [mixed.frames.at(-1)!, proo
 proofFrame.data = `${proofFrame.data}00`;
 assert.notEqual(hegotaHashes(mixed).sigHash, original.sigHash);
 console.log("PASS", vectors.length, "Hegotá envelope and hash vectors, cross-revision rejection and proof boundaries");
+
+// Reject ambiguous input before presenting a decoded transaction or its hash.
+const raw = encodeTx(first);
+assert.equal(encodeTx(decodeTx(raw)), raw);
+const fields = fromRlp(slice(raw, 1));
+assert(Array.isArray(fields));
+const malformed = (index: number, field: (typeof fields)[number]) =>
+  concat(["0x06", toRlp(fields.map((original, i) => (i === index ? field : original)))]);
+assert.throws(() => decodeTx(malformed(2, "0x00"))); // zero nonce must be the empty byte string
+assert.throws(() => decodeTx(malformed(6, ["0x", "0x", "0x"])));
+assert.throws(() => decodeTx(malformed(7, [digest])));
+assert.throws(() => decodeTx(`${raw}0`));
+assert.throws(() => decodeTx(`${raw}00`));
+assert.throws(() => decodeTx(encodeTx({ ...first, frames: [{ ...first.frames[0], flags: 8 }] })));
+console.log("PASS Daisugi canonical wire round trip and malformed input checks");
