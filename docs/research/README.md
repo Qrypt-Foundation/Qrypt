@@ -4,6 +4,8 @@
 
 ## Current direction
 
+**[Key rotation](rotation.md) and [recovery](rotation-recovery.md).** The same Daisugi address accepted a replacement key, rejected the old proof and spent again after file restoration. Passkey recovery tests use a virtual authenticator.
+
 **[Phase 2 · Payments and integration](phase-2.md).** Try the token portfolio, optional sponsorship, swaps, dapp approvals, extension and passkey recovery. See the test coverage and outstanding public checks.
 
 **[Phase 1 · Ethereum upgrade compatibility](ethereum-upgrades.md).** The default web wallet uses Daisugi leanSPHINCS. Hegotá proof encoding is tested offline. Only Daisugi signing is enabled.
@@ -35,6 +37,7 @@ Each report links its primary evidence next to the relevant claim. The table ide
 | [19 · Payments, swaps and app approvals](phase-2.md) | Which features work with leanSPHINCS? | [Browser suite](../../scripts/e2e-lean.ts), [policy tests](../../scripts/check-lean-payments.ts) and read-only Daisugi checks. |
 | [20 · Phase 2 public checks](phase-2-live.md) | Can the integrated wallet activate and trade with operator requests blocked? | [Receipt verifier](../../scripts/verify-lean-receipts.ts), blocks 180302–180321. Faucet, two payments and two swaps. |
 | [21 · Key rotation](rotation.md) | Does an old signature stop working at the same address? | [Historical verification](../../scripts/verify-lean-receipts.ts), blocks 180339–180340. |
+| [22 · Recovery after rotation](rotation-recovery.md) | Which backups still work? | [Restored payment](../../scripts/verify-lean-receipts.ts), block 180342. [Simulated stale passkey recovery](../../scripts/e2e-lean.ts). |
 | [18 · Ethereum upgrade compatibility](ethereum-upgrades.md) | Which changes require a new wallet implementation? | [Ethereum test release](https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0) and [offline tests](../../scripts/check-profiles.ts). |
 | [17 · Web wallet integration](wallet-integration.md) | Can the wallet operate without Qrypt services? | [Browser test](../../scripts/e2e-lean.ts) with simulated RPC, [network checks](../../app/src/lib/lean/network.ts) and read-only Daisugi block 179254. |
 | [16 · WASM signing latency](lean-performance.md) | Can signing beat 200 ms? | [Chromium benchmark](../../spikes/first-payment/wasm/README.md) and [wallet equivalence test](../../spikes/first-payment/wasm/test/account.ts). Desktop only. |

@@ -317,6 +317,26 @@ try {
   await click(p, "Get swap quote");
   await p.getByText(/Minimum received/).waitFor();
   await click(p, "Back");
+  const cdp = await p.context().newCDPSession(p);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      ctap2Version: "ctap2_1",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      hasPrf: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  saving = true;
+  await click(p, "Backup");
+  await click(p, "Save passkey recovery");
+  await p.getByText("Encrypted passkey recovery saved.").waitFor();
+  const staleRecovery = recovery;
+  assert(staleRecovery);
   await click(p, "Rotate");
   await click(p, "Prepare new key");
   const rotated = await backup(p);
@@ -343,34 +363,29 @@ try {
   assert.equal(await p.evaluate(() => localStorage.getItem("eyrie.vault")), null);
   if (!approval.isClosed()) await approval.waitForEvent("close");
   await p.bringToFront();
-  const cdp = await p.context().newCDPSession(p);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      ctap2Version: "ctap2_1",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      hasPrf: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  saving = true;
   await click(p, "Backup");
   await click(p, "Save passkey recovery");
   await p.getByText("Encrypted passkey recovery saved.").waitFor();
+  const currentRecovery = recovery;
+  assert(currentRecovery && currentRecovery.id === staleRecovery.id);
+  assert.notDeepEqual(currentRecovery.record, staleRecovery.record);
   // Clear only the disposable test origin in the isolated browser.
   await p.evaluate(() => {
     localStorage.clear();
     sessionStorage.clear();
   });
   await p.reload();
+  // A server can return an older, correctly encrypted record for this credential.
+  recovery = staleRecovery;
+  await click(p, "Recover with passkey");
+  await p.getByText(/This recovery no longer controls the account/).waitFor();
+  await p.reload();
+  await button(p, "Recover with passkey").waitFor();
+  recovery = currentRecovery;
   await click(p, "Recover with passkey");
   assert.equal(await button(p, "Copy address").innerText(), address);
   saving = false;
-  console.log("PASS dapp popup signature and simulated passkey recovery");
+  console.log("PASS dapp popup signature, stale passkey record rejection and refreshed passkey recovery");
   await p.context().close();
   for (const file of [old, rotated]) {
     p = await open("/app");

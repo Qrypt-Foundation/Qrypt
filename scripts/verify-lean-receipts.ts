@@ -23,6 +23,7 @@ const cases = [
   [180319, "0x231abcf09bc69918f57f243cf3bdb338bb9848f7c5ca33a9479cda02d4fe5b5a", 3, 2, -(10n ** 15n), 3015733n],
   [180321, "0x026c98728bcc5fae56a38ad0ea279b0dfb3ba39afec4a52172df4ff2359a50bf", 4, 4, 32971457739742n, -100000n],
   [rotation, "0xbaa3d335a843def56a91d44aab23514f5273f6157487707afd99d384bc6670b8", 5, 2, 0n, 0n],
+  [180342, "0xb89a86952968300f53ca43c5074e538060454221a5dc2ac7a350f978e29edd26", 6, 2, -(10n ** 14n), 0n],
 ] as const;
 const read = <T = Hex>(method: string, ...args: unknown[]) => rpc<T>(url, method, args);
 const block = (height: number) => read<{ hash: Hex }>("eth_getBlockByNumber", toHex(height), false);
