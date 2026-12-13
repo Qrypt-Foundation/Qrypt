@@ -1,0 +1,8 @@
+{
+  "name": "lean-wasm-toolchain",
+  "private": true,
+  "dependencies": {
+    "@yowasp/clang": "22.0.0-git20695-13",
+    "esbuild": "0.25.12"
+  }
+}

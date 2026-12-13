@@ -1,0 +1,90 @@
+ℹ pass 35
+=== legacy ===
+QRYPT legacy-deferred rejected work=2420100 cap=500000
+QRYPT normal legacy-initialization bytes=1882 work=22800 frames=100,881521 gas=925307 code=571
+QRYPT legacy-altered-payment rejected validation prefix frame reverted
+QRYPT normal legacy-self-pay bytes=1171 work=420100 frames=366945,2600 gas=399651 code=571
+QRYPT legacy-replay rejected frame transaction nonce too low
+QRYPT normal legacy-repeat bytes=1171 work=420100 frames=367317,2600 gas=400023 code=571
+QRYPT underfunded legacy-initialization bytes=1882 work=22800 frames=100,881521 gas=925307 code=571
+QRYPT legacy-self-pay one wei rejected validation prefix frame reverted
+QRYPT valueOnly legacy-initialization bytes=1882 work=22800 frames=100,881521 gas=925307 code=571
+QRYPT legacy-self-pay payment failed, paid=399653797557 nonce=2 code=571
+QRYPT valueOnly legacy-self-pay bytes=1171 work=420100 frames=366945,2600 gas=399651 code=571
+QRYPT valueOnly legacy-repeat bytes=1171 work=420100 frames=367317,2600 gas=400023 code=571
+  succeeded: 3
+=== historical ===
+QRYPT normal historical-lean bytes=7981 work=180100 frames=53677,84312,2600 gas=324965 code=77
+QRYPT historical-lean one wei rejected validation prefix frame reverted
+QRYPT historical-lean payment failed, paid=324965002274755 nonce=2 code=77
+QRYPT valueOnly historical-lean bytes=7981 work=180100 frames=53677,84312,2600 gas=324965 code=77
+  succeeded: 3
+=== inline ===
+QRYPT inline-wrong-chain rejected InvalidTxChainId: Expected 31337, got 31338.
+QRYPT inline-altered-payment rejected validation prefix frame reverted
+QRYPT inline-first ERC-1271 old and new key checks passed
+QRYPT normal inline-first bytes=2844 work=495100 frames=147465,297291,2600 gas=503529 code=562
+QRYPT inline-replay rejected frame transaction nonce too low
+QRYPT normal inline-repeat bytes=2201 work=340100 frames=297291,2600 gas=346249 code=562
+QRYPT inline-rotation ERC-1271 old and new key checks passed
+QRYPT normal inline-rotation bytes=2231 work=340100 frames=297105,22193 gas=366232 code=562
+QRYPT inline-old-key rejected validation prefix frame reverted
+QRYPT normal inline-new-key bytes=2201 work=340100 frames=297064,2600 gas=345986 code=562
+QRYPT inline-first one wei rejected validation prefix frame reverted
+QRYPT inline-first payment failed, paid=503532524703 nonce=2 code=562
+QRYPT valueOnly inline-first bytes=2844 work=495100 frames=147465,297291,2600 gas=503529 code=562
+QRYPT valueOnly inline-repeat bytes=2201 work=340100 frames=297291,2600 gas=346249 code=562
+QRYPT predeployed inline-outside-create bytes=774 work=22800 frames=100,147465 gas=173727 code=562
+QRYPT inline-stale-first rejected frame transaction nonce too low
+QRYPT predeployed inline-rebuilt bytes=2201 work=340100 frames=298925,2600 gas=347883 code=562
+QRYPT predeployed inline-repeat bytes=2201 work=340100 frames=297291,2600 gas=346249 code=562
+  succeeded: 4
+=== proxy ===
+QRYPT proxy-wrong-chain rejected InvalidTxChainId: Expected 31337, got 31338.
+QRYPT proxy-altered-payment rejected validation prefix frame reverted
+QRYPT proxy-first ERC-1271 old and new key checks passed
+QRYPT normal proxy-first bytes=2354 work=450100 frames=50160,301882,2600 gas=403379 code=77
+QRYPT proxy-replay rejected frame transaction nonce too low
+QRYPT normal proxy-repeat bytes=2201 work=370100 frames=301231,2600 gas=350189 code=77
+QRYPT proxy-rotation ERC-1271 old and new key checks passed
+QRYPT normal proxy-rotation bytes=2231 work=370100 frames=301138,22561 gas=370633 code=77
+QRYPT proxy-old-key rejected validation prefix frame reverted
+QRYPT normal proxy-new-key bytes=2201 work=370100 frames=300008,2600 gas=348930 code=77
+QRYPT proxy-first one wei rejected validation prefix frame reverted
+QRYPT proxy-first payment failed, paid=403381823653 nonce=2 code=77
+QRYPT valueOnly proxy-first bytes=2354 work=450100 frames=50160,301882,2600 gas=403379 code=77
+QRYPT valueOnly proxy-repeat bytes=2201 work=370100 frames=301231,2600 gas=350189 code=77
+QRYPT predeployed proxy-outside-create bytes=283 work=22800 frames=100,50160 gas=68986 code=77
+QRYPT proxy-stale-first rejected frame transaction nonce too low
+QRYPT predeployed proxy-rebuilt bytes=2201 work=370100 frames=301138,2600 gas=350096 code=77
+QRYPT predeployed proxy-repeat bytes=2201 work=370100 frames=301231,2600 gas=350189 code=77
+  succeeded: 4
+=== lean ===
+QRYPT 25 contract probes passed
+QRYPT lean-tamper-7580 rejected validation prefix frame reverted
+QRYPT lean-tamper-6556 rejected validation prefix frame reverted
+QRYPT lean-tamper-6552 rejected validation prefix frame reverted
+QRYPT lean-tamper-6424 rejected validation prefix frame reverted
+QRYPT lean-tamper-5400 rejected validation prefix frame reverted
+QRYPT lean-tamper-5396 rejected validation prefix frame reverted
+QRYPT lean-tamper-5268 rejected validation prefix frame reverted
+QRYPT lean-tamper-4244 rejected validation prefix frame reverted
+QRYPT lean-tamper-4240 rejected validation prefix frame reverted
+QRYPT lean-tamper-32 rejected validation prefix frame reverted
+QRYPT lean-tamper-16 rejected validation prefix frame reverted
+QRYPT lean-tamper-0 rejected validation prefix frame reverted
+QRYPT lean-wrong-key rejected validation prefix frame reverted
+QRYPT lean-wrong-chain rejected InvalidTxChainId: Expected 31337, got 31338.
+QRYPT lean-altered-payment rejected validation prefix frame reverted
+QRYPT normal lean-first bytes=7973 work=180100 frames=53677,84197,2600 gas=324965 code=77
+QRYPT lean-replay rejected frame transaction nonce too low
+QRYPT normal lean-repeat bytes=7868 work=100100 frames=84192,2600 gas=322730 code=77
+QRYPT lean-first one wei rejected validation prefix frame reverted
+QRYPT lean-first payment failed, paid=324967274755 nonce=2 code=77
+QRYPT valueOnly lean-first bytes=7973 work=180100 frames=53677,84197,2600 gas=324965 code=77
+QRYPT valueOnly lean-repeat bytes=7868 work=100100 frames=84192,2600 gas=322730 code=77
+QRYPT predeployed lean-outside-create bytes=234 work=22800 frames=100,56177 gas=73803 code=77
+QRYPT lean-stale-first rejected frame transaction nonce too low
+QRYPT predeployed lean-rebuilt bytes=7868 work=100100 frames=84197,2600 gas=322730 code=77
+QRYPT predeployed lean-repeat bytes=7868 work=100100 frames=84192,2600 gas=322730 code=77
+  succeeded: 4
