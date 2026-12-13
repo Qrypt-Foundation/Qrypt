@@ -25,6 +25,8 @@ The earlier [cross-verifier experiment](lean-profiles.md) found the message mapp
 - Fresh accounts use storage format v2. There is no conversion of prototype v1 files or Falcon keys. Prior storage is left alone. Falcon is available for demonstrations of sponsorship, USDC, Connect and the extension. Its existing dashboard still uses its own implementation.
 - Run `pnpm test:profiles` for the [boundary tests](../../scripts/check-profiles.ts). They pin the Daisugi address and signing hash, reject mismatched network and signature inputs, and reconstruct Hegotá proof bytes using the first valid [Ethereum execution-specs vector](https://github.com/ethereum/execution-specs/blob/58942c65b3/tests/bogota/eip8141_frame_transactions/leansphincs_vectors.json) named second_counter, [copied here](../../scripts/fixtures/hegota-58942c65b3.json). This tests serialization only. Run `pnpm test:lean` for the production web build and [isolated browser lifecycle](../../scripts/e2e-lean.ts).
 
+The [Phase 3 follow-up](hegota-envelope.md) implements the offline encoder, decoder and hash comparisons in gate 2. The remaining live and client checks still apply.
+
 ## Next release gates
 
 1. Before enabling a network, pin its [devnet specification](https://notes.ethereum.org/@ethpandaops/hegota-devnet-0), genesis, supported activation window, RPC, explorer, faucet and executable client revisions. Test a same-chain fork boundary and refuse signing outside the supported window. Do not silently downgrade after RPC errors.

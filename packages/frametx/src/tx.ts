@@ -95,7 +95,10 @@ const toAddress = (v: Rlp | undefined): Address | null => (asHex(v) === "0x" ? n
 /** Inverse of `encodeTx`. Throws on anything that is not a well-formed frame transaction. */
 export function decodeTx(raw: Hex): FrameTx {
   if (!raw.startsWith(FRAME_TX_TYPE)) throw new Error("not a frame transaction");
-  const [chainId, nonceKeys, nonce, sender, frames, signatures, fees] = asList(fromRlp(`0x${raw.slice(4)}`) as Rlp);
+  const fields = asList(fromRlp(`0x${raw.slice(4)}`) as Rlp);
+  // Both revisions use type 0x06. Daisugi has a separate signature list and no blobs here.
+  if (fields.length !== 8 || asList(fields[7]).length !== 0) throw Error("unsupported Daisugi envelope");
+  const [chainId, nonceKeys, nonce, sender, frames, signatures, fees] = fields;
   const [maxFee, maxPriorityFeePerGas] = asList(fees);
   const from = toAddress(sender);
   if (!from) throw new Error("frame transaction has no sender");

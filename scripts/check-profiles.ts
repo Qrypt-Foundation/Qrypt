@@ -1,8 +1,10 @@
+import { decodeHegota, encodeHegota, hegotaHashes, leanProofFrame } from "../packages/protocol/src/hegota.ts";
+import { decodeTx, encodeTx, sigHash } from "@qpay/frametx";
+import vectors from "./fixtures/hegota-hashes-58942c65b3.json";
 import assert from "node:assert/strict";
 import { keccak256, size, slice, toHex, type Hex } from "viem";
 import { daisugiLean as current, hegotaFixture as next, checkNetwork } from "../packages/protocol/src/profiles.ts";
 import { identity, build } from "../app/src/lib/lean/account.ts";
-import { sigHash } from "@qpay/frametx";
 import vector from "./fixtures/hegota-58942c65b3.json";
 import artifact from "../app/src/lib/lean/account.json";
 
@@ -33,3 +35,44 @@ checkNetwork(current.network, toHex(chainId), genesis);
 assert.throws(() => checkNetwork(current.network, toHex(chainId), "0x00"));
 assert.throws(() => checkNetwork(current.network, "0x1", genesis));
 console.log("PASS Daisugi identity and Hegotá v0.1.0 proof encoding boundaries");
+
+for (const vector of vectors) {
+  const raw = vector.rawTransaction as Hex;
+  const tx = decodeHegota(raw);
+  assert.equal(encodeHegota(tx), raw);
+  const { claims, ...hashes } = hegotaHashes(tx);
+  assert.deepEqual(hashes, {
+    sigHash: vector.sigHash,
+    proofDigests: vector.proofDigests,
+    witnessHash: vector.witnessHash,
+    txHash: vector.txHash,
+  });
+  assert.throws(() => decodeTx(raw), /unsupported Daisugi/);
+  if (claims.length) assert.equal(claims[0].message, hashes.sigHash);
+}
+assert.throws(() => decodeHegota(encodeTx(first)));
+const mixed = decodeHegota(vectors.find((v) => v.name === "mixed")!.rawTransaction as Hex);
+const original = hegotaHashes(mixed);
+assert.equal(BigInt(original.claims[1].message), 3n);
+const withLean = (msg: Hex | null, signature: Hex) => ({
+  ...mixed,
+  frames: [leanProofFrame(pk, msg, signature), ...mixed.frames.slice(2)],
+});
+const explicit = decodeHegota(encodeHegota(withLean(digest, sig)));
+assert.equal(explicit.frames[0].data, verifierInput);
+assert.deepEqual(hegotaHashes(explicit).claims, [{ key, message: digest, proof }]);
+const placeholder = hegotaHashes(withLean(null, toHex(new Uint8Array(5646))));
+const filled = hegotaHashes(withLean(null, sig));
+assert.equal(filled.claims[0].message, placeholder.sigHash);
+assert.equal(filled.sigHash, placeholder.sigHash);
+assert.notEqual(filled.txHash, placeholder.txHash);
+assert.throws(() => leanProofFrame(pk, toHex(0, { size: 32 }), sig));
+assert.throws(() => leanProofFrame(pk, null, toHex(new Uint8Array(current.signatureBytes))));
+const proofFrame = mixed.frames[0];
+for (const bad of [{ flags: 1 }, { state: 1n }, { data: "0x12" as Hex }, { data: toHex(new Uint8Array(64)) }]) {
+  assert.throws(() => encodeHegota({ ...mixed, frames: [{ ...proofFrame, ...bad }] }));
+}
+assert.throws(() => encodeHegota({ ...mixed, frames: [mixed.frames.at(-1)!, proofFrame] }));
+proofFrame.data = `${proofFrame.data}00`;
+assert.notEqual(hegotaHashes(mixed).sigHash, original.sigHash);
+console.log("PASS", vectors.length, "Hegotá envelope and hash vectors, cross-revision rejection and proof boundaries");

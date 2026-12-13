@@ -4,6 +4,8 @@
 
 ## Current direction
 
+**[Phase 3 · Hegotá envelope](hegota-envelope.md).** Five upstream hash vectors pass offline. On Daisugi, the [expired swap](atomic-rollback.md) restored both allowances and the [sponsored transfer](lean-sponsorship.md) left wallet ETH unchanged.
+
 **[Key rotation](rotation.md) and [recovery](rotation-recovery.md).** The same Daisugi address accepted a replacement key, rejected the old proof and spent again after file restoration. Passkey recovery tests use a virtual authenticator.
 
 **[Phase 2 · Payments and integration](phase-2.md).** Try the token portfolio, optional sponsorship, swaps, dapp approvals, extension and passkey recovery. See the test coverage and outstanding public checks.
@@ -40,6 +42,7 @@ Each report links its primary evidence next to the relevant claim. The table ide
 | [22 · Recovery after rotation](rotation-recovery.md) | Which backups still work? | [Restored payment](../../scripts/verify-lean-receipts.ts), block 180342. [Simulated stale passkey recovery](../../scripts/e2e-lean.ts). |
 | [23 · Atomic swap rollback](atomic-rollback.md) | Do approvals survive an expired router call? | [State checks](../../scripts/verify-lean-execution.ts), block 180370. |
 | [24 · USDC sponsorship](lean-sponsorship.md) | Who pays for a sponsored lean payment? | [Public fee and transfer checks](../../scripts/verify-lean-execution.ts), block 180372. |
+| [25 · Hegotá envelope](hegota-envelope.md) | Can the two transaction revisions be distinguished and hashed independently? | [Five pinned Ethereum vectors](../../scripts/fixtures/hegota-hashes-58942c65b3.json), offline. |
 | [18 · Ethereum upgrade compatibility](ethereum-upgrades.md) | Which changes require a new wallet implementation? | [Ethereum test release](https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0) and [offline tests](../../scripts/check-profiles.ts). |
 | [17 · Web wallet integration](wallet-integration.md) | Can the wallet operate without Qrypt services? | [Browser test](../../scripts/e2e-lean.ts) with simulated RPC, [network checks](../../app/src/lib/lean/network.ts) and read-only Daisugi block 179254. |
 | [16 · WASM signing latency](lean-performance.md) | Can signing beat 200 ms? | [Chromium benchmark](../../spikes/first-payment/wasm/README.md) and [wallet equivalence test](../../spikes/first-payment/wasm/test/account.ts). Desktop only. |
