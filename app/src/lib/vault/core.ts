@@ -2,7 +2,7 @@ import type { Hex } from "viem"
 import type { KeyStore } from "@/lib/keystore"
 
 /**
- * The encrypted key store shared by the website and the extension. A random data key encrypts the Falcon seed; the
+ * The encrypted key store shared by the website and the extension. A random data key encrypts the wallet key material; the
  * data key is wrapped once per way of unlocking: a password (PBKDF2) and/or a passkey (WebAuthn PRF through HKDF).
  * Unlocking puts the data key in the backend's session area, and it locks again after 15 idle minutes.
  */
@@ -41,8 +41,6 @@ export interface VaultBackend {
 
 export type VaultState = "none" | "locked" | "unlocked"
 
-const VAULT = "eyrie.vault"
-const SESSION = "eyrie.session"
 const PBKDF2_ITERATIONS = 600_000
 export const AUTO_LOCK_MS = 15 * 60 * 1000
 
@@ -60,7 +58,7 @@ export async function seal(key: CryptoKey, plain: Uint8Array<ArrayBuffer>): Prom
 export const open = async (key: CryptoKey, s: Sealed) =>
   new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromHex(s.iv) }, key, fromHex(s.ct)))
 
-async function passwordKey(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number) {
+export async function passwordKey(password: string, salt: Uint8Array<ArrayBuffer>, iterations: number) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"])
   return crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, base, { name: "AES-GCM", length: 256 }, false, [
     "encrypt",
@@ -80,7 +78,9 @@ export interface PasskeyKey {
   prfSalt: Hex
 }
 
-export function makeVault(backend: VaultBackend) {
+export function makeVault(backend: VaultBackend, namespace = "eyrie") {
+  const VAULT = namespace + ".vault"
+  const SESSION = namespace + ".session"
   const readVault = () => backend.read<Vault>("local", VAULT)
   const writeVault = (v: Vault) => backend.write("local", VAULT, v)
   const readSession = async () => {
@@ -140,19 +140,27 @@ export function makeVault(backend: VaultBackend) {
       return (await readSession()) ? "unlocked" : "locked"
     },
 
-    /** Creates an empty vault with at least one way to unlock it, and leaves it unlocked. */
-    async create(unlockWith: { password?: string; passkey?: PasskeyKey }) {
+    /** Creates a vault with at least one way to unlock it, and leaves it unlocked. */
+    async create(unlockWith: { password?: string; passkey?: PasskeyKey }, initialSeed?: Hex) {
       if (!unlockWith.password && !unlockWith.passkey) throw new Error("A vault needs a password or a passkey.")
       const dataKey = random(32)
       const p = unlockWith.passkey
       await writeVault({
         v: 1,
+        seed: initialSeed ? await seal(await aes(dataKey), fromHex(initialSeed)) : undefined,
         dataKey: {
           byPassword: unlockWith.password ? await wrapForPassword(dataKey, unlockWith.password) : undefined,
           byTouchId: p ? { ...(await seal(p.kek, dataKey)), credentialId: p.credentialId, prfSalt: p.prfSalt } : undefined,
         },
       })
       await startSession(dataKey)
+    },
+
+    /** Commit the already sealed pending key in a single durable write. */
+    async promotePending() {
+      const { vault } = await unlocked()
+      if (!vault.pendingSeed) throw new Error("No pending key.")
+      await writeVault({ ...vault, seed: vault.pendingSeed, pendingSeed: undefined })
     },
 
     unlockWithPassword,

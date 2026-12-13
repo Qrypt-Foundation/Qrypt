@@ -25,8 +25,8 @@ const FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
 export function Features() {
   return (
     <Section id="wallet" className="border-t">
-      <SectionHeading eyebrow="The wallet" title={<>A whole wallet, <em>post-quantum all the way down.</em></>}>
-        Payments are where it starts. Everything else a wallet does runs on the same Falcon-signed frame transactions.
+      <SectionHeading eyebrow="Falcon demo" title={<>Explore <em>sponsored payments.</em></>}>
+        The Falcon demo includes payment links and custom tokens. The default leanSPHINCS wallet supports ETH, USDC and tEUR, swaps, app approvals and optional passkey recovery.
       </SectionHeading>
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {FEATURES.map((f) => (
@@ -42,6 +42,7 @@ export function Features() {
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-3">
+        <Button nativeButton={false} render={<a href="/app?profile=falcon" />}>Open Falcon demo</Button>
         <Button nativeButton={false} render={<a href="/dapp" />}>
           Try a dapp with Qrypt
           <ExternalLinkIcon data-icon="inline-end" />

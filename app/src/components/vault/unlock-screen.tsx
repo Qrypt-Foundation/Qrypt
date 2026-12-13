@@ -9,7 +9,7 @@ import { askPasskey } from "@/lib/passkey"
 import type { VaultApi } from "@/lib/vault/core"
 
 /** Face ID first when the vault has a passkey; the password form when it has one. */
-export function UnlockScreen({ vault }: { vault: VaultApi }) {
+export function UnlockScreen({ vault, alternative }: { vault: VaultApi; alternative?: React.ReactNode }) {
   const [methods, setMethods] = useState<{ passkey?: string; password: boolean } | null>(null)
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
@@ -37,7 +37,7 @@ export function UnlockScreen({ vault }: { vault: VaultApi }) {
       <LogoMark className="size-12" />
       <div className="flex flex-col gap-1">
         <h1 className="text-xl font-semibold">Welcome back</h1>
-        <p className="text-sm text-muted-foreground">Unlock to use your Falcon key.</p>
+        <p className="text-sm text-muted-foreground">Unlock to use your wallet key.</p>
       </div>
       <div className="flex w-full max-w-xs flex-col gap-3">
         {methods?.passkey && (
@@ -75,6 +75,7 @@ export function UnlockScreen({ vault }: { vault: VaultApi }) {
             </Button>
           </form>
         )}
+        {alternative}
         {error && <FieldError>{error}</FieldError>}
       </div>
     </div>

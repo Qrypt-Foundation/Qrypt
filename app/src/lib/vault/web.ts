@@ -32,3 +32,7 @@ const webBackend: VaultBackend = {
 }
 
 export const webVault = makeVault(webBackend)
+
+export function accountVault(namespace: string) {
+  return makeVault(webBackend, namespace)
+}

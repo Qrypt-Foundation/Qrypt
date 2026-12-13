@@ -140,7 +140,7 @@ async function poll(last: bigint): Promise<bigint> {
       title: `Received ${amount(l.args.value, token.decimals)} ${token.symbol}`,
       body: `From ${from} · block ${l.blockNumber}`,
       tag: `${l.transactionHash}-${l.logIndex}`,
-      url: "/app#activity",
+      url: "/app?profile=falcon#activity",
     });
   }
   return to;

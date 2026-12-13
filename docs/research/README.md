@@ -1,0 +1,69 @@
+# Qrypt research index
+
+**13 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
+
+## Current direction
+
+**[Phase 2 · Payments and integration](phase-2.md).** Try the token portfolio, optional sponsorship, swaps, dapp approvals, extension and passkey recovery. See the test coverage and outstanding public checks.
+
+**[Phase 1 · Ethereum upgrade compatibility](ethereum-upgrades.md).** The default web wallet uses Daisugi leanSPHINCS. Hegotá proof encoding is tested offline. Only Daisugi signing is enabled.
+
+**[Try the integrated web profile](wallet-integration.md).** New leanSPHINCS wallets can activate on first spend. Browser tests use simulated receipts. Public inclusion of this account version remains open.
+
+**[Custom leanSPHINCS is the leading devnet candidate](programmable-lean.md).** It supports key rotation and app signatures. The [WASM signer](lean-performance.md) took 36.8 ms at the median on desktop Chromium. A separate new account can switch algorithms without moving funds. Check [signer security](lean-security.md) and [profile compatibility](lean-profiles.md) before choosing a verifier or key policy. These are experiments, with no changes to existing accounts.
+
+**[Live first payments](live-payments.md)** confirm public inclusion for both profiles and a direct lean faucet payout. [Browser signing](browser-restore.md) covers the backup and offline checks.
+
+**[Read the feasibility results](feasibility.md)** or [run the experiment](../../spikes/first-payment/README.md). Both account families made a first payment locally. Study 12 proposed a standalone Falcon browser wallet. The current investigation tests whether a programmable lean account can cover the same requirements. Production recovery remains open.
+
+**[Start with the operator-offline first payment plan](first-payment.md).** New users should be able to claim faucet ETH directly, restore the funded address before activation and make their first payment without Qrypt services. Keep existing Daisugi accounts working. Deliver a wallet and reusable tests in 90 days. This decision supersedes the earlier receipt-first sequence below.
+
+## Earlier research recommendation
+
+Make Qrypt the wallet an Ethereum developer can use to answer **“What actually changed, and who can still act?”** Start with two failed Daisugi transactions. Both reported failure, both paid a sponsor, and both had the same five frame statuses. Only one left a spender authorized. [See the receipts and state reads](daisugi-evidence.md). That is a two-minute demonstration with a specific question for wallet and client authors.
+
+Build the longer product story around **keeping access through migration**. A user receives funds, makes a payment, changes keys and checks which apps, permissions and recovery paths still work. The ambitious experiment is keeping a zero-ETH user able to transact when the gas payer must also move away from classical signatures. [The proposed payer rules](protocol.md) create a concrete obstacle worth measuring.
+
+The [NiceTry comparison](faucet.md) adds the first real friction report. Qrypt deploys during signup. NiceTry can wait until first spend. The faucet sees different account states. The revised plan makes direct faucet funding the default for new accounts and retains sponsored flows for existing users.
+
+## Reading guide and source register
+
+Each report links its primary evidence next to the relevant claim. The table identifies what to open first and how strong that evidence is.
+
+| Research | Decision it supports | Main sources and status |
+|---|---|---|
+| [19 · Payments, swaps and app approvals](phase-2.md) | Which features work with leanSPHINCS? | [Browser suite](../../scripts/e2e-lean.ts), [policy tests](../../scripts/check-lean-payments.ts) and read-only Daisugi checks. |
+| [18 · Ethereum upgrade compatibility](ethereum-upgrades.md) | Which changes require a new wallet implementation? | [Ethereum test release](https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0) and [offline tests](../../scripts/check-profiles.ts). |
+| [17 · Web wallet integration](wallet-integration.md) | Can the wallet operate without Qrypt services? | [Browser test](../../scripts/e2e-lean.ts) with simulated RPC, [network checks](../../app/src/lib/lean/network.ts) and read-only Daisugi block 179254. |
+| [16 · WASM signing latency](lean-performance.md) | Can signing beat 200 ms? | [Chromium benchmark](../../spikes/first-payment/wasm/README.md) and [wallet equivalence test](../../spikes/first-payment/wasm/test/account.ts). Desktop only. |
+| [15 · Programmable lean and migration](programmable-lean.md) | Can lean alone cover wallet features? | [Custom account](../../spikes/first-payment/custom/README.md), [migration](../../spikes/first-payment/migration/README.md) and [Nethermind tests](../../spikes/first-payment/README.md). Local only. |
+| [14 · Signer security review](lean-security.md) | What blocks use with real assets? | [EthLib](https://github.com/ethereum/EthLib/tree/f0e41b61ed6349f7ae35e8a4528c7da847bf27a8), [local rollback test](../../spikes/first-payment/security/policy.test.ts). Design review only. |
+| [13 · leanSPHINCS profile compatibility](lean-profiles.md) | Can a newer signer replace the Daisugi library? | [Cross-verifier test](../../spikes/first-payment/compatibility/check.mjs) and [upstream reference](https://github.com/ethereum/lean-sphincs/tree/a6d1db60a25539857124079b45ddc0c08d9fca65). Incompatible on local EVM. |
+| [12 · Live operator-independent payments](live-payments.md) | Did both profiles activate and pay? | [Read-only verifier](../../spikes/first-payment/live/verify-public.ts), Daisugi blocks 179088, 179093 and 179095. Confirmed. |
+| [11 · Offline browser signing](browser-restore.md) | Can we restore before funding and sign without Qrypt? | [Browser test](../../spikes/first-payment/live/check.ts), [verifier probes](../../spikes/first-payment/live/probe.ts), Daisugi block 178665. Read-only. |
+| [10 · Operator-offline feasibility](feasibility.md) | Which account should we take to the public faucet? | [Reproduction suite](../../spikes/first-payment/README.md), [historical transaction](https://explorer.daisugi.fyi/tx/0xbfc34ad89222f2a1865c0b4d09acbede14080e823f57640f205dc2600d7b9a7b), code at block 178619. Local execution and read-only evidence. |
+| [09 · First payment with Qrypt offline](first-payment.md) | What should the team prove first? | User priorities, [deployment receipt](https://explorer.daisugi.fyi/tx/0x2c9bcb54805292f941eaa96844469697082902150001b2017ec5a4a243ec3961), [client admission rules](https://github.com/NethermindEth/nethermind/blob/af50ed19171295395ea12513f6d9464b782f4c5a/src/Nethermind/Nethermind.Core/FrameTxValidation.cs#L309-L330). Plan with local results in study 10. |
+| [01 · NiceTry and the ETH faucet](faucet.md) | What happened to our two accounts? | User report, [payout](https://explorer.daisugi.fyi/tx/0x5f24058f3ce68f9d8e5a390b23d0609d76794c752a0121f8768a5daed160e36d), [faucet source](https://github.com/pk910/PoWFaucet/tree/v2.6.0), [distributed wallet](https://nicetry.xyz/). Observed and simulated. |
+| [02 · Architecture and roadmap](architecture.md) | What can we keep? | [Decision history](../decisions.md), [original plan](../plan.md), [account](../../contracts/src/QryptAccount.yul) and app source at `42af846`. Code review. |
+| [03 · Daisugi evidence](daisugi-evidence.md) | What can we demonstrate now? | [Atomicity check](../../scripts/check-atomic.ts), [Daisugi RPC](https://rpc.daisugi-devnet-0.ethpandaops.io), 33 receipts and ten proof-bearing blocks. Read-only sample. |
+| [04 · Protocol and migration](protocol.md) | What would break on the next fork? | [Network plan](https://notes.ethereum.org/@ethpandaops/hegota-devnet-0), [pinned EIP-8141](https://github.com/ethereum/EIPs/blob/2a8d5a46622e01fe04eb602965c33fdd1cc6d57f/EIPS/eip-8141.md). Draft analysis. |
+| [05 · Competitors and other ecosystems](landscape.md) | Where is the gap? | [Ethereum exposure study](https://github.com/ethereum/pq-chain-analysis/blob/main/REPORT.md), [pq-frames](https://github.com/rahul-kothari/pq-frames), primary product docs and project claims. |
+| [06 · Ranked opportunities](opportunities.md) | Which of 18 ideas should win? | Reports 01–05, six criteria, three weighting scenarios. Editorial judgment. |
+| [07 · Demo and 90-day plan](demo.md) | How do we test adoption? | Reports 01–06, [EF guidance](https://pq.ethereum.org/for-you/), [RPC discussion](https://github.com/ethereum/execution-apis/pull/907). Proposed experiments. |
+| [08 · One-page discussion brief](core-dev-brief.md) | What should we ask maintainers? | [App and Wallet Impact agenda](https://github.com/ethereum/pm/issues/2343), [EIP-5792](https://eips.ethereum.org/EIPS/eip-5792) and the two receipts. Unsent draft. |
+
+## Earlier sequence retained for comparison
+
+- **First month** — Get another developer to reproduce the two surviving states. Add one real app's login and permission checks. Publish only after review and authorization.
+- **Second month** — Rehearse a lost device, an unavailable sponsor and an undeployed account. Compare a second execution environment only after confirming its exact profile.
+- **Third month** — Aim for two independent reproductions, one externally retained test or integration and one end-to-end app journey. If maintainers need only fixtures, let those be the product.
+
+A “first” claim would be premature. [Adjacent projects](landscape.md) already cover PQ accounts, third-party gas, permits and wallet extensions. The time-sensitive opportunity is to give implementers cases they can keep while the interfaces are changing. A general consumer launch or claims of production security would require separate evidence and review.
+
+## Review calendar
+
+As of this snapshot, [ACDT #107 on 14 December](https://github.com/ethereum/pm/issues/2342), [the wallet call on 15 December](https://github.com/ethereum/pm/issues/2343) and [ACDE #251 on 17 December](https://github.com/ethereum/pm/issues/2336) are scheduled checkpoints. Check devnet status, bring the receipt question and confirm scope respectively. These are prospective meetings. Recheck their agendas before relying on them.
+
+For each later study, add a dated index row with the decision, source links, network or code revision and evidence status. Keep superseded observations dated. Avoid silently updating an old result to a new fork.
+
+**Scope.** Three Claude Opus 5.5 research passes covered architecture, Ethereum and competitors. I reconciled their findings against pinned sources and read-only chain observations. All assets discussed here are for testing. Study 12 includes one user faucet claim and two live devnet payments. No production releases or existing wallet changes were made.

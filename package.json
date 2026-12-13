@@ -12,6 +12,8 @@
     "pack:extension": "sh scripts/pack-extension.sh",
     "test:extension": "tsx scripts/e2e-extension.ts",
     "test:web": "tsx scripts/e2e-web.ts",
+    "test:profiles": "tsx scripts/check-profiles.ts",
+    "test:lean": "pnpm test:profiles && tsx scripts/check-lean-payments.ts && pnpm --filter app build && pnpm --filter app build:extension && tsx scripts/e2e-lean.ts --extension",
     "test:passkey": "tsx scripts/e2e-passkey.ts",
     "test:pay-request": "tsx scripts/check-payment-request.ts",
     "test:mobile": "tsx scripts/e2e-mobile.ts",

@@ -1,3 +1,5 @@
+import { slots } from "@/lib/wallet/registry"
+import { LeanConnect } from "@/routes/lean-connect"
 import { useMemo } from "react"
 import ConnectPage from "@/routes/connect"
 import { extensionChannel } from "@/lib/connect/channel"
@@ -10,11 +12,13 @@ function Approve() {
     const rid = new URLSearchParams(window.location.search).get("rid")
     return rid ? extensionChannel(rid) : null
   }, [])
-  return <ConnectPage channel={channel} />
+  return slots().length ? (
+    <LeanConnect channel={channel} />
+  ) : (
+    <VaultGate>
+      <ConnectPage channel={channel} />
+    </VaultGate>
+  )
 }
 
-void mount(
-  <VaultGate>
-    <Approve />
-  </VaultGate>,
-)
+void mount(<Approve />)

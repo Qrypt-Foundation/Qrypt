@@ -23,21 +23,20 @@ export function Hero() {
           transition={{ duration: 0.5 }}
           className="flex flex-col items-start gap-8"
         >
-          <Badge variant="outline">Live on Daisugi, an EIP-8141 devnet</Badge>
+          <Badge variant="outline">Experimental · Daisugi EIP-8141 devnet</Badge>
           <h1 className="text-5xl leading-[1.02] font-semibold tracking-tight text-balance lg:text-7xl">
-            Pay in dollars. <span className="font-serif font-normal italic">Signed for the post-quantum era.</span>
+            Pay on Daisugi. <span className="font-serif font-normal italic">Signed for the post-quantum era.</span>
           </h1>
           <p className="max-w-xl text-lg text-pretty text-muted-foreground">
-            Qrypt is a post-quantum wallet. Every transaction is signed with Falcon-512 and pays its gas in USDC, so you
-            never need ETH. Use it as a browser extension with a fullscreen dashboard, or right here on the web.
+            Create a leanSPHINCS account in your browser. Fund it from the public faucet and pay in test ETH without a Qrypt sponsor. After activation, you can also pay transfer fees in test USDC.
           </p>
           <div className="flex flex-wrap gap-3">
             <Button size="lg" nativeButton={false} render={<a href="/app" />}>
-              Create an account in 15 seconds
+              Create a wallet
               <ArrowRightIcon data-icon="inline-end" />
             </Button>
             <Button size="lg" variant="outline" nativeButton={false} render={<a href={proof.explorer} target="_blank" rel="noreferrer" />}>
-              See a real transaction
+              See a Falcon transaction
               <ExternalLinkIcon data-icon="inline-end" />
             </Button>
           </div>
@@ -50,7 +49,7 @@ export function Hero() {
         >
           <Card className="w-full max-w-sm shadow-xl">
             <CardHeader>
-              <CardDescription>Balance</CardDescription>
+              <CardDescription>Falcon demo balance</CardDescription>
               <CardAction>
                 <Badge variant="secondary">
                   <AtomIcon data-icon="inline-start" />
@@ -102,8 +101,8 @@ function ProofStrip() {
   const stats = [
     { label: "Latest Daisugi block", value: block !== null ? `#${block.toLocaleString()}` : "…", live: true },
     { label: "Falcon check onchain", value: `${proof.falconGas.toLocaleString()} gas` },
-    { label: "Network fee per payment", value: `≈ ${proof.feeUsdc} USDC` },
-    { label: "ETH the sender spends", value: "0 wei" },
+    { label: "Falcon demo fee", value: `≈ ${proof.feeUsdc} USDC` },
+    { label: "Falcon sender spends", value: "0 wei" },
   ]
   return (
     <div className="border-t">

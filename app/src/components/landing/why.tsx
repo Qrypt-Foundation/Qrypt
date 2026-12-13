@@ -6,30 +6,29 @@ import { Section, SectionHeading } from "@/components/landing/section"
 const POINTS: { icon: LucideIcon; today: string; title: string; answer: string }[] = [
   {
     icon: CoinsIcon,
-    today: "You need ETH to move dollars",
-    title: "Gas paid in USDC",
-    answer: "A gas sponsor fronts the gas in ETH and is repaid in USDC inside the same transaction. A new account holds 0 ETH and still pays.",
+    today: "A deployed account can miss the faucet",
+    title: "Fund before activation",
+    answer: "Claim test ETH while your address has no code. Your first payment deploys the account.",
   },
   {
     icon: AtomIcon,
     today: "ECDSA keys fall to a large quantum computer",
     title: "A post-quantum signature",
-    answer: "Every transaction is authorized by a Falcon-512 lattice signature, checked onchain by your account. Your account has no ECDSA key at all.",
+    answer: "Your browser signs with leanSPHINCS and checks the signature locally before sending it to Daisugi.",
   },
   {
     icon: WaypointsIcon,
     today: "Smart wallets lean on bundlers and relayers",
     title: "One native transaction",
-    answer: "An EIP-8141 frame transaction carries the signature check, the gas payment and the transfer. No bundler, no relayer. The sponsor co-signs for gas but can't move your funds.",
+    answer: "An EIP-8141 frame transaction carries the signature check, the gas payment and the transfer. The account pays its own gas in test ETH.",
   },
 ]
 
 export function Why() {
   return (
     <Section id="why">
-      <SectionHeading eyebrow="Why Qrypt" title={<>Stablecoins should <em>feel like money.</em></>}>
-        Sending dollars onchain still means buying a second token for gas and trusting a key that quantum computers are
-        expected to break. Qrypt removes both.
+      <SectionHeading eyebrow="Why Qrypt" title={<>Your <em>first payment.</em></>}>
+        Save and verify your encrypted backup before funding. You can change your signing key later and keep the same address.
       </SectionHeading>
       <div className="grid gap-6 md:grid-cols-3">
         {POINTS.map((p) => (

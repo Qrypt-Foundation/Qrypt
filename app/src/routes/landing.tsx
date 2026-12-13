@@ -26,9 +26,9 @@ export default function Landing() {
         <section className="border-t py-24">
           <div className="mx-auto flex max-w-6xl flex-col items-center gap-6 px-6 text-center">
             <h2 className="text-4xl font-semibold tracking-tight lg:text-5xl">
-              Your dollars, <span className="font-serif font-normal italic">post-quantum.</span>
+              Your wallet, <span className="font-serif font-normal italic">post-quantum.</span>
             </h2>
-            <p className="text-muted-foreground">About 15 seconds. Nothing to install, no ETH. Devnet with test tokens.</p>
+            <p className="text-muted-foreground">Start with a browser, an encrypted backup and Daisugi test ETH.</p>
             <Button size="lg" nativeButton={false} render={<a href="/app" />}>
               Create an account
               <ArrowRightIcon data-icon="inline-end" />

@@ -12,7 +12,7 @@ export type Protection = { passkey: PasskeyKey } | { password: string }
 const MIN_PASSWORD = 10
 
 /**
- * How this device will unlock the Falcon key: Face ID (a passkey with PRF) when the browser can, a password otherwise.
+ * How this device will unlock the wallet key: Face ID (a passkey with PRF) when the browser can, a password otherwise.
  * `action` is the verb on the buttons, e.g. "Create" or "Restore".
  */
 export function ProtectionChoice({ action, onChosen, disabled = false }: { action: string; onChosen: (p: Protection) => Promise<void>; disabled?: boolean }) {
@@ -70,7 +70,7 @@ export function ProtectionChoice({ action, onChosen, disabled = false }: { actio
             {tooShort ? (
               <FieldError>Use at least {MIN_PASSWORD} characters.</FieldError>
             ) : (
-              <FieldDescription>Encrypts your Falcon key on this device. At least {MIN_PASSWORD} characters.</FieldDescription>
+              <FieldDescription>Encrypts your wallet key on this device. At least {MIN_PASSWORD} characters.</FieldDescription>
             )}
           </Field>
           <Field data-invalid={mismatch || undefined}>

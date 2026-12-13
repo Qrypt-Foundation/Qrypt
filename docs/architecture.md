@@ -1,5 +1,13 @@
 # Architecture
 
+The default web wallet at `/app` uses [versioned network and signer rules](research/ethereum-upgrades.md). Its [wallet driver](../app/src/lib/lean/driver.ts) prepares a self-paid test ETH transaction and submits it directly to Daisugi. The [first payment](research/wallet-integration.md) deploys the account. The sponsored implementation below remains available at `/app?profile=falcon` and in the extension.
+
+## Phase 2
+
+The [wallet driver](../app/src/lib/lean/driver.ts) prepares ETH and token payments, Uniswap swaps, app proofs and opt-in recovery. Its self-paid path uses direct RPC. Optional sponsorship adds a second signature and a USDC repayment to activated accounts. See [the phase guide](research/phase-2.md) for storage boundaries, tests and limitations.
+
+## Falcon demo architecture
+
 Qrypt runs on Daisugi, a public EIP-8141 devnet on Nethermind (chain id 701563864). Addresses are in `deployments/701563864.json`, which the app and the API both bundle.
 
 ## What happens when you press Send

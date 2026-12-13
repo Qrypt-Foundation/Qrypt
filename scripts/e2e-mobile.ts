@@ -36,7 +36,7 @@ async function checkInstallable() {
   const context = await chromium.launchPersistentContext(dir, { channel: "chromium", headless: true });
   try {
     const page = context.pages()[0] ?? (await context.newPage());
-    await page.goto(`${WALLET}/app`);
+    await page.goto(`${WALLET}/app?profile=falcon`);
     await page.waitForFunction(() => navigator.serviceWorker.ready.then(() => true), null, { timeout: 30_000 });
     const cdp = await context.newCDPSession(page);
     const manifest = await cdp.send("Page.getAppManifest");
@@ -58,7 +58,7 @@ async function main() {
   const browser = await chromium.launch({ channel: "chromium", headless: true });
   try {
     const page = await (await browser.newContext(iphone)).newPage();
-    await page.goto(`${WALLET}/app`);
+    await page.goto(`${WALLET}/app?profile=falcon`);
     await faceId(page);
     await page.reload();
     await page.getByRole("button", { name: "Create with Face ID" }).click({ timeout: 30_000 });
@@ -103,7 +103,7 @@ async function main() {
     step("the under-the-hood sheet shows the last transaction's gates and frames");
 
     for (const [hash, title] of [["receive", "Receive"], ["scan", "Scan to pay"]]) {
-      await page.goto(`${WALLET}/app#${hash}`);
+      await page.goto(`${WALLET}/app?profile=falcon#${hash}`);
       await page.getByRole("heading", { name: title }).waitFor({ timeout: 30_000 });
     }
     step("the home-screen shortcuts open Receive and Scan directly");

@@ -4,11 +4,11 @@ import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format
 import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
 
 /**
- * Face ID recovery blobs. Each record is the Falcon seed AES-GCM-encrypted under a key only the user's passkey can
+ * Face ID recovery blobs. Each record is the wallet key material AES-GCM-encrypted under a key only the user's passkey can
  * derive (WebAuthn PRF), so this store only ever holds ciphertext.
  *
  * GET ?id=<sha-256 of the credential id>  -> the record, or 404
- * PUT { id, record, ts, signature }       -> stores it, if `signature` is the account's current Falcon key signing
+ * PUT { id, record, ts, signature }       -> stores it, if `signature` is the account's current signing key signing
  *                                            recoveryMessage(...), checked by the account itself through ERC-1271.
  */
 const path = (id: string) => `recovery/${id}.json`
@@ -47,7 +47,7 @@ export async function PUT(request: Request): Promise<Response> {
   }
 
   if (!(await accountSigned(record.account, recoveryMessage(id, record, ts), signature))) {
-    return json({ error: "the account's Falcon key didn't sign this" }, 401)
+    return json({ error: "the account's signing key didn't sign this" }, 401)
   }
 
   await put(path(id), JSON.stringify(record), { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" })

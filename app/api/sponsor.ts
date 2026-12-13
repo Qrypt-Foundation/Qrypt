@@ -1,3 +1,4 @@
+import lean from "../src/lib/lean/account.json" with { type: "json" }
 import { isHex, type Hex } from "viem"
 import { decodeTx, rpcChainReads, sponsorSign } from "../../packages/frametx/src/index.js"
 import { chain } from "./_chain.js"
@@ -9,6 +10,7 @@ const policy = {
   usdc: chain.usdc,
   usdcPerEth: chain.usdcPerEth,
   accountCodeHash: chain.accountCodeHash,
+  lean: {runtimePrefix:lean.runtime as Hex,signatureBytes:7740},
   maxFeePerGasCap: 10n ** 10n,
 }
 

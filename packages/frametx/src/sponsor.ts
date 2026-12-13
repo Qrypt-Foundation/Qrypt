@@ -11,6 +11,7 @@ export interface SponsorPolicy {
   usdcPerEth: bigint;
   /** keccak256 of the Qrypt account runtime code; only those accounts are sponsored. */
   accountCodeHash: Hex;
+  lean?: { runtimePrefix: Hex; signatureBytes: number };
   /** Ceiling on `maxFee / total frame gas`, so a quote can't be gamed with an absurd fee cap. */
   maxFeePerGasCap: bigint;
 }
@@ -54,9 +55,11 @@ export async function checkSponsorable(tx: FrameTx, policy: SponsorPolicy, chain
     return no("frame 2 is not an ERC-20 transfer");
   }
 
-  const [falcon, sponsorSig, ...extra] = tx.signatures;
-  if (extra.length || !falcon || !sponsorSig) return no("expected exactly the Falcon and sponsor signatures");
-  if (falcon.scheme !== Scheme.ARBITRARY || falcon.msg !== null || byteLength(falcon.signature) !== FALCON_SIG_BYTES) return no("signature 0 must be a Falcon signature");
+  const [user, sponsorSig, ...extra] = tx.signatures;
+  if (extra.length || !user || !sponsorSig) return no("expected exactly the account and sponsor signatures");
+  const lean = policy.lean && byteLength(user.signature) === policy.lean.signatureBytes ? policy.lean : null;
+  if (user.scheme !== Scheme.ARBITRARY || user.msg !== null || user.signer !== null || (!lean && byteLength(user.signature) !== FALCON_SIG_BYTES)) return no("unsupported account signature");
+  if (lean && (verify.limits.execution!==120000n || verify.value || verify.data!=="0x" || repay.limits.execution!==80000n || body.length!==1 || body[0].mode!==Mode.SENDER || body[0].flags!==0 || tx.fees.maxFee>100000000000000n)) return no("unsupported lean payment");
   if (sponsorSig.scheme !== Scheme.SECP256K1 || sponsorSig.msg !== null || !sponsorSig.signer || !isAddressEqual(sponsorSig.signer, policy.sponsor) || byteLength(sponsorSig.signature) !== SECP256K1_SIG_BYTES)
     return no("signature 1 must be the sponsor's secp256k1 slot");
 
@@ -65,7 +68,11 @@ export async function checkSponsorable(tx: FrameTx, policy: SponsorPolicy, chain
   const owed = quoteUsdc(tx.fees.maxFee, policy.usdcPerEth);
   if (fee < owed) return no(`fee ${usdc(fee)} is below the quote ${usdc(owed)}`);
 
-  if (keccak256(await chain.code(tx.sender)) !== policy.accountCodeHash) return no("sender is not a Qrypt account");
+  const runtime = await chain.code(tx.sender);
+  if (lean) {
+    // Only the trailing 32-byte public key may differ across deployed lean accounts.
+    if (runtime.length !== lean.runtimePrefix.length + 64 || !runtime.startsWith(lean.runtimePrefix)) return no("unexpected lean account code");
+  } else if (keccak256(runtime) !== policy.accountCodeHash) return no("sender is not a Qrypt account");
   const balance = await chain.usdcBalance(tx.sender);
   if (balance < fee) return no(`account holds ${usdc(balance)}, needs ${usdc(fee)} for gas`);
 

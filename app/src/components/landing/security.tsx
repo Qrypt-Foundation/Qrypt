@@ -5,19 +5,19 @@ import { Section, SectionHeading } from "@/components/landing/section"
 
 const REAL = [
   "Every payment runs on Daisugi, a public EIP-8141 devnet, and lands in a block you can inspect",
-  "The Falcon private key is generated in your browser and never sent anywhere",
+  "Wallet keys are generated in your browser",
   "Sponsor and mempool answers, frame gas and balances in the app are live responses, not mocks",
   "Key backups are encrypted in the browser, and restoring checks the key against the account onchain",
   "In the extension, the key is encrypted at rest with your password and the wallet locks itself after 15 idle minutes",
-  "Account, verifier, client and sponsor policy are open source under MIT",
+  "The leanSPHINCS account relies on a pinned third-party verifier contract",
 ]
 
 const NOT_YET = [
-  "Devnet only, with test USDC. Nothing here touches mainnet",
+  "Devnet only. Use disposable test ETH and test USDC. The account code and signers are experimental and unaudited.",
   "The Falcon verifier is experimental and unaudited, and its keccak hashing means signatures aren't NIST FN-DSA compatible",
-  "The gas sponsor is a server we run. If it's down, the app can't send",
+  "Self-paid transfers use the public RPC. Sponsored payments and optional passkey recovery depend on Qrypt services.",
   "Lose both the browser and the backup file and the account is gone: there are no guardians or social recovery yet",
-  "Touch ID unlock needs WebAuthn PRF, which not every browser supports; the password always works",
+  "Passkey unlock requires WebAuthn PRF. The leanSPHINCS wallet needs a separate encrypted file for recovery.",
   "The extension isn't in the Chrome Web Store; you load it unpacked",
   "The sponsor charges the maximum fee and doesn't refund unused gas yet",
 ]

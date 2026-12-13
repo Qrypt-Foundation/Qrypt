@@ -1,6 +1,6 @@
 import { sha256, toBytes, type Address, type Hex } from "viem"
 
-/** Shared by the browser and /api/recovery: what is stored, and the exact text the Falcon key signs to store it. */
+/** Shared by the browser and /api/recovery: what is stored, and the exact text the signing key signs to store it. */
 export interface RecoveryRecord {
   v: 1
   account: Address

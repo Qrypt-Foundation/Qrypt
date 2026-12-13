@@ -14,7 +14,7 @@ async function main() {
     const nav = (name: string) => page.locator("aside nav").getByRole("button", { name, exact: true }).click();
     // A protected Vercel preview: visiting its share link sets the access cookie.
     if (process.env.QRYPT_SHARE) await page.goto(process.env.QRYPT_SHARE);
-    await page.goto(`${WALLET}/app`);
+    await page.goto(`${WALLET}/app?profile=falcon`);
     await page.locator("#vault-password").fill("web-e2e-password", { timeout: 30_000 });
     await page.locator("#vault-confirm").fill("web-e2e-password");
     await page.getByRole("button", { name: "Create with a password" }).click();

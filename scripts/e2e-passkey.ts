@@ -42,7 +42,7 @@ async function main() {
   const browser = await chromium.launch({ channel: "chromium", headless: true });
   try {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
-    await page.goto(`${WALLET}/app`);
+    await page.goto(`${WALLET}/app?profile=falcon`);
     await withFaceId(page);
     await page.reload();
     await page.getByRole("button", { name: "Create with Face ID" }).click({ timeout: 30_000 });
@@ -105,7 +105,7 @@ async function main() {
     step("a recovery upload without the account's Falcon signature is refused (401)");
 
     const legacy = await (await browser.newContext()).newPage();
-    await legacy.goto(`${WALLET}/app`);
+    await legacy.goto(`${WALLET}/app?profile=falcon`);
     const seed = `0x${"11".repeat(32)}`;
     await legacy.evaluate((s) => localStorage.setItem("qpay.falconSeed", s), seed);
     await legacy.reload();
@@ -118,7 +118,7 @@ async function main() {
     step("a legacy plain key was moved into a password vault and the plain copy deleted");
 
     const plain = await (await browser.newContext()).newPage();
-    await plain.goto(`${WALLET}/app`);
+    await plain.goto(`${WALLET}/app?profile=falcon`);
     await plain.locator("#vault-password").fill("fallback-password-1");
     await plain.locator("#vault-confirm").fill("fallback-password-1");
     await plain.getByRole("button", { name: "Create with a password" }).click({ timeout: 30_000 });

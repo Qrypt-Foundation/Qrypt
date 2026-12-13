@@ -1,7 +1,7 @@
 import { createPublicClient, hashMessage, http, isHex, parseAbi, type Address } from "viem"
 import { chain } from "./_chain.js"
 
-/** Shared by the API routes that let an account write to our store: no passwords, the account's own Falcon key signs. */
+/** Shared by the API routes that let an account write to our store: no passwords, the account's own signing key signs. */
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })

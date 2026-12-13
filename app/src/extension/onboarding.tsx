@@ -82,13 +82,13 @@ function Onboarding() {
             <CardHeader>
               <CardTitle className="text-2xl">The post-quantum wallet</CardTitle>
               <CardDescription>
-                Your key is a Falcon-512 key that lives in this extension, encrypted with your password. Gas is paid in
-                USDC, so you never need ETH.
+                Use leanSPHINCS with test ETH or try the Falcon demo. Extension accounts are stored separately from the website.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              <Choice icon={<SparklesIcon />} title="Create a new wallet" body="About 15 seconds. We set up an account and add 100 test USDC." onClick={() => setStep({ kind: "create" })} />
-              <Choice icon={<FileUpIcon />} title="Import a backup file" body="Bring an account from the Qrypt website or another browser." onClick={() => setStep({ kind: "import" })} />
+              <Choice icon={<SparklesIcon />} title="Open leanSPHINCS wallet" body="Create or restore a Daisugi wallet and pay fees in test ETH." onClick={()=>location.assign("wallet.html")} />
+              <Choice icon={<SparklesIcon />} title="Create a new wallet" body="Falcon demo with 100 test USDC." onClick={() => setStep({ kind: "create" })} />
+              <Choice icon={<FileUpIcon />} title="Import a backup file" body="Restore a Falcon demo backup." onClick={() => setStep({ kind: "import" })} />
             </CardContent>
           </Card>
         )}

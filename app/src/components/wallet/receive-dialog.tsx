@@ -10,11 +10,12 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   account: Address
+  network?: string
   chainId: number
   assets: Asset[]
 }
 
-export function ReceiveDialog({ open, onOpenChange, account, chainId, assets }: Props) {
+export function ReceiveDialog({ open, onOpenChange, account, chainId, assets, network = "Daisugi" }: Props) {
   const [qr, setQr] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
@@ -37,7 +38,7 @@ export function ReceiveDialog({ open, onOpenChange, account, chainId, assets }: 
         <DialogHeader>
           <DialogTitle>Receive</DialogTitle>
           <DialogDescription>
-            Send {assets.map(assetSymbol).join(", ")} to this address on the Daisugi devnet (chain {chainId}).
+            Send {assets.map(assetSymbol).join(", ")} to this address on the {network} devnet (chain {chainId}).
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col items-center gap-4">
@@ -48,7 +49,7 @@ export function ReceiveDialog({ open, onOpenChange, account, chainId, assets }: 
             {copied ? "Copied" : "Copy address"}
           </Button>
           <p className="text-center text-xs text-muted-foreground">
-            The account is a smart contract. Only send from this devnet; other chains can't reach it.
+            Only send test assets from this devnet.
           </p>
         </div>
       </DialogContent>

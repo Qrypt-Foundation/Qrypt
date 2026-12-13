@@ -2,7 +2,7 @@
   "id": "/app",
   "name": "Qrypt",
   "short_name": "Qrypt",
-  "description": "The post-quantum wallet: Falcon-512 signatures, gas paid in USDC, Face ID unlock.",
+  "description": "Experimental leanSPHINCS wallet for Daisugi test ETH.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
@@ -17,6 +17,6 @@
   ],
   "shortcuts": [
     { "name": "Receive", "url": "/app#receive", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Scan to pay", "url": "/app#scan", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Falcon · Scan to pay", "url": "/app?profile=falcon#scan", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

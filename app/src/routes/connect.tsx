@@ -111,7 +111,7 @@ export default function ConnectPage({ channel: given }: { channel?: Channel | nu
                 <CardDescription>{hostOf(state.request.origin)} wants to connect. Create or restore an account first.</CardDescription>
               </CardHeader>
               <CardFooter className="flex-col items-stretch gap-2">
-                <Button nativeButton={false} render={<a href="/app" target="_blank" rel="noreferrer" />}>
+                <Button nativeButton={false} render={<a href="/app?profile=falcon" target="_blank" rel="noreferrer" />}>
                   Open Qrypt
                   <ExternalLinkIcon data-icon="inline-end" />
                 </Button>

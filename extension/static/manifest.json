@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Qrypt",
-  "version": "0.2.0",
-  "description": "The post-quantum wallet for EIP-8141: Falcon-512 keys, gas paid in USDC, no ETH needed.",
+  "version": "0.3.0",
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+  "description": "Daisugi wallet for leanSPHINCS payments, swaps and a sponsored Falcon demo.",
   "icons": {
     "128": "icon-128.png"
   },

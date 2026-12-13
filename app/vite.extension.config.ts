@@ -25,6 +25,7 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     rollupOptions: {
       input: {
+        wallet:resolve(PAGES,"wallet.html"),
         popup: resolve(PAGES, "popup.html"),
         dashboard: resolve(PAGES, "dashboard.html"),
         onboarding: resolve(PAGES, "onboarding.html"),

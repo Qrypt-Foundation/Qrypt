@@ -1,14 +1,20 @@
 # Qrypt
 
-**A post-quantum Ethereum wallet on EIP-8141. Falcon-512 signatures, gas paid in USDC, zero ETH in the account.**
+**An experimental Ethereum wallet for EIP-8141 on Daisugi.**
 
-Qrypt is a smart-account wallet whose only key is Falcon-512. There is no ECDSA key in the account. A brand-new account that holds only test USDC can send a payment: a gas sponsor pays the gas in ETH and is repaid in USDC inside the same transaction. Its home is [qrypt.money](https://qrypt.money).
+The default wallet signs with leanSPHINCS and activates on its first test ETH or token payment. [Phase 2](docs/research/phase-2.md) adds USDC and tEUR, optional USDC fees after activation, swaps, dapp approvals, an extension wallet and passkey recovery. The Falcon demo remains available. See [Ethereum upgrade compatibility](docs/research/ethereum-upgrades.md) for the Daisugi and Hegotá differences.
 
 It runs on [Daisugi](https://daisugi.fyi), a public EIP-8141 devnet run on Nethermind (chain id 701563864). Everything is test money. Nothing here touches mainnet, and the contracts are not audited.
 
 Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages and some storage keys keep the first name.
 
-## Proof it runs
+## Experimental leanSPHINCS web wallet
+
+Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
+
+## Falcon demo and public transaction evidence
+
+The following sections describe the sponsored [Falcon demo](http://localhost:5180/app?profile=falcon). Its receipts cover a different account implementation.
 
 | | |
 |---|---|
@@ -69,7 +75,7 @@ See [docs/architecture.md](docs/architecture.md) for the wire format, the contra
 | Browser extension | A full wallet in the toolbar: balance, assets, send, receive, activity, and a fullscreen dashboard with under the hood, connected sites and settings. The Falcon key lives in an encrypted vault: password unlock, auto-lock after 15 idle minutes, Touch ID where the browser supports WebAuthn PRF. Dapps find it through EIP-6963 and approve in the extension's own window |
 | Connect without installing | An EIP-1193 provider opens the web wallet's `/connect` page in a popup. Try both ways at [/dapp](https://qrypt.money/dapp) |
 | Sign in with Qrypt | `personal_sign` and `eth_signTypedData_v4` return a Falcon signature over the EIP-191 or EIP-712 hash. The account's `isValidSignature` (ERC-1271) checks it onchain |
-| On your phone | Below 768 px, `/app` becomes a phone wallet: a dollar balance, Receive, Send, Swap and Scan tiles, a number-pad send, payment-request QR codes and pay links (`/pay?to=…&amount=…`), scan to pay, and an "Under the hood" sheet. It installs to the home screen as a PWA |
+| On your phone | Below 768 px, `/app?profile=falcon` becomes a phone wallet: a dollar balance, Receive, Send, Swap and Scan tiles, a number-pad send, payment-request QR codes and pay links (`/pay?to=…&amount=…`), scan to pay, and an "Under the hood" sheet. It installs to the home screen as a PWA |
 | Face ID unlock and recovery | The web wallet's key sits in an encrypted vault, unlocked by Face ID or Touch ID (a passkey's WebAuthn PRF) or a password. With Face ID, an encrypted copy is saved to our server, so a new phone recovers the account with one prompt. The server only holds ciphertext, and only the account's own Falcon key can write it |
 | Payment notifications | Turn them on in Settings and a push arrives when USDC, a token or ETH comes in, even with Qrypt closed. On iPhone this needs the home-screen app |
 | Swap | Uniswap v4, which we deployed on Daisugi. USDC, tEUR and ETH, with tEUR to ETH routed through USDC. Approve, a one-block Permit2 allowance and the swap run as one atomic, Falcon-signed transaction: if the price moves past your minimum, all of it is undone |

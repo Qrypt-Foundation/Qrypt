@@ -187,8 +187,7 @@ function SettingsScreen() {
   )
 }
 
-void mount(
-  <VaultGate>
-    <Popup />
-  </VaultGate>,
-)
+void mount(<div className="flex h-full flex-col">
+  <Button className="m-2 shrink-0" onClick={()=>void chrome.tabs.create({url:chrome.runtime.getURL("wallet.html")})}>Open leanSPHINCS wallet</Button>
+  <div className="min-h-0 flex-1 overflow-auto"><VaultGate><Popup /></VaultGate></div>
+</div>)

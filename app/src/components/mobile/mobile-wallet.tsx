@@ -50,7 +50,7 @@ const HIDE_KEY = "qrypt.hideBalances"
 function fromHash(): Screen {
   const hash = window.location.hash.slice(1)
   if (hash === "receive" || hash === "scan" || hash === "activity") {
-    history.replaceState(null, "", window.location.pathname)
+    history.replaceState(null, "", window.location.pathname + window.location.search)
     return { kind: hash }
   }
   return { kind: "home" }

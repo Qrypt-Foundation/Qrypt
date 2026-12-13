@@ -18,7 +18,7 @@ const step = (msg: string) => console.log(`- ${msg}`);
 process.loadEnvFile(resolve(ROOT, ".env.local"));
 
 async function onboardWithPassword(page: Page) {
-  await page.goto(`${WALLET}/app`);
+  await page.goto(`${WALLET}/app?profile=falcon`);
   await page.locator("#vault-password").fill("push-e2e-password", { timeout: 30_000 });
   await page.locator("#vault-confirm").fill("push-e2e-password");
   await page.getByRole("button", { name: "Create with a password" }).click();

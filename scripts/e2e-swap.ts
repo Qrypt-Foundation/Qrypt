@@ -13,7 +13,7 @@ const shot = (page: Page, name: string) => (SHOTS ? page.screenshot({ path: `${S
 
 async function onboard(page: Page) {
   if (process.env.QRYPT_SHARE) await page.goto(process.env.QRYPT_SHARE);
-  await page.goto(`${WALLET}/app`);
+  await page.goto(`${WALLET}/app?profile=falcon`);
   await page.locator("#vault-password").fill("swap-e2e-password", { timeout: 30_000 });
   await page.locator("#vault-confirm").fill("swap-e2e-password");
   await page.getByRole("button", { name: "Create with a password" }).click();

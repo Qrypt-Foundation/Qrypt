@@ -11,7 +11,7 @@ const STEPS = [
 export function How() {
   return (
     <Section id="how" className="border-t">
-      <SectionHeading eyebrow="How it works" title={<>Three steps, <em>one transaction.</em></>} />
+      <SectionHeading eyebrow="How the Falcon demo works" title={<>Three steps, <em>one transaction.</em></>} />
       <ol className="grid gap-8 md:grid-cols-3">
         {STEPS.map((s, i) => (
           <li key={s.title} className="flex flex-col gap-3">
@@ -23,7 +23,7 @@ export function How() {
       </ol>
       <div className="dark rounded-2xl border bg-background bg-lattice p-6 text-foreground lg:p-8">
         <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="font-semibold tracking-tight">Inside the frame transaction</h3>
+          <h3 className="font-semibold tracking-tight">Inside a sponsored Falcon transaction</h3>
           <span className="font-mono text-xs text-muted-foreground">gas measured onchain, block {proof.block}</span>
         </div>
         <ol className="grid gap-3 lg:grid-cols-4">

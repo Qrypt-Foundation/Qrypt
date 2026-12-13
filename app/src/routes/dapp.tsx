@@ -205,7 +205,7 @@ export default function DappPage() {
             <CardHeader>
               <CardTitle>Sign in</CardTitle>
               <CardDescription>
-                A sign-in message, signed with Falcon-512. The dapp verifies it by asking your account onchain (ERC-1271).
+                A sign-in message, signed by the connected wallet. The dapp verifies it by asking your account onchain (ERC-1271).
               </CardDescription>
             </CardHeader>
             <CardFooter className="flex-col items-stretch gap-3">
@@ -224,7 +224,7 @@ export default function DappPage() {
           <Card>
             <CardHeader>
               <CardTitle>Claim 50 tEUR</CardTitle>
-              <CardDescription>The dapp asks for a plain eth_sendTransaction. Qrypt turns it into a frame transaction and pays the gas in USDC.</CardDescription>
+              <CardDescription>The dapp asks for a plain eth_sendTransaction. Review the frame transaction in Qrypt. The leanSPHINCS account pays in test ETH.</CardDescription>
             </CardHeader>
             <CardFooter className="flex-col items-stretch gap-3">
               <Button disabled={!address || busy !== null || !token} onClick={claimTokens}>

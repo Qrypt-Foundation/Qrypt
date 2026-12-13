@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { lazy, useEffect, useState } from "react"
 import { AlertCircleIcon, InfoIcon } from "lucide-react"
 import { Wordmark } from "@/components/brand/logo"
 import { WalletDashboard } from "@/components/dashboard/wallet-dashboard"
@@ -23,10 +23,14 @@ import { storeAccount } from "@/lib/qpay"
 import { recoverWithPasskey, uploadRecovery } from "@/lib/recovery"
 import { webVault } from "@/lib/vault/web"
 
+const Wallet = lazy(() => import("./wallet"))
+
 export default function AppPage() {
   // The wallet is dark everywhere, like the extension; only the landing page is light.
   useDarkWallet()
   useEffect(registerServiceWorker, [])
+  const profile = new URLSearchParams(window.location.search).get("profile")
+  if (location.pathname.replace(/\/+$/, "") === "/app" && profile !== "falcon") return <Wallet />
   return (
     <>
       {OLD_HOST && <MovedBanner />}
@@ -119,6 +123,7 @@ function WalletPage() {
         footer={<RecoveryStatus account={account} />}
       />
       {account && <NotificationsCard account={account} />}
+      <a className="text-sm underline" href="/app" onClick={() => void webVault.lock()}>Return to Qrypt</a>
       <KeyCard busy={busy !== null} onBackup={actions.backup} onRotate={rotate} onClose={actions.close} onForget={actions.forget} />
     </>
   )
@@ -147,6 +152,17 @@ function WalletPage() {
             <AlertTitle>Something went wrong</AlertTitle>
             <AlertDescription className="break-all">{error}</AlertDescription>
           </Alert>
+        )}
+        {!payRequest && (
+          <a
+            href="/app"
+            className="grid gap-1 rounded-xl border bg-card p-4 hover:border-foreground"
+          >
+            <span className="font-semibold">Return to Qrypt →</span>
+            <span className="text-sm text-muted-foreground">
+              Fund directly from the faucet and pay fees in test ETH.
+            </span>
+          </a>
         )}
         <OnboardCard
           stage={stage}
