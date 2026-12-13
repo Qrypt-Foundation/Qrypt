@@ -8,7 +8,7 @@
 
 **[Phase 1 · Ethereum upgrade compatibility](ethereum-upgrades.md).** The default web wallet uses Daisugi leanSPHINCS. Hegotá proof encoding is tested offline. Only Daisugi signing is enabled.
 
-**[Try the integrated web profile](wallet-integration.md).** New leanSPHINCS wallets can activate on first spend. Browser tests use simulated receipts. Public inclusion of this account version remains open.
+**[Try the integrated web profile](wallet-integration.md).** New leanSPHINCS wallets can activate on first spend. Browser tests use simulated receipts. [Public receipts](phase-2-live.md) confirm activation, repeat payment and two swap directions.
 
 **[Custom leanSPHINCS is the leading devnet candidate](programmable-lean.md).** It supports key rotation and app signatures. The [WASM signer](lean-performance.md) took 36.8 ms at the median on desktop Chromium. A separate new account can switch algorithms without moving funds. Check [signer security](lean-security.md) and [profile compatibility](lean-profiles.md) before choosing a verifier or key policy. These are experiments, with no changes to existing accounts.
 
@@ -33,7 +33,7 @@ Each report links its primary evidence next to the relevant claim. The table ide
 | Research | Decision it supports | Main sources and status |
 |---|---|---|
 | [19 · Payments, swaps and app approvals](phase-2.md) | Which features work with leanSPHINCS? | [Browser suite](../../scripts/e2e-lean.ts), [policy tests](../../scripts/check-lean-payments.ts) and read-only Daisugi checks. |
-| [20 · Phase 2 public checks](phase-2-live.md) | What works against live Daisugi before funding? | [Read-only runner](../../scripts/check-lean-live.ts), block 180296. Simulated deployment, verifier and swap controls. |
+| [20 · Phase 2 public checks](phase-2-live.md) | Can the integrated wallet activate and trade with operator requests blocked? | [Receipt verifier](../../scripts/verify-lean-receipts.ts), blocks 180302–180321. Faucet, two payments and two swaps. |
 | [18 · Ethereum upgrade compatibility](ethereum-upgrades.md) | Which changes require a new wallet implementation? | [Ethereum test release](https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0) and [offline tests](../../scripts/check-profiles.ts). |
 | [17 · Web wallet integration](wallet-integration.md) | Can the wallet operate without Qrypt services? | [Browser test](../../scripts/e2e-lean.ts) with simulated RPC, [network checks](../../app/src/lib/lean/network.ts) and read-only Daisugi block 179254. |
 | [16 · WASM signing latency](lean-performance.md) | Can signing beat 200 ms? | [Chromium benchmark](../../spikes/first-payment/wasm/README.md) and [wallet equivalence test](../../spikes/first-payment/wasm/test/account.ts). Desktop only. |

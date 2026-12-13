@@ -10,7 +10,7 @@ Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages
 
 ## Experimental leanSPHINCS web wallet
 
-Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
+Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. Run `pnpm test:lean:receipts` to independently verify [public Daisugi payments and swaps](docs/research/phase-2-live.md) without a wallet. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
 
 ## Falcon demo and public transaction evidence
 

@@ -20,4 +20,4 @@ Run `pnpm test:lean` and `pnpm test:swap-encoding`. [Policy and frame tests](../
 
 At block 180245, read-only eth_getCode calls to the [public Daisugi endpoint](https://daisugi.fyi/rpc) returned code for both tokens, the router, quoter, state view and Permit2. Separate read-only quote calls returned 3.015733 test USDC for 0.001 ETH and 0.925430 tEUR for 1 test USDC. Those snapshots are not execution guarantees.
 
-This phase did not submit public transactions or write real recovery records. Live sponsored inclusion, swap execution and rollback, hardware passkey sync and cross-client behavior still need validation. The [version boundary](ethereum-upgrades.md) remains unchanged. Hegotá stays offline.
+The [public follow-up](phase-2-live.md) confirmed self-paid transfers and swaps in both directions. Live sponsored inclusion, failed-swap rollback, real recovery records, hardware passkey sync and cross-client behavior still need validation. The [version boundary](ethereum-upgrades.md) remains unchanged. Hegotá stays offline.

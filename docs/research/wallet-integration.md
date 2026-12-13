@@ -2,7 +2,7 @@
 
 [Research index](README.md) · 13 December 2026 · Experimental web profile · Disposable Daisugi ETH only
 
-The [web wallet](../../app/src/routes/wallet.tsx) now uses the [512-byte custom account](programmable-lean.md). It can pay its own fees, change signing keys and check an app signature. [Earlier public payments](live-payments.md) used other account bytecode. The integrated profile still needs a public inclusion test.
+The [web wallet](../../app/src/routes/wallet.tsx) now uses the [512-byte custom account](programmable-lean.md). It can pay its own fees, change signing keys and check an app signature. [Earlier public payments](live-payments.md) used other account bytecode. The integrated profile now has [public payments and swaps](phase-2-live.md).
 
 ## Try the flow
 

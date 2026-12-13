@@ -61,8 +61,6 @@ function rpc(method: string, params: Hex[]) {
       return toHex(funds);
     case "eth_getTransactionCount":
       return toHex(nonce);
-    case "eth_getStorageAt":
-      return nonce === 2n ? toHex(0, { size: 32 }) : pk;
     case "eth_getCode":
       if (arg.toLowerCase() === CREATE2_DEPLOYER.toLowerCase()) return deployer;
       if (arg.toLowerCase() === verifier) return history.contracts[verifier as keyof typeof history.contracts];
@@ -130,6 +128,11 @@ function rpc(method: string, params: Hex[]) {
       return delayReceipt ? null : receipt;
     case "eth_call": {
       const { data, to } = arg as unknown as { data: Hex; to: Hex };
+      if (data === "0x63ffab31") {
+        assert(nonce > 0n);
+        assert.equal(params[1], "0x10");
+        return pk;
+      }
       if (to.toLowerCase() === deployment.uniswap.quoter.toLowerCase())
         return encodeAbiParameters([{ type: "uint256" }, { type: "uint256" }], [2000000n, 100000n]);
       if (to.toLowerCase() === deployment.uniswap.stateView.toLowerCase())

@@ -59,12 +59,14 @@ export async function inspect(account: Account) {
     throw Error("Daisugi verifier or deployer mismatch.")
   const nonce = BigInt(count)
   if (code !== (nonce === 0n ? "0x" : runtime)) throw Error("Unexpected code at this address. Signing disabled.")
-  const slot = nonce === 0n ? toHex(0, { size: 32 }) : await call("eth_getStorageAt", address, "0x0", tag)
+  // Daisugi's browser RPC exposes publicKey() via eth_call but disables raw storage reads.
+  const pk = nonce === 0n ? original : await call("eth_call", { to: address, data: "0x63ffab31" }, tag)
+  if (!/^0x[0-9a-fA-F]{64}$/.test(pk) || BigInt(pk) === 0n) throw Error("Invalid account public key.")
   return {
     nonce,
     holdings: await holdings(NODE_RPC, address, Number(tag)),
     funds: BigInt(funds),
-    pk: BigInt(slot) === 0n ? original : slot,
+    pk: pk.toLowerCase() as Hex,
     base: BigInt(tip.baseFeePerGas),
     block: Number(tag),
   }
