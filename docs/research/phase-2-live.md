@@ -18,7 +18,7 @@ The built Chromium wallet restored the same encrypted backup in fresh contexts. 
 
 The first payment was included while the browser still displayed pending. The public endpoint rejects eth_getStorageAt. The [wallet](../../app/src/lib/lean/network.ts) now checks the pinned runtime and calls publicKey() at the same block as the nonce and balance. The [account getter](../../spikes/first-payment/custom/LeanAccount.yul) resolves the original or rotated key. After rebuilding, a fresh restore succeeded and the UI confirmed subsequent transactions. The browser also verified an ERC-1271 proof through the deployed account before the first swap. That read-only check has no receipt.
 
-The wallet paid all four fees. Both ETH payments went to the earlier disposable lean account. The public receipts establish execution and payment. Operator isolation and restoration are browser observations. Failed-batch rollback, sponsored inclusion and hardware passkey recovery remain open. See [Phase 2 scope](phase-2.md).
+The wallet paid all four fees. Both ETH payments went to the earlier disposable lean account. The public receipts establish execution and payment. Operator isolation and restoration are browser observations. Later runs covered [batch rollback](atomic-rollback.md) and [sponsored inclusion](lean-sponsorship.md). Hardware passkey sync remains open. See [Phase 2 scope](phase-2.md).
 
 ## Earlier simulation at block 180296
 

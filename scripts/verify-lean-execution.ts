@@ -1,7 +1,7 @@
 // Read-only historical Daisugi checks. No signing keys or API required.
 import assert from "node:assert/strict";
 import { decodeFunctionData, encodeFunctionData, erc20Abi, parseAbi, toHex, type Hex, type Address } from "viem";
-import { Flag, getReceipt, rpc } from "@qpay/frametx";
+import { Flag, Mode, getReceipt, rpc, quoteUsdc, erc20Transfer } from "@qpay/frametx";
 import { checkNetwork, daisugi } from "../packages/protocol/src/profiles.ts";
 import d from "../deployments/701563864.json";
 
@@ -21,7 +21,8 @@ type Tx = {
   nonce: Hex;
   chainId: Hex;
   type: Hex;
-  frames: { target: string; flags: Hex; data: Hex; value: Hex }[];
+  maxFee: Hex;
+  frames: { mode: Hex; target: string; flags: Hex; data: Hex; value: Hex }[];
 };
 async function evidence(hash: Hex, nonce: number, payer: string) {
   const [tx, r] = await Promise.all([read<Tx>("eth_getTransactionByHash", hash), getReceipt(url, hash)]);
@@ -94,3 +95,50 @@ async function rollback() {
   console.log("Both allowances and token balance unchanged. Only fee and nonce spent.");
 }
 await rollback();
+
+async function sponsored() {
+  const sponsor = d.sponsor as Address;
+  const recipient = "0x7faa0913c6204fe952912bf4a40925d08bdad60e";
+  const { tx, r, n, fee, statuses } = await evidence(
+    "0x50e49a2bf7cf6239019ae90f5f40836774add21ae95277d82fd09492b467ac16",
+    8,
+    sponsor,
+  );
+  assert.equal(n, 180372);
+  assert.equal(Number(r.status), 1);
+  assert.deepEqual(statuses, [1, 1, 1, 1]);
+  assert.deepEqual(
+    tx.frames.map((f) => Number(f.mode)),
+    [Mode.VERIFY, Mode.VERIFY, Mode.SENDER, Mode.SENDER],
+  );
+  assert.deepEqual(
+    tx.frames.map((f) => Number(f.flags)),
+    [Flag.EXECUTION, Flag.PAYMENT, 0, 0],
+  );
+  assert.deepEqual(
+    tx.frames.slice(1).map((f) => f.target.toLowerCase()),
+    [sponsor, d.usdc, d.usdc].map((a) => a.toLowerCase()),
+  );
+  const quoted = quoteUsdc(BigInt(tx.maxFee), BigInt(d.usdcPerEth));
+  assert.equal(quoted, 39034n);
+  assert.equal(tx.frames[2].data, erc20Transfer(sponsor, quoted));
+  assert.equal(tx.frames[3].data, erc20Transfer(recipient, 100000n));
+  const before = await snapshot(n - 1);
+  const after = await snapshot(n);
+  assert.equal(before.nonce, 8);
+  assert.deepEqual(after, { ...before, nonce: 9, usdc: before.usdc - quoted - 100000n });
+  const balance = async (owner: Address, height: number) =>
+    BigInt(
+      await read(
+        "eth_call",
+        { to: d.usdc, data: encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [owner] }) },
+        toHex(height),
+      ),
+    );
+  const gas = async (height: number) => BigInt(await read("eth_getBalance", sponsor, toHex(height)));
+  assert.equal((await balance(recipient, n)) - (await balance(recipient, n - 1)), 100000n);
+  assert.equal((await balance(sponsor, n)) - (await balance(sponsor, n - 1)), quoted);
+  assert.equal((await gas(n - 1)) - (await gas(n)), fee);
+  console.log("Sponsor paid", fee, "wei. Wallet ETH unchanged. USDC repayment and recipient balances verified.");
+}
+await sponsored();
