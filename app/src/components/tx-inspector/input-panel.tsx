@@ -1,4 +1,5 @@
-import { useState } from "react"
+import type { Hex } from "viem"
+import { lazy, Suspense, useState } from "react"
 import { BinaryIcon, SearchIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -13,7 +14,9 @@ import { LIMITS, REVISIONS, type Revision } from "@/lib/inspect/decode"
 import { EXAMPLES, READ_METHODS } from "@/lib/inspect/lookup"
 import { VECTORS, type Vector } from "@/lib/inspect/vectors"
 
-export type Mode = "lookup" | "raw"
+const Upgrade = lazy(() => import("./upgrade"))
+
+export type Mode = "lookup" | "raw" | "upgrade"
 
 interface Props {
   mode: Mode
@@ -28,6 +31,7 @@ interface Props {
   raw: string
   onRaw: (raw: string) => void
   onDecode: (revision: Revision, raw: string, vector?: Vector) => void
+  onUpgrade: (raw: Hex, title: string, reveal: boolean) => void
   decodeError?: { message: string; other?: Revision }
 }
 
@@ -42,7 +46,7 @@ export function InputPanel(p: Props) {
       </CardHeader>
       <CardContent>
         <Tabs value={p.mode} onValueChange={(v) => p.onMode(v as Mode)}>
-          <TabsList>
+          <TabsList className="h-auto max-w-full flex-wrap">
             <TabsTrigger value="lookup">
               <SearchIcon />
               Daisugi hash
@@ -51,7 +55,11 @@ export function InputPanel(p: Props) {
               <BinaryIcon />
               Raw bytes
             </TabsTrigger>
+            <TabsTrigger value="upgrade">Key upgrade</TabsTrigger>
           </TabsList>
+          <TabsContent value="upgrade" className="pt-4">
+            <Suspense fallback={<Spinner />}><Upgrade onInspect={p.onUpgrade} /></Suspense>
+          </TabsContent>
           <TabsContent value="lookup" className="pt-4">
             <Lookup {...p} />
           </TabsContent>

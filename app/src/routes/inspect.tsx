@@ -140,7 +140,17 @@ export default function InspectPage() {
           </div>
           <InputPanel
             mode={mode}
-            onMode={setMode}
+            onMode={(next) => {
+              inflight.current?.abort()
+              setLooking(false)
+              setResult(undefined)
+              setQuery()
+              setMode(next)
+            }}
+            onUpgrade={(bytes, title, scroll) => {
+              setResult({tx:decodeAs("daisugi", bytes), raw:bytes, origin:"Upgrade replay · " + title})
+              if (scroll) reveal()
+            }}
             hash={hash}
             onHash={setHash}
             onLookup={(h) => void runLookup(h)}

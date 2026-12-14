@@ -163,6 +163,7 @@ export function parseRaw(input: string): Hex {
 export const isTxHash = (s: string): s is Hex => /^0x[0-9a-fA-F]{64}$/.test(s)
 
 const ABI = parseAbi([
+  "function setFalconKey(bytes nttKey, bytes possessionProof)",
   "function transfer(address to, uint256 amount)",
   "function approve(address spender, uint256 amount)",
   "function transferFrom(address from, address to, uint256 amount)",

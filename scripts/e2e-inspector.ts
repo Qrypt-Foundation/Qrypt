@@ -1,7 +1,17 @@
 // Read-only integration smoke test. Load the built app locally and permit only
 // public Daisugi lookups. No wallet, extension, backend, or signing keys.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vectors from "../app/src/lib/inspect/vectors.json";
 import { chromium, type Page } from "playwright";
+
+// Keep the browser demo tied to the transaction that actually ran in the reference VM.
+const fixtures = JSON.parse(readFileSync("spikes/hegota-client/fixtures/cases.json", "utf8"));
+const signed = fixtures.cases.find((c: { name: string }) => c.name === "qrypt-signed-payment");
+const demo = vectors.find((v) => v.id === "hegota-qrypt");
+assert(demo && signed);
+assert.equal(demo.raw, signed.raws[0]);
+assert.equal(demo.expected.txHash, signed.qrypt[0].txHash);
 
 const origin = "https://localhost";
 const cases = [
@@ -73,8 +83,27 @@ try {
   await page.locator("#inspect-raw").fill("0x0200");
   await page.getByRole("button", { name: "Decode as Daisugi" }).click();
   await page.getByText(/Type byte is 0x02/).waitFor();
+  await page.getByRole("button", { name: /Hegotá Qrypt payment/ }).click();
+  await page.getByText("Matches 3 pinned hashes").first().waitFor();
+  await page.setViewportSize({ width: 375, height: 840 });
+  await page.getByRole("tab", { name: "Key upgrade" }).click();
+  await page.getByText("Nonce 2", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "3. Bad proof" }).click();
+  await page.getByText("Key change refused").waitFor();
+  await page.getByText("leanSPHINCS active").waitFor();
+  await page.getByRole("button", { name: "4. Switch key" }).click();
+  await page.getByText("Falcon-512 active").waitFor();
+  await page.getByText("Nonce 5", { exact: true }).waitFor();
+  await fits(page);
+  await page.getByRole("button", { name: "5. Pay with Falcon" }).click();
+  await page.getByText("Nonce 6", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Inspect this step" }).click();
+  await page
+    .getByText(/Upgrade replay · Pay with Falcon/)
+    .first()
+    .waitFor();
   assert.equal(calls.length, 0);
-  console.log("PASS local vector, wrong envelope and invalid type, no requests");
+  console.log("PASS local vectors, wrong envelope, invalid type, key upgrade and Falcon payment, no requests");
   for (const { hash, block, gas, width } of cases) {
     calls.length = 0;
     await page.setViewportSize({ width, height: 880 });
