@@ -6,7 +6,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { links } from "@/lib/site"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
-const HEGOTA_EXAMPLE = "0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8"
+const HEGOTA_FIRST = "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3"
+const HEGOTA_REPEAT = "0x58b791ba74e7135cd36259ce9f7b20fc3c30b68df5e038534e48954a583f561b"
 const EXPIRED_SWAP = "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050"
 const blob = (path: string) => `${links.repo}/blob/main/${path}`
 
@@ -18,9 +19,9 @@ type Panel = {
   link: { href: string; label: string }
 }
 
-function Block({ hash, n }: { hash: string; n: number }) {
+function Block({ hash, n, network }: { hash: string; n: number; network?: "hegota" }) {
   return (
-    <a href={`/inspect?tx=${hash}`} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
+    <a href={`/inspect?${network ? `network=${network}&` : ""}tx=${hash}`} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
       block {n}
     </a>
   )
@@ -45,11 +46,11 @@ const PANELS = [
     body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then the payment runs. The first payment also deploys the account. You pay the fee in test ETH.",
     rows: [
       { k: "Frames in a payment", v: "3 (4 the first time)" },
-      { k: "First payment", v: "699,894 gas in the reference client" },
-      { k: "Later payments", v: "385,312 gas in the reference client" },
+      { k: "First payment", v: <>699,766 gas, <Block hash={HEGOTA_FIRST} n={3124} network="hegota" /></> },
+      { k: "Later payments", v: <>385,184 gas, <Block hash={HEGOTA_REPEAT} n={3129} network="hegota" /></> },
       { k: "Chain ID", v: "705632405" },
     ],
-    link: { href: `/inspect?network=hegota&tx=${HEGOTA_EXAMPLE}`, label: "Inspect a Hegotá payment" },
+    link: { href: `/inspect?network=hegota&tx=${HEGOTA_FIRST}`, label: "Inspect our first payment" },
   },
   {
     id: "recovery",

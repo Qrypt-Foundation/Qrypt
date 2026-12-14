@@ -67,19 +67,28 @@ const tx = build({
   maxFeePerGas: BigInt(tip.baseFeePerGas) * 2n + 2000000000n,
 });
 console.log("Maximum test ETH required", formatEther(value + tx.maxFee));
-if (process.argv.includes("--first-payment")) {
-  assert(!active && BigInt(nonce) === 0n && BigInt(funds) >= value + tx.maxFee && tx.maxFee <= 10n ** 17n);
+async function submit(record: string, label: string) {
+  assert(BigInt(funds) >= value + tx.maxFee && tx.maxFee <= 10n ** 17n);
   const signed = signHegota(tx, sender.signer);
   assert.deepEqual(verifyHegota(signed), [true]);
   const raw = encodeHegota(signed);
   assert(allowed("eth_sendRawTransaction", [raw]));
   const { txHash } = hegotaHashes(signed);
-  writeFileSync(join(dir, "submitted.json"), JSON.stringify({ txHash, to }), { flag: "wx", mode: 0o600 });
-  console.log("First payment", txHash, "to", to);
+  writeFileSync(join(dir, record), JSON.stringify({ txHash, to }), { flag: "wx", mode: 0o600 });
+  console.log(label, txHash, "to", to);
   assert.equal(await read("eth_sendRawTransaction", raw), txHash);
 }
-const record = join(dir, "submitted.json");
-if (existsSync(record)) {
+if (process.argv.includes("--first-payment")) {
+  assert(!active && BigInt(nonce) === 0n);
+  await submit("submitted.json", "First payment");
+}
+if (process.argv.includes("--repeat")) {
+  assert(active && BigInt(nonce) >= 2n && !existsSync(join(dir, "repeat.json")));
+  await submit("repeat.json", "Repeat payment");
+}
+async function check(file: string, frames: number, label: string) {
+  const record = join(dir, file);
+  if (!existsSync(record)) return;
   const { txHash } = JSON.parse(readFileSync(record, "utf8"));
   const receipt = await read<{
     transactionHash: Hex;
@@ -89,23 +98,23 @@ if (existsSync(record)) {
     payer: Hex;
     frameReceipts: { status: Hex }[];
   } | null>("eth_getTransactionReceipt", txHash);
-  if (!receipt) console.log("No receipt yet", txHash);
-  else {
-    assert.equal(receipt.transactionHash, txHash);
-    assert.equal((await block(receipt.blockNumber)).hash, receipt.blockHash);
-    assert.equal(receipt.payer.toLowerCase(), sender.address.toLowerCase());
-    assert.equal(Number(receipt.status), 1);
-    assert.equal(receipt.frameReceipts.length, 4);
-    assert(receipt.frameReceipts.every((f) => Number(f.status) === 1));
-    assert.equal(
-      (await read("eth_getCode", sender.address, receipt.blockNumber)).toLowerCase(),
-      sender.runtime.toLowerCase(),
-    );
-    assert.equal(
-      BigInt(await read("eth_getBalance", to, receipt.blockNumber)) -
-        BigInt(await read("eth_getBalance", to, toHex(BigInt(receipt.blockNumber) - 1n))),
-      value,
-    );
-    console.log("PASS self-paid deployment and recipient delta", txHash);
-  }
+  if (!receipt) return console.log("No receipt yet", txHash);
+  assert.equal(receipt.transactionHash, txHash);
+  assert.equal((await block(receipt.blockNumber)).hash, receipt.blockHash);
+  assert.equal(receipt.payer.toLowerCase(), sender.address.toLowerCase());
+  assert.equal(Number(receipt.status), 1);
+  assert.equal(receipt.frameReceipts.length, frames);
+  assert(receipt.frameReceipts.every((f) => Number(f.status) === 1));
+  assert.equal(
+    (await read("eth_getCode", sender.address, receipt.blockNumber)).toLowerCase(),
+    sender.runtime.toLowerCase(),
+  );
+  assert.equal(
+    BigInt(await read("eth_getBalance", to, receipt.blockNumber)) -
+      BigInt(await read("eth_getBalance", to, toHex(BigInt(receipt.blockNumber) - 1n))),
+    value,
+  );
+  console.log("PASS", label, txHash, "block", Number(receipt.blockNumber));
 }
+await check("submitted.json", 4, "self-paid deployment and recipient delta");
+await check("repeat.json", 3, "repeat payment from the deployed account and recipient delta");

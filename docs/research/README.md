@@ -1,6 +1,6 @@
 # Qrypt research index
 
-**15 December 2026 · [Hegotá devnet-0 transition](hegota-transition.md).** The default wallet now targets Hegotá. Daisugi instructions below are historical. Its services have retired.
+**15 December 2026 · [Hegotá devnet-0 transition](hegota-transition.md).** The default wallet now targets Hegotá. Qrypt's own first payment landed in block 3124 and a repeat payment in block 3129. Daisugi instructions below are historical. Its services have retired.
 
 **14 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
 

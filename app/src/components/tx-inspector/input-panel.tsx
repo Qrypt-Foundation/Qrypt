@@ -130,7 +130,7 @@ function Lookup({ network,onNetwork,hash, onHash, onLookup, looking, lookupError
                   disabled={looking}
                   onClick={() => {
                     onHash(ex.hash)
-                    onLookup(ex.hash,ex===EXAMPLES[0]?"hegota":"daisugi")
+                    onLookup(ex.hash, ex.network)
                   }}
                 />
               }
