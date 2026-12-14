@@ -34,7 +34,7 @@ const fail = (e: RpcError) => new ProviderRpcError(e.code, e.message)
 
 /**
  * An EIP-1193 provider that needs nothing installed. Approvals open the wallet's `/connect` page in a popup, so the
- * Falcon key never leaves the wallet's origin. The popup must open inside the user's click, so `request` opens it
+ * signing key never leaves the wallet's origin. The popup must open inside the user's click, so `request` opens it
  * before its first `await`.
  */
 export function createQryptPopupProvider({ walletUrl, rpcUrl }: { walletUrl: string; rpcUrl: string }): Eip1193Provider {

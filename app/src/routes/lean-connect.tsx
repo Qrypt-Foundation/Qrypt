@@ -15,7 +15,8 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
   useEffect(() => {
     channel?.request.then(setRequest, (e) => setError(String(e)))
   }, [channel])
-  if (!channel || error || !request) return <p className="p-6">{error || (!channel ? "No request." : "Waiting for request…")}</p>
+  if (!channel || error || !request)
+    return <p className="p-6">{error || (!channel ? "No request." : "Waiting for request…")}</p>
   function finish(response: Parameters<Channel["respond"]>[0]) {
     setBusy(true)
     channel!.respond(response)
@@ -23,7 +24,7 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
   }
   return (
     <main className="mx-auto grid max-w-md gap-4 p-5">
-      <h1 className="text-lg font-semibold">Qrypt · Daisugi</h1>
+      <h1 className="text-lg font-semibold">Qrypt · Hegotá devnet-0</h1>
       <p className="break-all">{request.origin}</p>
       <div className="flex flex-wrap gap-2">
         {slots().map((n) => (
@@ -35,20 +36,24 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
       <Button disabled={busy} variant="outline" onClick={() => finish({ id: request.id, error: USER_REJECTED })}>
         Reject
       </Button>
-      <Approval
-        key={number}
-        number={number}
-        request={request}
-        busy={busy}
-        submit={async (approve) => {
-          setBusy(true)
-          try {
-            finish({ id: request.id, result: await approve() })
-          } catch (e) {
-            finish({ id: request.id, error: { code: -32603, message: (e as Error).message } })
-          }
-        }}
-      />
+      {!number ? (
+        <p>Create a Hegotá wallet before connecting.</p>
+      ) : (
+        <Approval
+          key={number}
+          number={number}
+          request={request}
+          busy={busy}
+          submit={async (approve) => {
+            setBusy(true)
+            try {
+              finish({ id: request.id, result: await approve() })
+            } catch (e) {
+              finish({ id: request.id, error: { code: -32603, message: (e as Error).message } })
+            }
+          }}
+        />
+      )}
     </main>
   )
 }

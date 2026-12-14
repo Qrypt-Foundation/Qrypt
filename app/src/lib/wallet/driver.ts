@@ -33,6 +33,8 @@ export type View = {
 }
 type Protection = Parameters<VaultApi["create"]>[0]
 export interface WalletDriver {
+  nativeProof?:boolean
+  archive?:boolean
   vault: VaultApi
   network: { chainId: bigint; label: string; faucet: string; explorer: string }
   signature: string

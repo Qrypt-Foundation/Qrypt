@@ -7,7 +7,20 @@ import type { AccountMenu, Section } from "@/lib/wallet/shell"
 import type { PaymentRequest } from "@/lib/payment-request"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { formatEther, formatUnits, getAddress, isAddress, parseUnits, type Address } from "viem"
-import { ArrowUpRight, Binary, Check, ChevronsUpDown, Copy, Download, ExternalLink, KeyRound, Lock, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react"
+import {
+  ArrowUpRight,
+  Binary,
+  Check,
+  ChevronsUpDown,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react"
 import { LogoMark, Wordmark } from "@/components/brand/logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { AccountAvatar, AccountSwitcher } from "@/components/wallet/account-switcher"
@@ -32,7 +45,7 @@ const toolbar = extension && location.pathname.endsWith("/popup.html")
 const legacy = toolbar ? "popup.html?profile=falcon" : extension ? "dashboard.html" : "/app?profile=falcon"
 /** The inspector is a website page; the extension opens it on the public site. */
 const inspector = (hash?: string) =>
-  (extension ? "https://www.qrypt.money/inspect" : "/inspect") + (hash ? "?tx=" + hash : "")
+  (extension ? "https://www.qrypt.money/inspect" : "/inspect") + (hash ? "?network=hegota&tx=" + hash : "")
 const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
 const kindLabel = (kind: Activity["kind"]) =>
   kind === "rotate" ? "Rotation" : kind === "swap" ? "Swap" : kind === "mint" ? "Claim" : "Payment"
@@ -53,12 +66,15 @@ export default function WalletPage() {
 function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWallet>>) {
   const { vault, network } = driver
   const saved = slots()
+  const base = home + (driver.archive ? "?profile=daisugi&" : "?")
   const accounts: AccountMenu = {
     current: number,
     saved,
-    accountHref: (n) => home + "?account=" + n,
-    addHref: saved.includes(number) ? home + "?account=" + (saved[saved.length - 1] + 1) : undefined,
+    accountHref: (n) => base + "account=" + n,
+    addHref: saved.includes(number) ? base + "account=" + (saved[saved.length - 1] + 1) : undefined,
     fullWalletHref: toolbar ? home + location.search : undefined,
+    archiveHref: driver.archive ? home : home + "?profile=daisugi",
+    archive: !!driver.archive,
     falconHref: legacy,
     leave: () => void vault.lock(),
   }
@@ -110,25 +126,28 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
         </header>
         <Card>
           <CardHeader>
-            <CardTitle className="text-xl">Create your Qrypt wallet</CardTitle>
+            <CardTitle className="text-xl">{driver.archive ? "Daisugi archive" : "Create your Qrypt wallet"}</CardTitle>
             <CardDescription>
-              Sign with {driver.signature}. Get your address now. Fund it from the public faucet and activate it with your
-              first payment. Fees come from your test ETH.
+              {driver.archive
+                ? "Daisugi is retired. Restore a local backup for export only. Its onchain key status cannot be confirmed."
+                : "Create a fresh leanSPHINCS key. Verify your backup, claim test ETH and activate the account on your first payment."}
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4">
             <p className="rounded-lg bg-muted p-3 text-sm">
               Experimental · {network.label} only. Your password or passkey unlocks this device. Save an encrypted file to
-              restore elsewhere. After activation you can opt into encrypted passkey recovery.
+              restore elsewhere. Use one signing device. Keep your Daisugi backup separately.
             </p>
-            <ProtectionChoice
-              disabled={recovering}
-              action="Create"
-              onChosen={async (p) => {
-                await driver.create(p)
-              }}
-            />
-            {passkeysAllowedHere() && (
+            {!driver.archive && (
+              <ProtectionChoice
+                disabled={recovering}
+                action="Create"
+                onChosen={async (p) => {
+                  await driver.create(p)
+                }}
+              />
+            )}
+            {!driver.archive && !driver.nativeProof && passkeysAllowedHere() && (
               <Button
                 disabled={recovering}
                 variant="outline"
@@ -174,9 +193,12 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
           />
         ) : (
           <p className="text-center text-sm text-muted-foreground">
-            Just looking?{" "}
+            <a className="underline" href={accounts.archiveHref}>
+              {driver.archive ? "Open Hegotá" : "Daisugi retired · access backups"}
+            </a>
+            {" · "}
             <a className="underline underline-offset-4 hover:text-foreground" href={legacy}>
-              Try the Falcon demo
+              Falcon archive
             </a>
           </p>
         )}
@@ -187,11 +209,10 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
 
 function sectionFromHash(): Section {
   const hash = location.hash.slice(1)
+  if (hash === "swap" || hash === "rotate") return "portfolio"
   switch (hash) {
     case "send":
-    case "swap":
     case "backup":
-    case "rotate":
     case "activity":
     case "settings":
     case "hood":
@@ -344,13 +365,19 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         <div className="flex w-full max-w-md flex-col gap-4">
           <Alert variant="destructive">
             <TriangleAlert />
-            <AlertTitle>Couldn't load your wallet</AlertTitle>
+            <AlertTitle>{driver.archive ? "Daisugi archive" : "Could not load your wallet"}</AlertTitle>
             <AlertDescription className="break-words">{networkError}</AlertDescription>
           </Alert>
-          <Button onClick={() => void refresh()}>
-            <RefreshCw data-icon="inline-start" />
-            Try again
-          </Button>
+          {driver.archive ? (
+            <a href={home} onClick={lock} className="underline">
+              Open Hegotá
+            </a>
+          ) : (
+            <Button onClick={() => void refresh()}>
+              <RefreshCw data-icon="inline-start" />
+              Try again
+            </Button>
+          )}
           {local && (
             <Card>
               <CardContent className="grid gap-3 text-sm">
@@ -475,7 +502,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
           </Button>
         )}
         <p className="text-xs text-muted-foreground">
-          The public faucet needs an address without code. Copy this address and claim test ETH before activation.
+          Copy this address and claim Hegotá test ETH before activation. Never send real funds.
         </p>
       </CardContent>
     </Card>
@@ -485,10 +512,11 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
     <>
       <BalanceHero
         account={account.address}
+        eth={driver.nativeProof ? state.funds : undefined}
         usdc={holdings.find((t) => t.symbol === "USDC")?.balance}
         onReceive={() => setReceive(true)}
         onSend={() => switchTo("send")}
-        onSwap={() => switchTo("swap")}
+        onSwap={driver.nativeProof ? undefined : () => switchTo("swap")}
       />
       {!active && funding}
       <Card>
@@ -512,12 +540,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       {attempt && attempt.status !== "included" && (
         <Card>
           <CardContent className="grid gap-1 text-sm">
-            <a
-              className="flex items-center gap-1 underline"
-              target="_blank"
-              rel="noreferrer"
-              href={network.explorer + "/tx/" + attempt.hash}
-            >
+            <a className="flex items-center gap-1 underline" target="_blank" rel="noreferrer" href={inspector(attempt.hash)}>
               {kindLabel(attempt.kind)} · {attempt.status} · {short(attempt.hash)}
               <ExternalLink className="size-3" />
             </a>
@@ -534,7 +557,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
               <Binary className="size-3" />
               Inspect frames, payer and fees
             </a>
-            {attempt.status === "unconfirmed" && <p>Token transfer unconfirmed. Check the explorer before retrying.</p>}
+            {attempt.status === "unconfirmed" && <p>Transfer unconfirmed. Check the explorer before retrying.</p>}
             {pending && <p>Checking for inclusion. Do not send again.</p>}
             {attempt.status === "failed" && (
               <p>Execution failed. Fees may have been charged. Check the balance and account status before retrying.</p>
@@ -560,7 +583,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
               key={item.hash}
               target="_blank"
               rel="noreferrer"
-              href={network.explorer + "/tx/" + item.hash}
+              href={inspector(item.hash)}
               className="mt-3 block border-t pt-3"
             >
               {kindLabel(item.kind)} · {item.label} {item.to && "→ " + short(item.to)} · {item.status}
@@ -573,35 +596,37 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       ) : (
         <p>No payments on this device yet.</p>
       )}
-      <details className="rounded-xl border p-4 text-sm">
-        <summary className="cursor-pointer">Onchain token activity</summary>
-        <p className="my-2 text-xs text-muted-foreground">
-          Up to 50 USDC and tEUR transfers in the last 10,000 blocks. Includes sponsor repayments.
-        </p>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !!networkError}
-          onClick={() => void run(async () => setTransfers(await view.transfers()))}
-        >
-          Load transfers
-        </Button>
-        {transfers?.length === 0 && <p>No recent token transfers.</p>}
-        {transfers?.map((item) => (
-          <a
-            key={item.id}
-            href={network.explorer + "/tx/" + item.hash}
-            className="mt-3 block border-t pt-3"
-            target="_blank"
-            rel="noreferrer"
+      {!driver.nativeProof && (
+        <details className="rounded-xl border p-4 text-sm">
+          <summary className="cursor-pointer">Onchain token activity</summary>
+          <p className="my-2 text-xs text-muted-foreground">
+            Up to 50 USDC and tEUR transfers in the last 10,000 blocks. Includes sponsor repayments.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !!networkError}
+            onClick={() => void run(async () => setTransfers(await view.transfers()))}
           >
-            {item.outgoing ? "Sent" : "Received"} {item.label} {item.outgoing ? "to" : "from"} {short(item.other)}
-            <div className="text-xs text-muted-foreground">
-              Block {item.block} · {short(item.hash)}
-            </div>
-          </a>
-        ))}
-      </details>
+            Load transfers
+          </Button>
+          {transfers?.length === 0 && <p>No recent token transfers.</p>}
+          {transfers?.map((item) => (
+            <a
+              key={item.id}
+              href={inspector(item.hash)}
+              className="mt-3 block border-t pt-3"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {item.outgoing ? "Sent" : "Received"} {item.label} {item.outgoing ? "to" : "from"} {short(item.other)}
+              <div className="text-xs text-muted-foreground">
+                Block {item.block} · {short(item.hash)}
+              </div>
+            </a>
+          ))}
+        </details>
+      )}
     </div>
   )
 
@@ -718,7 +743,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
                 Amount in test {symbol}
                 <Input inputMode="decimal" placeholder="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
               </label>
-              {!swapping && active && (
+              {!driver.nativeProof && !swapping && active && (
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" checked={sponsored} onChange={(e) => setSponsored(e.target.checked)} />
                   Pay gas in USDC via Qrypt
@@ -762,7 +787,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
               }}
             />
           )}
-          {active && tab === "backup" && passkeysAllowedHere() && (
+          {!driver.nativeProof && active && tab === "backup" && passkeysAllowedHere() && (
             <>
               <p className="text-xs">
                 Optional recovery stores an encrypted key and your public address with Qrypt. Save again after each key
@@ -798,7 +823,8 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         target="_blank"
         rel="noreferrer"
         className="font-mono break-all underline"
-        href={network.explorer + "/address/" + account.address}
+        href={network.explorer}
+        title="Open network explorer"
       >
         {account.address}
       </a>
@@ -806,12 +832,12 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         {active ? "Account deployed" : "Deploys on first payment"} · {formatEther(state.funds)} ETH
       </p>
       {active && (
-        <p className="text-xs text-muted-foreground">The public faucet only funds addresses without code. Receive test ETH by transfer.</p>
+        <p className="text-xs text-muted-foreground">This account is deployed. Receive additional test ETH by transfer.</p>
       )}
       <a className="underline" href={inspector(attempt?.hash)} {...inspectorTarget}>
         Open transaction inspector
       </a>
-      {active && (
+      {!driver.nativeProof && active && (
         <Button
           variant="outline"
           disabled={locked}
@@ -832,16 +858,20 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
     <Card>
       <CardHeader>
         <CardTitle>Wallet protection</CardTitle>
-        <CardDescription>Keep a verified backup of your current key. Update recovery after each rotation.</CardDescription>
+        <CardDescription>
+          Keep an encrypted file backup. This devnet profile has no rotation or server recovery.
+        </CardDescription>
       </CardHeader>
       {!phone && (
         <CardContent className="grid gap-3">
           <Button variant="outline" onClick={() => switchTo("backup")}>
             Manage backup and recovery
           </Button>
-          <Button variant="outline" onClick={() => switchTo("rotate")}>
-            Replace signing key
-          </Button>
+          {!driver.nativeProof && (
+            <Button variant="outline" onClick={() => switchTo("rotate")}>
+              Replace signing key
+            </Button>
+          )}
         </CardContent>
       )}
     </Card>

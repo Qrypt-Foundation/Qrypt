@@ -1,26 +1,63 @@
 import { daisugiLean } from "../../../../packages/protocol/src/profiles"
 import { accountVault } from "@/lib/vault/web"
-import { leanDriver } from "@/lib/lean/driver"
+import { keyring } from "../lean/keys"
+import { hegotaDriver } from "../hegota/driver"
+import { profile as hegotaId } from "../hegota/keys"
+import type { WalletDriver } from "./driver"
 
-// Only explicitly registered versions enter the runtime allowlist. Never infer a
-// signer or RPC from arbitrary URL parameters, backup metadata or a chain ID.
-const enabled = { spec: daisugiLean, create: leanDriver }
-const prefix = "qrypt.wallet." + enabled.spec.id + "."
-export const slots = () =>
-  Object.keys(localStorage)
+function savedSlots(prefix: string) {
+  return Object.keys(localStorage)
     .flatMap((key) => {
       if (!key.startsWith(prefix)) return []
       const match = /^([1-9]\d{0,5})\.vault$/.exec(key.slice(prefix.length))
       return match ? [Number(match[1])] : []
     })
     .sort((a, b) => a - b)
+}
+export const slots = () => savedSlots("qrypt.wallet." + hegotaId + ".")
+
+// Old vaults remain readable without contacting the retired chain.
+function archive(vault: WalletDriver["vault"]): WalletDriver {
+  const keys = keyring(vault)
+  const retired = () => {
+    throw Error(
+      "Daisugi retired on 14 December 2026. Keep your encrypted backup. Create a separate Hegotá account for new payments."
+    )
+  }
+  return {
+    vault,
+    network: daisugiLean.network,
+    signature: daisugiLean.label,
+    archive: true,
+    create: retired,
+    recover: retired,
+    async restore(file, password, protection) {
+      const { record } = await keys.unpack(file, password)
+      await keys.install(record, protection)
+    },
+    backup: keys.backup,
+    async verifyBackup(file, password, target) {
+      const { account } = await keys.unpack(file, password)
+      if (account.pk !== target.keyId || account.address !== target.address)
+        throw Error("Backup belongs to another account.")
+    },
+    async refresh(local) {
+      const a = await keys.current()
+      local({ address: a.address, keyId: a.pk })
+      return retired()
+    },
+  }
+}
 export function openWallet(query: URLSearchParams) {
-  const profile = query.get("profile")
-  if ((profile !== null && profile !== "lean" && profile !== enabled.spec.id) || query.has("network") || query.has("chainId"))
+  const id = query.get("profile")
+  const old = id === "lean" || id === "daisugi" || id === daisugiLean.id
+  if ((!old && id !== null && id !== "hegota" && id !== hegotaId) || query.has("network") || query.has("chainId"))
     return null
+  const prefix = "qrypt.wallet." + (old ? daisugiLean.id : hegotaId) + "."
+  const slots = () => savedSlots(prefix)
   const saved = slots()
   const number = Number(query.get("account") ?? saved[0] ?? 1)
   const available = saved.length ? saved[saved.length - 1] + 1 : 1
   if (!Number.isSafeInteger(number) || number > 999999 || (!saved.includes(number) && number !== available)) return null
-  return { number, driver: enabled.create(accountVault(prefix + number)), slots }
+  return { number, driver: (old ? archive : hegotaDriver)(accountVault(prefix + number)), slots }
 }

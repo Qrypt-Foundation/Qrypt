@@ -70,9 +70,10 @@ export function AccountSwitcher({
               Open full wallet
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem render={<a href={menu.archiveHref} onClick={menu.leave} />}>{menu.archive?"Open Hegotá":"Daisugi backups"}</DropdownMenuItem>
           <DropdownMenuItem render={<a href={menu.falconHref} onClick={menu.leave} />}>
             <FlaskConicalIcon />
-            Falcon demo
+            Falcon archive
             <span className="ml-auto text-xs text-muted-foreground">Separate wallet</span>
           </DropdownMenuItem>
         </DropdownMenuGroup>

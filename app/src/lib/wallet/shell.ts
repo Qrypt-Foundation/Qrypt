@@ -12,6 +12,8 @@ export type AccountMenu = {
   addHref?: string
   /** The toolbar popup links to the full-page wallet. */
   fullWalletHref?: string
+  archiveHref: string
+  archive: boolean
   falconHref: string
   /** Switching accounts locks the open one first. */
   leave: () => void

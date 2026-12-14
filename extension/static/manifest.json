@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Qrypt",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
-  "description": "Daisugi wallet for leanSPHINCS payments, swaps and a sponsored Falcon demo.",
+  "description": "Hegotá devnet-0 test ETH payments with leanSPHINCS and local encrypted backups.",
   "icons": {
     "128": "icon-128.png"
   },
@@ -43,7 +43,7 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://daisugi.fyi/*",
+    "https://rpc.hegota-devnet-0.ethpandaops.io/*",
     "https://www.qrypt.money/*",
     "https://qpay-psi.vercel.app/*"
   ]

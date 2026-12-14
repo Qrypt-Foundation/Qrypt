@@ -23,11 +23,7 @@ const openTab = (path: string) => chrome.tabs.create({ url: chrome.runtime.getUR
 export function LeanPopup() {
   const [wallet] = useState(() => openWallet(new URLSearchParams(location.search)))
   useOpenPagesInTabs()
-  return (
-    <div className="h-full overflow-y-auto">
-      {wallet ? <Gate vault={wallet.driver.vault} /> : <WalletPage />}
-    </div>
-  )
+  return <div className="h-full overflow-y-auto">{wallet ? <Gate vault={wallet.driver.vault} /> : <WalletPage />}</div>
 }
 
 function Gate({ vault }: { vault: NonNullable<ReturnType<typeof openWallet>>["driver"]["vault"] }) {
@@ -46,16 +42,19 @@ function SetupInTab() {
         </EmptyMedia>
         <EmptyTitle>Create your Qrypt wallet</EmptyTitle>
         <EmptyDescription>
-          Set up the leanSPHINCS wallet in a tab so closing this popup cannot interrupt it. It appears here when you are done.
+          Set up your Hegotá wallet in a tab so closing this popup cannot interrupt it. It appears here when you are done.
         </EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
+        <Button variant="link" onClick={() => void openTab("wallet.html?profile=daisugi")}>
+          Daisugi backups
+        </Button>
         <Button onClick={() => void openTab("wallet.html" + location.search)}>
           <ExternalLinkIcon data-icon="inline-end" />
           Set up in a tab
         </Button>
         <Button variant="link" size="sm" nativeButton={false} render={<a href={FALCON_POPUP} />}>
-          Falcon demo
+          Falcon archive
         </Button>
       </EmptyContent>
     </Empty>

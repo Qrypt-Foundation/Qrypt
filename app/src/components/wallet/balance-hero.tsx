@@ -8,6 +8,7 @@ import { short, units } from "@/lib/format"
 
 interface Props {
   account: Address
+  eth?: bigint
   usdc: bigint | null | undefined
   onSend: () => void
   onReceive: () => void
@@ -17,7 +18,7 @@ interface Props {
 }
 
 /** The coloured card at the top of the wallet: balance, address and the everyday actions. */
-export function BalanceHero({ account, usdc, onSend, onReceive, onActivity, onSwap, className }: Props) {
+export function BalanceHero({ account, eth, usdc, onSend, onReceive, onActivity, onSwap, className }: Props) {
   const [copied, setCopied] = useState(false)
   const copy = () =>
     navigator.clipboard.writeText(account).then(() => {
@@ -34,12 +35,12 @@ export function BalanceHero({ account, usdc, onSend, onReceive, onActivity, onSw
         </Button>
       </div>
       <div className="flex items-baseline gap-2">
-        {usdc === null ? "Unavailable" : usdc !== undefined ? (
+        {eth!==undefined ? <span className="text-4xl font-semibold tracking-tight break-all tabular-nums">{units(eth,18)}</span> : usdc === null ? "Unavailable" : usdc !== undefined ? (
           <span className="text-4xl font-semibold tracking-tight tabular-nums">{units(usdc, 6)}</span>
         ) : (
           <Skeleton className="h-10 w-40 bg-white/10" />
         )}
-        <span className="text-white/70">USDC</span>
+        <span className="text-white/70">{eth!==undefined?"ETH":"USDC"}</span>
       </div>
       <div className="flex flex-wrap gap-2">
         <Pill icon={<SendIcon />} label="Send" onClick={onSend} />

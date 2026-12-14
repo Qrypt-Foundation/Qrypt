@@ -140,7 +140,7 @@ export function DriverMobile({
     body = (
       <div className="flex flex-col gap-6">
         <ItemGroup className="gap-2">
-          {MORE.map(({ section: target, title, description, icon: Icon }) => (
+          {MORE.filter(t=>!driver.nativeProof||t.section!=="rotate").map(({ section: target, title, description, icon: Icon }) => (
             <Item key={target} variant="outline" render={<button type="button" onClick={() => navigate(target)} />}>
               <ItemMedia variant="icon">
                 <Icon />
@@ -202,7 +202,7 @@ export function DriverMobile({
               {short(view.account.address, 4)}
             </button>
           </div>
-          <Badge variant="outline" className="hidden min-[360px]:inline-flex">
+          <Badge variant="outline" className="hidden min-[420px]:inline-flex">
             {driver.network.label}
           </Badge>
           <Button variant="ghost" size="icon" disabled={busy} aria-label="Scan to pay" onClick={() => setScanning(true)}>
@@ -225,8 +225,8 @@ export function DriverMobile({
           aria-label="Wallet"
           className="fixed inset-x-0 bottom-0 z-10 flex justify-center border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
         >
-          <div className="grid w-full max-w-md grid-cols-5">
-            {TABS.map(({ section: target, label, icon: Icon }) => {
+          <div className={cn("grid w-full max-w-md",driver.nativeProof?"grid-cols-4":"grid-cols-5")}>
+            {TABS.filter(t=>!driver.nativeProof||t.section!=="swap").map(({ section: target, label, icon: Icon }) => {
               const current = !scanning && section === target
               return (
                 <Button

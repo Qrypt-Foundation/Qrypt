@@ -1,19 +1,28 @@
-import {endpoint} from "../hegota/rpc"
-import {hegota,rebuildHegota,type HegotaRpcTx} from "../../../../packages/protocol/src/hegota-network"
-import {decodeHegotaTx,decodeDaisugi} from "./decode"
+import { endpoint } from "../hegota/rpc"
+import { hegota, rebuildHegota, type HegotaRpcTx } from "../../../../packages/protocol/src/hegota-network"
+import { decodeHegotaTx, decodeDaisugi } from "./decode"
 // Read-only lookup. Four public JSON-RPC reads; nothing is signed or sent.
-import { keccak256,isAddressEqual, type Address, type Hex } from "viem"
+import { keccak256, isAddressEqual, type Address, type Hex } from "viem"
 import { checkNetwork, daisugi } from "../../../../packages/protocol/src/profiles"
 import { NODE_RPC } from "@/lib/site"
 import { addressLabel, fromDaisugi, LIMITS, type Finding, type Inspected } from "./decode"
 import { rebuild, type RpcFrameTx } from "./rpc-tx"
 
-export const READ_METHODS = ["eth_chainId", "eth_getBlockByNumber", "eth_getTransactionByHash", "eth_getTransactionReceipt"] as const
+export const READ_METHODS = [
+  "eth_chainId",
+  "eth_getBlockByNumber",
+  "eth_getTransactionByHash",
+  "eth_getTransactionReceipt",
+] as const
 type Method = (typeof READ_METHODS)[number]
 
 /** Hashes from scripts/verify-lean-execution.ts, which checks both against historical state. */
 export const EXAMPLES = [
- {hash:"0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8" as Hex,label:"Hegotá payment",description:"Native leanSPHINCS proof in block 3000. Public network example."},
+  {
+    hash: "0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8" as Hex,
+    label: "Hegotá payment",
+    description: "Native leanSPHINCS proof in block 3000. Public network example.",
+  },
   {
     hash: "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050" as Hex,
     label: "Atomic rollback",
@@ -29,7 +38,7 @@ export const EXAMPLES = [
 const TIMEOUT_MS = 15_000
 const MAX_RESPONSE_CHARS = 512 * 1024
 
-async function read<T>(method: Method, params: unknown[], signal?: AbortSignal, url=NODE_RPC): Promise<T> {
+async function read<T>(method: Method, params: unknown[], signal?: AbortSignal, url = NODE_RPC): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -86,7 +95,7 @@ export interface Receipt {
 }
 
 export interface Live {
-  archived?:boolean
+  archived?: boolean
   hash: Hex
   tx: Inspected
   /** The rebuilt envelope hashes to the requested hash, so the decoded fields are the signed ones. */
@@ -104,62 +113,101 @@ function checkChain() {
   ]).then(([chain, genesis]) => checkNetwork(daisugi, chain, genesis?.hash))
   return genesisChecked.catch((e) => {
     genesisChecked = undefined
-    throw e instanceof Error && /Wrong network/.test(e.message) ? Error("The RPC is not Daisugi devnet-0 (chain ID or genesis mismatch).") : e
+    throw e instanceof Error && /Wrong network/.test(e.message)
+      ? Error("The RPC is not Daisugi devnet-0 (chain ID or genesis mismatch).")
+      : e
   })
 }
 
 const bit = (h: Hex) => (BigInt(h) === 1n ? 1 : 0)
 
-export async function lookup(hash: Hex, signal: AbortSignal,native=false): Promise<Live> {
-  if(!native){
-    const {default:archive}=await import("../../../../docs/research/daisugi-archive/archive.json")
+export async function lookup(hash: Hex, signal: AbortSignal, native = false): Promise<Live> {
+  if (!native) {
+    const { default: archive } = await import("../../../../docs/research/daisugi-archive/archive.json")
     signal.throwIfAborted()
-    const record=archive.transactions.find(t=>t.hash===hash.toLowerCase())
-    if(record?.raw.startsWith("0x06")){
-      const raw=record.raw as Hex
-      const r=record.receipt
-      const b=archive.blocks[String(Number(r.blockNumber)) as keyof typeof archive.blocks]
-      if(!b||r.blockHash!==b.hash||keccak256(raw)!==record.hash||!b.transactions.includes(record.hash))throw Error("Archive integrity mismatch.")
-      const gasUsed=BigInt(r.gasUsed),effectiveGasPrice=BigInt(r.effectiveGasPrice)
-      const live:Live={archived:true,hash,tx:decodeDaisugi(raw),raw,rebuiltMatches:true,receipt:{
-        status:bit(r.status as Hex),gasUsed,effectiveGasPrice,fee:gasUsed*effectiveGasPrice,payer:r.payer as Address,logs:r.logs.length,
-        frames:(r.frameReceipts??[]).map(f=>({status:bit(f.status as Hex),gasUsed:BigInt(f.gasUsed),executionGasUsed:BigInt(f.executionGasUsed),stateGasUsed:BigInt(f.stateGasUsed),logs:f.logIndexes.length})),
-        block:{number:Number(b.number),hash:b.hash as Hex,timestamp:BigInt(b.timestamp),baseFee:BigInt(b.baseFeePerGas)}}}
-      live.tx.findings=[...liveFindings(live),...live.tx.findings]
+    const record = archive.transactions.find((t) => t.hash === hash.toLowerCase())
+    if (record?.raw.startsWith("0x06")) {
+      const raw = record.raw as Hex
+      const r = record.receipt
+      const b = archive.blocks[String(Number(r.blockNumber)) as keyof typeof archive.blocks]
+      if (!b || r.blockHash !== b.hash || keccak256(raw) !== record.hash || !b.transactions.includes(record.hash))
+        throw Error("Archive integrity mismatch.")
+      const gasUsed = BigInt(r.gasUsed),
+        effectiveGasPrice = BigInt(r.effectiveGasPrice)
+      const live: Live = {
+        archived: true,
+        hash,
+        tx: decodeDaisugi(raw),
+        raw,
+        rebuiltMatches: true,
+        receipt: {
+          status: bit(r.status as Hex),
+          gasUsed,
+          effectiveGasPrice,
+          fee: gasUsed * effectiveGasPrice,
+          payer: r.payer as Address,
+          logs: r.logs.length,
+          frames: (r.frameReceipts ?? []).map((f) => ({
+            status: bit(f.status as Hex),
+            gasUsed: BigInt(f.gasUsed),
+            executionGasUsed: BigInt(f.executionGasUsed),
+            stateGasUsed: BigInt(f.stateGasUsed),
+            logs: f.logIndexes.length,
+          })),
+          block: {
+            number: Number(b.number),
+            hash: b.hash as Hex,
+            timestamp: BigInt(b.timestamp),
+            baseFee: BigInt(b.baseFeePerGas),
+          },
+        },
+      }
+      live.tx.findings = [...liveFindings(live), ...live.tx.findings]
       return live
     }
   }
-  const query=<T>(method:Method,params:unknown[],s:AbortSignal)=>read<T>(method,params,s,native?endpoint:NODE_RPC)
-  if(native){
-    const [chain,g]=await Promise.all([query<Hex>("eth_chainId",[],signal),query<RpcBlock>("eth_getBlockByNumber",["0x0",false],signal)])
-    checkNetwork(hegota,chain,g.hash)
-  }else await checkChain()
+  const query = <T>(method: Method, params: unknown[], s: AbortSignal) =>
+    read<T>(method, params, s, native ? endpoint : NODE_RPC)
+  if (native) {
+    const [chain, g] = await Promise.all([
+      query<Hex>("eth_chainId", [], signal),
+      query<RpcBlock>("eth_getBlockByNumber", ["0x0", false], signal),
+    ])
+    checkNetwork(hegota, chain, g.hash)
+  } else await checkChain()
   signal.throwIfAborted()
   const [json, rpcReceipt] = await Promise.all([
     query<RpcFrameTx | null>("eth_getTransactionByHash", [hash], signal),
     query<RpcReceipt | null>("eth_getTransactionReceipt", [hash], signal),
   ])
-  if (!json) throw Error("This network has no transaction with this hash. It may be on another network or dropped from the mempool.")
-  if (BigInt(json.type) !== 6n) throw Error(`This is a type ${BigInt(json.type)} transaction, not an EIP-8141 frame transaction.`)
+  if (!json)
+    throw Error("This network has no transaction with this hash. It may be on another network or dropped from the mempool.")
+  if (BigInt(json.type) !== 6n)
+    throw Error(`This is a type ${BigInt(json.type)} transaction, not an EIP-8141 frame transaction.`)
   if (json.hash?.toLowerCase() !== hash.toLowerCase()) throw Error("Node returned a different transaction than requested.")
-  const {raw,matches,inspected}=(()=>{
-    if(native){
-      const {raw}=rebuildHegota(json as unknown as HegotaRpcTx)
-      return {raw,matches:true,inspected:decodeHegotaTx(raw)}
+  const { raw, matches, inspected } = (() => {
+    if (native) {
+      const { raw } = rebuildHegota(json as unknown as HegotaRpcTx)
+      return { raw, matches: true, inspected: decodeHegotaTx(raw) }
     }
-    const {tx,raw,matches}=rebuild(json,LIMITS.frames)
-    return {raw,matches,inspected:fromDaisugi(tx,raw)}
+    const { tx, raw, matches } = rebuild(json, LIMITS.frames)
+    return { raw, matches, inspected: fromDaisugi(tx, raw) }
   })()
   inspected.hashes[0] = {
     label: "Transaction hash",
     value: hash.toLowerCase() as Hex,
     source: "node",
-    note: matches ? "Requested hash. The rebuilt envelope hashes to it." : "Requested hash. The rebuilt envelope does not hash to it.",
+    note: matches
+      ? "Requested hash. The rebuilt envelope hashes to it."
+      : "Requested hash. The rebuilt envelope does not hash to it.",
   }
   const live: Live = { hash, tx: inspected, rebuiltMatches: matches, raw }
   if (rpcReceipt) {
-    if (rpcReceipt.transactionHash?.toLowerCase() !== hash.toLowerCase() ||
-        json.blockHash !== rpcReceipt.blockHash || json.blockNumber !== rpcReceipt.blockNumber)
+    if (
+      rpcReceipt.transactionHash?.toLowerCase() !== hash.toLowerCase() ||
+      json.blockHash !== rpcReceipt.blockHash ||
+      json.blockNumber !== rpcReceipt.blockNumber
+    )
       throw Error("Transaction and receipt disagree. Refresh to check for a chain reorganization.")
     const block = await query<RpcBlock>("eth_getBlockByNumber", [rpcReceipt.blockNumber, false], signal)
     if (!block || block.hash !== rpcReceipt.blockHash) throw Error("The receipt's block is no longer canonical. Try again.")
@@ -173,9 +221,13 @@ export async function lookup(hash: Hex, signal: AbortSignal,native=false): Promi
       payer: rpcReceipt.payer,
       frames: (rpcReceipt.frameReceipts ?? []).map((f) => ({
         status: bit(f.status),
-        gasUsed: Array.isArray(f.gasUsed)? f.gasUsed.reduce((n,x)=>n+BigInt(x),0n):BigInt(f.gasUsed),
-        executionGasUsed: Array.isArray(f.gasUsed)?BigInt(f.gasUsed[0]): f.executionGasUsed ? BigInt(f.executionGasUsed) : undefined,
-        stateGasUsed: Array.isArray(f.gasUsed)?BigInt(f.gasUsed[1]): f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
+        gasUsed: Array.isArray(f.gasUsed) ? f.gasUsed.reduce((n, x) => n + BigInt(x), 0n) : BigInt(f.gasUsed),
+        executionGasUsed: Array.isArray(f.gasUsed)
+          ? BigInt(f.gasUsed[0])
+          : f.executionGasUsed
+            ? BigInt(f.executionGasUsed)
+            : undefined,
+        stateGasUsed: Array.isArray(f.gasUsed) ? BigInt(f.gasUsed[1]) : f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
         logs: f.logs?.length ?? 0,
       })),
       logs: rpcReceipt.logs?.length ?? 0,
@@ -203,7 +255,8 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
   if (!receipt) {
     out.push({
       title: "No receipt yet",
-      detail: "The node knows this transaction but has not included it in a block. Statuses and fees appear after inclusion.",
+      detail:
+        "The node knows this transaction but has not included it in a block. Statuses and fees appear after inclusion.",
       source: "node",
       tone: "warn",
     })
@@ -227,9 +280,13 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
     })
     if (sponsored) {
       const repay = tx.frames.find(
-        (f) => f.mode === 2 && f.call?.raw.name === "transfer" && isAddressEqual(f.call.raw.args[0] as Address, payer),
+        (f) => f.mode === 2 && f.call?.raw.name === "transfer" && isAddressEqual(f.call.raw.args[0] as Address, payer)
       )
-      if (repay && frames[repay.index]?.status === 1 && !tx.batches.some(batch => batch.includes(repay.index) && batch.some(i => frames[i]?.status !== 1)))
+      if (
+        repay &&
+        frames[repay.index]?.status === 1 &&
+        !tx.batches.some((batch) => batch.includes(repay.index) && batch.some((i) => frames[i]?.status !== 1))
+      )
         out.push({
           title: `Frame ${repay.index} appears to repay the sponsor`,
           detail: `A successful SENDER frame calls transfer for ${repay.call!.args[1].value} of ${addressLabel(repay.resolvedTarget) ?? repay.resolvedTarget} to the payer. Check token balances to confirm settlement.`,
@@ -262,7 +319,8 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
   if (status === 0 && receipt.fee !== undefined)
     out.push({
       title: "Included but reverted",
-      detail: "VERIFY frames passed, so the transaction was included and the payer was charged. Check individual frames and atomic batches for effects that persisted.",
+      detail:
+        "VERIFY frames passed, so the transaction was included and the payer was charged. Check individual frames and atomic batches for effects that persisted.",
       source: "inferred",
       tone: "warn",
     })

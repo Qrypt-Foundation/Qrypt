@@ -148,16 +148,16 @@ export function DriverDashboard({
               </span>
               <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
               <span className="text-sm tabular-nums">
-                {lead && lead.balance !== null ? `${units(lead.balance, lead.decimals)} ${lead.symbol}` : "…"}
+                {driver.nativeProof?units(view.state.funds,18)+" ETH":lead && lead.balance !== null ? `${units(lead.balance, lead.decimals)} ${lead.symbol}` : "…"}
               </span>
             </button>
           }
         />
 
         <nav aria-label="Wallet" className="flex flex-col gap-1">
-          <NavList busy={busy} items={WALLET_NAV} section={section} go={go} />
+          <NavList busy={busy} items={WALLET_NAV.filter(s=>!driver.nativeProof||s.id!=="swap")} section={section} go={go} />
           <Separator className="my-2" />
-          <NavList busy={busy} items={KEY_NAV} section={section} go={go} />
+          <NavList busy={busy} items={KEY_NAV.filter(s=>!driver.nativeProof||s.id!=="rotate")} section={section} go={go} />
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">

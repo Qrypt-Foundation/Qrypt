@@ -3,9 +3,6 @@ import {
   encodeFunctionData,
   formatEther,
   formatUnits,
-  hashMessage,
-  hashTypedData,
-  hexToString,
   isAddress,
   isAddressEqual,
   isHex,
@@ -13,7 +10,7 @@ import {
 } from "viem"
 import type { QryptRequest } from "./protocol"
 import type { View } from "../wallet/driver"
-import { daisugi } from "../../../../packages/protocol/src/profiles"
+import { hegota } from "../../../../packages/protocol/src/hegota-network"
 
 const calls = parseAbi(["function transfer(address,uint256)", "function mint(address,uint256)"])
 export function reviewLean(req: QryptRequest, view: View) {
@@ -22,33 +19,14 @@ export function reviewLean(req: QryptRequest, view: View) {
     if (typeof a !== "string" || !isAddress(a) || !isAddressEqual(a, address))
       throw Error("Select the account requested by this app.")
   }
-  const [first, second] = req.params
+  const [first] = req.params
   if (req.method === "eth_requestAccounts")
     return { title: "Connect", text: "Share this address with the site.", approve: async () => [address] }
-  if (req.method === "personal_sign" || req.method === "eth_signTypedData_v4") {
-    if (!view.state.active) throw Error("Activate this account before signing app messages.")
-    if (req.method === "personal_sign") {
-      check(second)
-      if (typeof first !== "string" || first.length > 16384) throw Error("Invalid message.")
-      const raw = isHex(first)
-      if (raw && first.length % 2) throw Error("Invalid message bytes.")
-      const decoded = raw ? hexToString(first) : first
-      if (decoded.startsWith("Qrypt recovery v1\n")) throw Error("Use the wallet backup screen to authorize recovery.")
-      const digest = hashMessage(raw ? { raw: first } : first)
-      const text = raw ? JSON.stringify(hexToString(first)) + "\n" + first : JSON.stringify(first)
-      return { title: "Sign message", text, approve: () => view.signMessage(digest) }
-    }
-    check(first)
-    const typed = typeof second === "string" ? JSON.parse(second) : second
-    if (typed?.domain?.chainId == null || BigInt(typed.domain.chainId) !== daisugi.chainId)
-      throw Error("Typed data must specify Daisugi.")
-    const digest = hashTypedData(typed)
-    return { title: "Sign structured data", text: JSON.stringify(typed, null, 2), approve: () => view.signMessage(digest) }
-  }
+  if(req.method==="personal_sign"||req.method==="eth_signTypedData_v4")throw Error("App signatures are unavailable on Hegotá devnet-0.")
   if (req.method !== "eth_sendTransaction") throw Error("Unsupported wallet request.")
   const tx = first as { from: string; to: string; chainId?: string; data?: string; input?: string; value?: string }
   check(tx?.from)
-  if (!isAddress(tx.to) || (tx.chainId != null && BigInt(tx.chainId) !== daisugi.chainId))
+  if (!isAddress(tx.to) || (tx.chainId != null && BigInt(tx.chainId) !== hegota.chainId))
     throw Error("Invalid destination or network.")
   if (tx.data && tx.input && tx.input !== tx.data) throw Error("Ambiguous calldata.")
   const data = tx.data ?? tx.input ?? "0x"

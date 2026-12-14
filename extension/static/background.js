@@ -1,14 +1,14 @@
 // The wallet's background worker. Reads go to the node; approvals open the extension's own approval window, which
-// holds the Falcon key (through the vault) and answers over internal messages.
-const RPC = "https://daisugi.fyi/rpc"
-const CHAIN_ID_HEX = "0x29d103d8"
+// uses the Hegotá vault and answers over internal messages.
+const RPC = "https://rpc.hegota-devnet-0.ethpandaops.io"
+const CHAIN_ID_HEX = "0x2a0f1895"
 const APPROVAL = new Set(["eth_requestAccounts", "eth_sendTransaction", "personal_sign", "eth_signTypedData_v4"])
 const REJECTED = { code: 4001, message: "User rejected the request." }
 
 /** rid -> { resolve, windowId }. The request lives in session storage, so the approval window can fetch it by rid. */
 const waiting = new Map()
 
-const connectedSites = async () => (await chrome.storage.local.get("connected")).connected ?? {}
+const connectedSites = async () => (await chrome.storage.local.get("hegotaConnected")).hegotaConnected ?? {}
 
 async function read(method, params) {
   const res = await fetch(RPC, {
@@ -28,14 +28,14 @@ async function approve(origin, method, params) {
   const reply = await new Promise((resolve) => waiting.set(rid, { resolve, windowId: win.id }))
   await chrome.storage.session.remove(`req:${rid}`)
   if (method === "eth_requestAccounts" && reply.result?.[0]) {
-    await chrome.storage.local.set({ connected: { ...(await connectedSites()), [origin]: reply.result[0] } })
+    await chrome.storage.local.set({ hegotaConnected: { ...(await connectedSites()), [origin]: reply.result[0] } })
   }
   return reply
 }
 
 async function handle(origin, method, params) {
   if (method === "eth_chainId") return { result: CHAIN_ID_HEX }
-  if (method === "net_version") return { result: "701563864" }
+  if (method === "net_version") return { result: "705632405" }
   if (method === "eth_accounts") {
     const account = (await connectedSites())[origin]
     return { result: account ? [account] : [] }
@@ -43,10 +43,11 @@ async function handle(origin, method, params) {
   if (method === "wallet_switchEthereumChain") {
     return params?.[0]?.chainId?.toLowerCase() === CHAIN_ID_HEX
       ? { result: null }
-      : { error: { code: 4902, message: "Qrypt only runs on the Daisugi EIP-8141 devnet (chain 701563864)." } }
+      : { error: { code: 4902, message: "Qrypt only runs on the Hegotá EIP-8141 devnet (chain 705632405)." } }
   }
   if (APPROVAL.has(method)) return approve(origin, method, params)
-  return read(method, params)
+  if (["eth_blockNumber", "eth_getBalance", "eth_getCode", "eth_getTransactionCount", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_gasPrice", "eth_call"].includes(method)) return read(method, params)
+  return { error: { code: 4200, message: "Unsupported Hegotá RPC method." } }
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -96,7 +97,7 @@ const SESSION = "eyrie.session"
 const AUTO_LOCK_MS = 15 * 60 * 1000
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("onboarding.html") })
+  if (reason === "install") chrome.tabs.create({ url: chrome.runtime.getURL("wallet.html") })
 })
 
 chrome.alarms.create("autolock", { periodInMinutes: 1 })
