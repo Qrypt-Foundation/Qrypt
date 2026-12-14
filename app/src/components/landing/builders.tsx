@@ -1,9 +1,10 @@
-import { ArrowUpRightIcon, FileCodeIcon, PackageIcon, PlugIcon, ServerIcon, WalletIcon, type LucideIcon } from "lucide-react"
+import { ArrowUpRightIcon, BinaryIcon, FileCodeIcon, PackageIcon, PlugIcon, ServerIcon, WalletIcon, type LucideIcon } from "lucide-react"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Section, SectionHeading } from "@/components/landing/section"
 import { links } from "@/lib/site"
 
 const PIECES: { icon: LucideIcon; title: string; body: string; href: string }[] = [
+  { icon: BinaryIcon, title: "Frame transaction inspector", body: "Decode Daisugi and Hegotá envelopes, or look up a Daisugi hash: payer, approvals, atomic batches, frame statuses and fees.", href: "/inspect" },
   { icon: WalletIcon, title: "QryptAccount.yul", body: "The account. Its VERIFY frame checks the Falcon signature and approves exactly the scope the frame allows.", href: links.contracts },
   { icon: FileCodeIcon, title: "QryptFalconVerifier.sol", body: "Falcon-512 verification on ZKNOX's NTT code, with a keccak hash-to-point. About 297k gas.", href: links.contracts },
   { icon: PackageIcon, title: "@qpay/frametx", body: "Encoder, decoder and signing helpers for Daisugi's frame transaction format.", href: links.frametx },
@@ -28,7 +29,7 @@ export function Builders() {
       <div className="grid gap-6 lg:grid-cols-2">
         <ItemGroup className="min-w-0">
           {PIECES.map((p) => (
-            <Item key={p.title} variant="outline" render={<a href={p.href} target="_blank" rel="noreferrer" />}>
+            <Item key={p.title} variant="outline" render={p.href.startsWith("/") ? <a href={p.href} /> : <a href={p.href} target="_blank" rel="noreferrer" />}>
               <ItemMedia variant="icon">
                 <p.icon />
               </ItemMedia>

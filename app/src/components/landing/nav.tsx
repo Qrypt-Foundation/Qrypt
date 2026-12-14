@@ -10,6 +10,7 @@ const NAV = [
   { href: "#mempool", label: "Mempool" },
   { href: "#security", label: "Security" },
   { href: "/dapp", label: "Dapp demo" },
+  { href: "/inspect", label: "Inspector" },
 ]
 
 export function Nav() {

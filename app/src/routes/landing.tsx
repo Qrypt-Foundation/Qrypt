@@ -43,6 +43,9 @@ export default function Landing() {
             <span>Started at ETHGlobal Mumbai 2026 · MIT</span>
           </div>
           <div className="flex gap-1">
+            <Button variant="ghost" size="sm" nativeButton={false} render={<a href="/inspect" />}>
+              Tx inspector
+            </Button>
             <Button variant="ghost" size="sm" nativeButton={false} render={<a href={links.repo} target="_blank" rel="noreferrer" />}>
               GitHub
             </Button>

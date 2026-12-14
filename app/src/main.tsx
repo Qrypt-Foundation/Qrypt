@@ -15,6 +15,7 @@ const ROUTES: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
   "/pay": lazy(() => import("@/routes/app")),
   "/connect": lazy(() => import("@/routes/connect-web")),
   "/dapp": lazy(() => import("@/routes/dapp")),
+  "/inspect": lazy(() => import("@/routes/inspect")),
 }
 
 const Page = ROUTES[window.location.pathname.replace(/\/+$/, "")]

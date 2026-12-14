@@ -20,6 +20,10 @@
     {
       "source": "/pay",
       "destination": "/index.html"
+    },
+    {
+      "source": "/inspect",
+      "destination": "/index.html"
     }
   ],
   "redirects": [

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { formatEther, formatUnits, getAddress, isAddress, parseUnits, type Address } from "viem"
-import { ArrowUpRight, Check, Copy, Download, ExternalLink, KeyRound, Lock, RefreshCw, ShieldCheck } from "lucide-react"
+import { ArrowUpRight, Binary, Check, Copy, Download, ExternalLink, KeyRound, Lock, RefreshCw, ShieldCheck } from "lucide-react"
 import { Wordmark } from "@/components/brand/logo"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -19,6 +19,10 @@ import { short } from "@/lib/format"
 const extension = location.protocol === "chrome-extension:"
 const home = extension ? "wallet.html" : "/app"
 const legacy = extension ? "dashboard.html" : "/app?profile=falcon"
+/** The inspector is a website page; the extension opens it on the public site. */
+const inspector = (hash?: string) =>
+  (extension ? "https://www.qrypt.money/inspect" : "/inspect") + (hash ? "?tx=" + hash : "")
+const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
 const message = (e: unknown) => (e instanceof Error ? e.message : "Could not complete this action.")
 export default function WalletPage() {
   const [wallet] = useState(() => openWallet(new URLSearchParams(location.search)))
@@ -71,6 +75,9 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
           <Wordmark className="text-xl" />
           <div className="flex items-center gap-2">
             <span className="rounded-full border px-3 py-1 text-xs text-muted-foreground">{network.label} · Test ETH</span>
+            <Button size="icon" variant="ghost" aria-label="Open transaction inspector" title="Transaction inspector" nativeButton={false} render={<a href={inspector()} {...inspectorTarget} />}>
+              <Binary />
+            </Button>
             {state === "unlocked" && (
               <Button size="icon" variant="ghost" aria-label="Lock wallet" onClick={() => void vault.lock()}>
                 <Lock />
@@ -374,6 +381,10 @@ function Balance({ driver }: { driver: WalletDriver }) {
                 {attempt.to ? " to " + short(attempt.to) : ""}
               </span>
               {attempt.fee && <span>Fee {attempt.fee}</span>}
+              <a className="flex items-center gap-1 text-muted-foreground underline" href={inspector(attempt.hash)} {...inspectorTarget}>
+                <Binary className="size-3" />
+                Inspect frames, payer and fees
+              </a>
               {attempt.status === "unconfirmed" && <p>Token transfer unconfirmed. Check the explorer before retrying.</p>}
               {pending && <p>Checking for inclusion. Do not send again.</p>}
               {attempt.status === "failed" && (

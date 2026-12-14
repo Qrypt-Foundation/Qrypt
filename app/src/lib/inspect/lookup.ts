@@ -1,0 +1,237 @@
+// Read-only Daisugi lookup. Four public JSON-RPC reads; nothing is signed or sent.
+import { isAddressEqual, type Address, type Hex } from "viem"
+import { checkNetwork, daisugi } from "../../../../packages/protocol/src/profiles"
+import { NODE_RPC } from "@/lib/site"
+import { addressLabel, fromDaisugi, LIMITS, type Finding, type Inspected } from "./decode"
+import { rebuild, type RpcFrameTx } from "./rpc-tx"
+
+export const READ_METHODS = ["eth_chainId", "eth_getBlockByNumber", "eth_getTransactionByHash", "eth_getTransactionReceipt"] as const
+type Method = (typeof READ_METHODS)[number]
+
+/** Hashes from scripts/verify-lean-execution.ts, which checks both against historical state. */
+export const EXAMPLES = [
+  {
+    hash: "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050" as Hex,
+    label: "Atomic rollback",
+    description: "Expired swap reverts its approve and authorize frames. Only fee and nonce spent.",
+  },
+  {
+    hash: "0x50e49a2bf7cf6239019ae90f5f40836774add21ae95277d82fd09492b467ac16" as Hex,
+    label: "Sponsored payment",
+    description: "Sponsor EOA pays gas and is repaid in USDC within the same transaction.",
+  },
+]
+
+const TIMEOUT_MS = 15_000
+const MAX_RESPONSE_CHARS = 512 * 1024
+
+async function read<T>(method: Method, params: unknown[], signal?: AbortSignal): Promise<T> {
+  const res = await fetch(NODE_RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
+  })
+  const text = await res.text()
+  if (text.length > MAX_RESPONSE_CHARS) throw Error(`${method} response is larger than the page accepts.`)
+  let body: { result?: T; error?: { message?: string } }
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw Error(`${method}: node answered HTTP ${res.status} without JSON.`)
+  }
+  if (body.error) throw Error(`${method}: ${body.error.message ?? "node error"}`)
+  return body.result as T
+}
+
+interface RpcReceipt {
+  transactionHash: Hex
+  blockNumber: Hex
+  blockHash: Hex
+  status: Hex
+  gasUsed: Hex
+  effectiveGasPrice?: Hex
+  payer?: Address
+  frameReceipts?: { status: Hex; gasUsed: Hex; executionGasUsed?: Hex; stateGasUsed?: Hex; logs: unknown[] }[]
+  logs: unknown[]
+}
+interface RpcBlock {
+  hash: Hex
+  number: Hex
+  timestamp: Hex
+  baseFeePerGas?: Hex
+}
+
+export interface FrameOutcome {
+  status: 0 | 1
+  gasUsed: bigint
+  executionGasUsed?: bigint
+  stateGasUsed?: bigint
+  logs: number
+}
+
+export interface Receipt {
+  status: 0 | 1
+  gasUsed: bigint
+  effectiveGasPrice?: bigint
+  fee?: bigint
+  payer?: Address
+  frames: FrameOutcome[]
+  logs: number
+  block: { number: number; hash: Hex; timestamp: bigint; baseFee?: bigint }
+}
+
+export interface Live {
+  hash: Hex
+  tx: Inspected
+  /** The rebuilt envelope hashes to the requested hash, so the decoded fields are the signed ones. */
+  rebuiltMatches: boolean
+  raw: Hex
+  receipt?: Receipt
+}
+
+/** Shared across lookups, so it ignores any one lookup's abort signal. */
+let genesisChecked: Promise<void> | undefined
+function checkChain() {
+  genesisChecked ??= Promise.all([
+    read<Hex>("eth_chainId", []),
+    read<RpcBlock>("eth_getBlockByNumber", ["0x0", false]),
+  ]).then(([chain, genesis]) => checkNetwork(daisugi, chain, genesis?.hash))
+  return genesisChecked.catch((e) => {
+    genesisChecked = undefined
+    throw e instanceof Error && /Wrong network/.test(e.message) ? Error("The RPC is not Daisugi devnet-0 (chain ID or genesis mismatch).") : e
+  })
+}
+
+const bit = (h: Hex) => (BigInt(h) === 1n ? 1 : 0)
+
+export async function lookup(hash: Hex, signal: AbortSignal): Promise<Live> {
+  await checkChain()
+  signal.throwIfAborted()
+  const [json, rpcReceipt] = await Promise.all([
+    read<RpcFrameTx | null>("eth_getTransactionByHash", [hash], signal),
+    read<RpcReceipt | null>("eth_getTransactionReceipt", [hash], signal),
+  ])
+  if (!json) throw Error("Daisugi has no transaction with this hash. It may be on another network or dropped from the mempool.")
+  if (BigInt(json.type) !== 6n) throw Error(`This is a type ${BigInt(json.type)} transaction, not an EIP-8141 frame transaction.`)
+  if (json.hash?.toLowerCase() !== hash.toLowerCase()) throw Error("Node returned a different transaction than requested.")
+  const { tx, raw, matches } = rebuild(json, LIMITS.frames)
+  const inspected = fromDaisugi(tx, raw)
+  inspected.hashes[0] = {
+    label: "Transaction hash",
+    value: hash.toLowerCase() as Hex,
+    source: "node",
+    note: matches ? "Requested hash. The rebuilt envelope hashes to it." : "Requested hash. The rebuilt envelope does not hash to it.",
+  }
+  const live: Live = { hash, tx: inspected, rebuiltMatches: matches, raw }
+  if (rpcReceipt) {
+    if (rpcReceipt.transactionHash?.toLowerCase() !== hash.toLowerCase() ||
+        json.blockHash !== rpcReceipt.blockHash || json.blockNumber !== rpcReceipt.blockNumber)
+      throw Error("Transaction and receipt disagree. Refresh to check for a chain reorganization.")
+    const block = await read<RpcBlock>("eth_getBlockByNumber", [rpcReceipt.blockNumber, false], signal)
+    if (!block || block.hash !== rpcReceipt.blockHash) throw Error("The receipt's block is no longer canonical. Try again.")
+    const gasUsed = BigInt(rpcReceipt.gasUsed)
+    const price = rpcReceipt.effectiveGasPrice ? BigInt(rpcReceipt.effectiveGasPrice) : undefined
+    live.receipt = {
+      status: bit(rpcReceipt.status),
+      gasUsed,
+      effectiveGasPrice: price,
+      fee: price === undefined ? undefined : gasUsed * price,
+      payer: rpcReceipt.payer,
+      frames: (rpcReceipt.frameReceipts ?? []).map((f) => ({
+        status: bit(f.status),
+        gasUsed: BigInt(f.gasUsed),
+        executionGasUsed: f.executionGasUsed ? BigInt(f.executionGasUsed) : undefined,
+        stateGasUsed: f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
+        logs: f.logs?.length ?? 0,
+      })),
+      logs: rpcReceipt.logs?.length ?? 0,
+      block: {
+        number: Number(block.number),
+        hash: block.hash,
+        timestamp: BigInt(block.timestamp),
+        baseFee: block.baseFeePerGas ? BigInt(block.baseFeePerGas) : undefined,
+      },
+    }
+  }
+  live.tx.findings = [...liveFindings(live), ...live.tx.findings]
+  return live
+}
+
+function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
+  const out: Finding[] = []
+  if (!rebuiltMatches)
+    out.push({
+      title: "Rebuilt envelope does not match the hash",
+      detail: "The node's JSON re-encodes to different bytes, so some decoded fields may differ from what was signed.",
+      source: "derived",
+      tone: "bad",
+    })
+  if (!receipt) {
+    out.push({
+      title: "No receipt yet",
+      detail: "The node knows this transaction but has not included it in a block. Statuses and fees appear after inclusion.",
+      source: "node",
+      tone: "warn",
+    })
+    return out
+  }
+  const { frames, payer, status } = receipt
+  if (frames.length !== tx.frames.length)
+    out.push({
+      title: "Frame receipt count differs",
+      detail: `${tx.frames.length} frames but ${frames.length} frame receipts.`,
+      source: "node",
+      tone: "warn",
+    })
+  if (payer) {
+    const sponsored = !isAddressEqual(payer, tx.sender)
+    out.push({
+      title: sponsored ? "Sponsored by another account" : "Sender paid the fee",
+      detail: `The receipt names ${payer}${addressLabel(payer) ? ` (${addressLabel(payer)})` : ""} as payer.`,
+      source: "node",
+      tone: "neutral",
+    })
+    if (sponsored) {
+      const repay = tx.frames.find(
+        (f) => f.mode === 2 && f.call?.raw.name === "transfer" && isAddressEqual(f.call.raw.args[0] as Address, payer),
+      )
+      if (repay && frames[repay.index]?.status === 1 && !tx.batches.some(batch => batch.includes(repay.index) && batch.some(i => frames[i]?.status !== 1)))
+        out.push({
+          title: `Frame ${repay.index} appears to repay the sponsor`,
+          detail: `A successful SENDER frame calls transfer for ${repay.call!.args[1].value} of ${addressLabel(repay.resolvedTarget) ?? repay.resolvedTarget} to the payer. Check token balances to confirm settlement.`,
+          source: "inferred",
+          tone: "good",
+        })
+    }
+  }
+  for (const batch of tx.batches) {
+    const failed = batch.filter((i) => frames[i]?.status === 0)
+    const succeeded = batch.filter((i) => frames[i]?.status === 1)
+    if (failed.length && succeeded.length)
+      out.push({
+        title: `Atomic batch rolled back: frames ${batch.join(", ")}`,
+        detail: `${failed.length === 1 ? "Frame" : "Frames"} ${failed.join(", ")} reverted. ${succeeded.length === 1 ? `Frame ${succeeded[0]} reports` : `Frames ${succeeded.join(", ")} report`} success in ${succeeded.length === 1 ? "its own receipt" : "their own receipts"}, but EIP-8141 reverts the whole batch, so none of its state changes persist.`,
+        source: "inferred",
+        tone: "bad",
+      })
+  }
+  for (const f of tx.frames) {
+    const deadline = f.call?.raw.name === "execute" ? f.call.raw.args[2] : undefined
+    if (typeof deadline === "bigint" && frames[f.index]?.status === 0 && receipt.block.timestamp > deadline)
+      out.push({
+        title: `Frame ${f.index} likely failed on its deadline`,
+        detail: `The block timestamp ${receipt.block.timestamp} is ${receipt.block.timestamp - deadline}s past the router deadline ${deadline}.`,
+        source: "inferred",
+        tone: "bad",
+      })
+  }
+  if (status === 0 && receipt.fee !== undefined)
+    out.push({
+      title: "Included but reverted",
+      detail: "VERIFY frames passed, so the transaction was included and the payer was charged. Check individual frames and atomic batches for effects that persisted.",
+      source: "inferred",
+      tone: "warn",
+    })
+  return out
+}
