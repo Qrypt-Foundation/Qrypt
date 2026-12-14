@@ -1,122 +1,30 @@
-import { ArrowRightIcon, AtomIcon, CheckIcon, ExternalLinkIcon, XIcon } from "lucide-react"
-import { motion } from "motion/react"
-import { Badge } from "@/components/ui/badge"
+import type { CSSProperties } from "react"
+import { ArrowRightIcon } from "lucide-react"
+import { GatheringMark } from "@/components/brand/gathering-mark"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
-import { useBlockNumber } from "@/hooks/use-block-number"
-import { proof } from "@/lib/site"
 
-const GATES = [
-  { name: "Gas sponsor", rule: "USDC repay checked", admitted: true, yes: "Co-signed" },
-  { name: "Public mempool", rule: "500k VERIFY budget", admitted: true, yes: "Admitted" },
-  { name: "Same tx, one bit flipped", rule: "Falcon check fails", admitted: false, yes: "" },
-]
+/** The copy fades up in sequence once the mark has mostly gathered. */
+const rise = (step: number): CSSProperties => ({ animationDelay: `${900 + step * 150}ms` })
 
-export function Hero() {
+export function HeroCopy() {
   return (
-    <section className="border-b">
-      <div className="mx-auto grid max-w-6xl items-center gap-16 px-6 py-20 lg:grid-cols-[1.1fr_1fr] lg:py-28">
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="flex flex-col items-start gap-8"
-        >
-          <Badge variant="outline">Experimental · Daisugi EIP-8141 devnet</Badge>
-          <h1 className="text-5xl leading-[1.02] font-semibold tracking-tight text-balance lg:text-7xl">
-            Pay on Daisugi. <span className="font-serif font-normal italic">Signed for the post-quantum era.</span>
-          </h1>
-          <p className="max-w-xl text-lg text-pretty text-muted-foreground">
-            Create a leanSPHINCS account in your browser. Fund it from the public faucet and pay in test ETH without a Qrypt sponsor. After activation, you can also pay transfer fees in test USDC.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <Button size="lg" nativeButton={false} render={<a href="/app" />}>
-              Create a wallet
-              <ArrowRightIcon data-icon="inline-end" />
-            </Button>
-            <Button size="lg" variant="outline" nativeButton={false} render={<a href={proof.explorer} target="_blank" rel="noreferrer" />}>
-              See a Falcon transaction
-              <ExternalLinkIcon data-icon="inline-end" />
-            </Button>
-          </div>
-        </motion.div>
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, delay: 0.15 }}
-          className="relative flex flex-col"
-        >
-          <Card className="w-full max-w-sm shadow-xl">
-            <CardHeader>
-              <CardDescription>Falcon demo balance</CardDescription>
-              <CardAction>
-                <Badge variant="secondary">
-                  <AtomIcon data-icon="inline-start" />
-                  Falcon-512
-                </Badge>
-              </CardAction>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-1">
-              <div className="flex items-baseline gap-2">
-                <span className="text-4xl font-semibold tracking-tight tabular-nums">94.98</span>
-                <span className="text-muted-foreground">USDC</span>
-              </div>
-              <span className="text-sm text-muted-foreground">0 ETH · gas paid in USDC</span>
-            </CardContent>
-            <CardFooter className="justify-between text-sm">
-              <span>5.00 USDC to 0x0000…dEaD</span>
-              <Badge variant="success">Complete</Badge>
-            </CardFooter>
-          </Card>
-          <div className="dark mt-4 ml-auto w-full max-w-sm rounded-xl border bg-background bg-lattice p-4 text-foreground shadow-2xl lg:-mr-6">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="font-mono text-[11px] tracking-widest text-muted-foreground uppercase">Under the hood</span>
-              <span className="font-mono text-[11px] text-muted-foreground">Falcon VERIFY {proof.falconGas.toLocaleString()} gas</span>
-            </div>
-            <ItemGroup className="gap-2">
-              {GATES.map((g) => (
-                <Item key={g.name} size="xs" variant="outline">
-                  <ItemMedia variant="icon">{g.admitted ? <CheckIcon /> : <XIcon />}</ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{g.name}</ItemTitle>
-                    <ItemDescription className="font-mono text-xs">{g.rule}</ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <Badge variant={g.admitted ? "success" : "destructive"}>{g.admitted ? g.yes : "Rejected"}</Badge>
-                  </ItemActions>
-                </Item>
-              ))}
-            </ItemGroup>
-          </div>
-        </motion.div>
+    <>
+      <GatheringMark className="size-[110px] text-foreground lg:size-[150px]" />
+      <h1 className="max-w-3xl text-4xl leading-[1.02] font-semibold tracking-[-0.04em] text-balance motion-safe:animate-rise sm:text-5xl lg:text-6xl" style={rise(0)}>
+        The Ethereum wallet for the quantum era.
+      </h1>
+      <p className="max-w-xl text-lg text-pretty text-muted-foreground motion-safe:animate-rise" style={rise(1)}>
+        Send, swap and get paid. Every payment is signed with post-quantum cryptography.
+      </p>
+      <div className="motion-safe:animate-rise" style={rise(2)}>
+        <Button size="lg" className="h-11 px-5 text-base" nativeButton={false} render={<a href="/app" />}>
+          Create a wallet
+          <ArrowRightIcon data-icon="inline-end" />
+        </Button>
       </div>
-      <ProofStrip />
-    </section>
-  )
-}
-
-function ProofStrip() {
-  const block = useBlockNumber()
-  const stats = [
-    { label: "Latest Daisugi block", value: block !== null ? `#${block.toLocaleString()}` : "…", live: true },
-    { label: "Falcon check onchain", value: `${proof.falconGas.toLocaleString()} gas` },
-    { label: "Falcon demo fee", value: `≈ ${proof.feeUsdc} USDC` },
-    { label: "Falcon sender spends", value: "0 wei" },
-  ]
-  return (
-    <div className="border-t">
-      <dl className="mx-auto grid max-w-6xl grid-cols-2 lg:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className="flex flex-col gap-1 border-r px-6 py-6 last:border-r-0 max-lg:nth-2:border-r-0 max-lg:nth-[-n+2]:border-b">
-            <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {s.live && <span className="size-1.5 animate-pulse rounded-full bg-success" />}
-              {s.label}
-            </dt>
-            <dd className="font-mono text-xl tabular-nums">{s.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
+      <p className="text-sm text-muted-foreground motion-safe:animate-rise" style={rise(3)}>
+        Free · testnet for now
+      </p>
+    </>
   )
 }
