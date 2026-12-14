@@ -262,7 +262,18 @@ async function restore(p: Page, file: Awaited<ReturnType<typeof backup>>) {
   await click(p, "Continue");
   await protect(p, "Restore");
 }
+async function fits(p: Page) {
+  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "wallet overflows viewport");
+}
+async function mobileTab(p: Page, name: string) {
+  await p.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name, exact: true }).click();
+}
+async function more(p: Page, name: string) {
+  await mobileTab(p, "Settings");
+  await p.getByRole("button", { name: new RegExp("^" + name) }).click();
+}
 async function pay(p: Page, hold = false) {
+  await mobileTab(p, "Send");
   await p.getByLabel("Recipient").fill(recipient);
   await p.getByLabel("Amount in test ETH").fill("0.01");
   await click(p, "Review payment");
@@ -274,13 +285,16 @@ try {
   p = await open("/app");
   await p.getByText("Create your Qrypt wallet").waitFor();
   await protect(p, "Create");
-  await click(p, "Verify a backup before funding");
+  await button(p, "Verify a backup before funding").waitFor();
+  await fits(p);
   const address = await button(p, "Copy address").innerText();
   await click(p, "Receive");
   await p.getByAltText("QR code for your address").waitFor();
   await p.keyboard.press("Escape");
+  await click(p, "Verify a backup before funding");
   const old = await backup(p);
   await p.getByText("Open Daisugi faucet").waitFor();
+  await mobileTab(p, "Home");
   await p.getByRole("link", { name: "Add account" }).click();
   await protect(p, "Create");
   assert.notEqual(await button(p, "Copy address").innerText(), address);
@@ -294,13 +308,26 @@ try {
   await check.setViewportSize({ width: 1280, height: 800 });
   await restore(check, old);
   assert.equal(await button(check, "Copy address").innerText(), address);
+  await fits(check);
+  await click(check, "Under the hood");
+  await click(check, "Keep open beside wallet");
+  await click(check, "Portfolio");
+  await check.getByRole("link", { name: "Open transaction inspector" }).waitFor();
+  await fits(check);
+  await check.setViewportSize({ width: 375, height: 812 });
+  await button(check, "Home").waitFor();
+  await fits(check);
+  await mobileTab(check, "Send");
+  await check.getByLabel("Recipient").waitFor();
+  await check.goBack();
+  await button(check, "Copy address").waitFor();
   await check.context().close();
   await p.locator("#unlock-password").fill(password);
   await click(p, "Unlock with password");
   assert.equal(await button(p, "Copy address").innerText(), address);
   funds = 10n ** 18n;
   await p.goto(site + "/app");
-  await p.getByText("1 ETH", { exact: true }).waitFor();
+  await p.getByText("1.00", { exact: true }).waitFor();
   wrongChain = true;
   await click(p, "Refresh balance");
   await p.getByText(/Wrong network/).waitFor();
@@ -320,7 +347,9 @@ try {
   await p.getByLabel("Amount in test USDC").fill("1.25");
   await click(p, "Review payment");
   await click(p, "Sign and send");
-  await p.getByText("3.75", { exact: true }).waitFor();
+  await mobileTab(p, "Home");
+  await p.getByText("3.75", { exact: true }).first().waitFor();
+  await mobileTab(p, "Activity");
   await p.getByText(/Payment · included/).waitFor();
   await p.getByText("Onchain token activity").click();
   await click(p, "Load transfers");
@@ -332,7 +361,7 @@ try {
   await p.getByLabel("Amount in test USDC").fill("0.1");
   await click(p, "Get swap quote");
   await p.getByText(/Minimum received/).waitFor();
-  await click(p, "Back");
+  await button(p, "Back").last().click();
   const cdp = await p.context().newCDPSession(p);
   await cdp.send("WebAuthn.enable");
   await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -348,16 +377,17 @@ try {
     },
   });
   saving = true;
-  await click(p, "Backup");
+  await more(p, "Back up");
   await click(p, "Save passkey recovery");
   await p.getByText("Encrypted passkey recovery saved.").waitFor();
   const staleRecovery = recovery;
   assert(staleRecovery);
-  await click(p, "Rotate");
+  await more(p, "Rotate key");
   await click(p, "Prepare new key");
   const rotated = await backup(p);
   await click(p, "Sign and send");
   await p.getByText(/Rotation · included/).waitFor();
+  await more(p, "Under the hood");
   await click(p, "Check app signature");
   await p.getByText(/ERC-1271 proof verified/).waitFor();
   const opened = p.waitForEvent("popup");
@@ -382,7 +412,7 @@ try {
   assert.equal(await p.evaluate(() => localStorage.getItem("eyrie.vault")), null);
   if (!approval.isClosed()) await approval.waitForEvent("close");
   await p.bringToFront();
-  await click(p, "Backup");
+  await more(p, "Back up");
   await click(p, "Save passkey recovery");
   await p.getByText("Encrypted passkey recovery saved.").waitFor();
   const currentRecovery = recovery;
@@ -402,6 +432,7 @@ try {
   recovery = currentRecovery;
   await click(p, "Recover with passkey");
   assert.equal(await button(p, "Copy address").innerText(), address);
+  await more(p, "Under the hood");
   await click(p, "Check app signature");
   await p.getByText(/ERC-1271 proof verified/).waitFor();
   saving = false;
@@ -418,6 +449,7 @@ try {
       delayReceipt = true;
       failExecution = true;
       await pay(p, true);
+      await more(p, "Under the hood");
       assert(await button(p, "Check app signature").isDisabled());
       await p.reload();
       await p.getByText(/Payment · pending/).waitFor();
@@ -427,6 +459,7 @@ try {
       assert.equal(nonce, 6n);
       failExecution = false;
       denySponsor = true;
+      await mobileTab(p, "Send");
       await p.getByRole("combobox", { name: "Asset" }).selectOption({ label: "USDC" });
       await p.getByLabel("Recipient").fill(recipient);
       await p.getByLabel("Amount in test USDC").fill("1.25");
@@ -464,12 +497,42 @@ try {
       p = await extension.newPage();
       p.setDefaultTimeout(8000);
       p.on("pageerror", (e) => console.error(e.message));
-      await p.goto("chrome-extension://" + new URL(worker.url()).host + "/wallet.html");
+      const base = "chrome-extension://" + new URL(worker.url()).host;
+      const popup = await extension.newPage();
+      popup.setDefaultTimeout(8000);
+      await popup.setViewportSize({ width: 360, height: 600 });
+      await popup.goto(base + "/popup.html");
+      await button(popup, "Set up in a tab").waitFor();
+      await fits(popup);
+      await popup.getByText("Falcon demo", { exact: true }).click();
+      await popup.waitForURL(/profile=falcon/);
+      await popup.close();
+      await p.goto(base + "/wallet.html");
       await restore(p, rotated);
       assert.equal(await button(p, "Copy address").innerText(), address);
+      await click(p, "Under the hood");
       await click(p, "Check app signature");
       await p.getByText(/ERC-1271 proof verified/).waitFor();
-      console.log("PASS extension restore, WASM worker and app proof");
+      const reopened = await extension.newPage();
+      reopened.setDefaultTimeout(8000);
+      await reopened.setViewportSize({ width: 360, height: 600 });
+      await reopened.goto(base + "/popup.html");
+      await reopened.locator("#unlock-password").fill(password);
+      await click(reopened, "Unlock with password");
+      assert.equal(await button(reopened, "Copy address").innerText(), address);
+      await fits(reopened);
+      await mobileTab(reopened, "Send");
+      await reopened.getByLabel("Recipient").waitFor();
+      await fits(reopened);
+      const tabEvent = extension.waitForEvent("page", { timeout: 8000 });
+      await more(reopened, "Back up");
+      const backupTab = await tabEvent;
+      await backupTab.waitForURL(base + "/wallet.html#backup", { timeout: 8000 });
+      await backupTab.locator("#unlock-password").waitFor({ timeout: 8000 });
+      await backupTab.close();
+      await click(reopened, "Lock wallet");
+      await reopened.locator("#unlock-password").waitFor();
+      console.log("PASS extension setup, Falcon entry, restore, WASM proof, popup unlock, navigation and lock");
     } catch (e) {
       if (p && !p.isClosed()) console.error(await p.locator("body").innerText());
       throw e;
