@@ -156,7 +156,8 @@ export function leanProofFrame(publicKey: Hex, message: Hex | null, signature: H
     mode: 3,
     flags: 0,
     target: "0x00000000000000000000000000000000000081a3",
-    execution: 21200n,
+    // The pinned revision charges 100 for warm access before 21,200 for the verifier.
+    execution: 21300n,
     state: 0n,
     value: 0n,
     data: verifierInput,

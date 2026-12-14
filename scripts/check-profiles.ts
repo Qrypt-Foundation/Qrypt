@@ -60,6 +60,7 @@ const withLean = (msg: Hex | null, signature: Hex) => ({
 });
 const explicit = decodeHegota(encodeHegota(withLean(digest, sig)));
 assert.equal(explicit.frames[0].data, verifierInput);
+assert.equal(explicit.frames[0].execution, 21300n);
 assert.deepEqual(hegotaHashes(explicit).claims, [{ key, message: digest, proof }]);
 const placeholder = hegotaHashes(withLean(null, toHex(new Uint8Array(5646))));
 const filled = hegotaHashes(withLean(null, sig));
