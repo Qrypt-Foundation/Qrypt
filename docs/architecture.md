@@ -2,6 +2,12 @@
 
 The default web wallet at `/app` uses [versioned network and signer rules](research/ethereum-upgrades.md). Its [wallet driver](../app/src/lib/lean/driver.ts) prepares a self-paid test ETH transaction and submits it directly to Daisugi. The [first payment](research/wallet-integration.md) deploys the account. The sponsored implementation below remains available at `/app?profile=falcon` and in the extension.
 
+## Wallet presentation
+
+[WalletPage](../app/src/routes/wallet.tsx) owns the unlocked session, transaction reviews and navigation. [DriverDashboard](../app/src/components/dashboard/driver-dashboard.tsx) and [DriverMobile](../app/src/components/mobile/driver-mobile.tsx) render the same [sections](../app/src/lib/wallet/shell.ts) and use the original balance, assets and receive components. Screens below 768 px use bottom tabs. The inspector can stay pinned from 1280 px. Changing sections clears unfinished reviews. The driver supplies the signing operations and network metadata. Only the [registry](../app/src/lib/wallet/registry.ts) can select an enabled profile. Hegotá stays offline.
+
+The extension toolbar and wallet tab use the extension origin's leanSPHINCS vault. Each has its own unlock session. The separate Falcon implementation below still uses Chrome storage and its own dashboard. A profile switch never moves keys or funds.
+
 ## Phase 2
 
 The [wallet driver](../app/src/lib/lean/driver.ts) prepares ETH and token payments, Uniswap swaps, app proofs and opt-in recovery. Its self-paid path uses direct RPC. Optional sponsorship adds a second signature and a USDC repayment to activated accounts. See [the phase guide](research/phase-2.md) for storage boundaries, tests and limitations.
@@ -244,7 +250,7 @@ EIP-1193 request ──▶ createQryptPopupProvider               inpage.js (EIP
 
 ## One dashboard, three hosts
 
-`components/dashboard/wallet-dashboard.tsx` is the wallet on wide screens: a sidebar (Portfolio, Send, Activity, Under the hood, Settings) with the open section in the URL hash. The website's `/app` and the extension's fullscreen tab both render it on the same `useWallet()`. "Keep open beside wallet" pins the inspector as a right panel on screens 1280 px and wider. Phones get `components/mobile/`. The popup has its own compact layout.
+`components/dashboard/wallet-dashboard.tsx` is the wallet on wide screens: a sidebar (Portfolio, Send, Activity, Under the hood, Settings) with the open section in the URL hash. The website's `/app?profile=falcon` and the extension's Falcon dashboard both render it on the same `useWallet()`. "Keep open beside wallet" pins the inspector as a right panel on screens 1280 px and wider. Phones get `components/mobile/`. The popup has its own compact layout.
 
 The inspector ("Under the hood") shows the frames with their gas, and the two gates a transaction passes: the sponsor's co-signature, then the public mempool. Its stress tests send a tampered signature (the mempool refuses it) and an underpaid fee (the sponsor refuses it).
 

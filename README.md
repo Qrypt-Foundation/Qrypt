@@ -8,7 +8,9 @@ It runs on [Daisugi](https://daisugi.fyi), a public EIP-8141 devnet run on Nethe
 
 Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages and some storage keys keep the first name.
 
-## Experimental leanSPHINCS web wallet
+## Experimental leanSPHINCS wallet
+
+Open [Qrypt](https://www.qrypt.money/app) for the Daisugi wallet. Desktop has a sidebar and a pinnable **Under the hood** panel. On mobile, open **Settings** for backup, key rotation and account details. **Activity** includes token transfers and receipts. The [Falcon demo](https://www.qrypt.money/app?profile=falcon) keeps its own account and vault. Switching views never converts a signing key.
 
 Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. Run `pnpm test:lean:receipts` to independently verify [public Daisugi payments and swaps](docs/research/phase-2-live.md) without a wallet. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
 
@@ -87,7 +89,7 @@ See [docs/architecture.md](docs/architecture.md) for the wire format, the contra
 | Rotate the key | A transaction signed by the current key calls `rotateKey`, which only the account itself can call. The address stays the same. The old key and old backups stop working |
 | Close the account | One transaction sweeps every balance to an address you choose |
 
-**Install the extension:** download [qrypt-extension.zip](https://qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. Onboarding opens by itself: create a wallet, or import a backup file from the web wallet. It isn't in the Chrome Web Store. The extension creates accounts and gets co-signatures from `https://www.qrypt.money/api`, so that site has to be reachable.
+**Install the extension:** download [qrypt-extension.zip](https://qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. Select **Open leanSPHINCS wallet** to create a wallet or restore an encrypted backup in a tab. The toolbar opens the leanSPHINCS wallet by default. The website and extension store separate vaults. Use one signing device at a time. The Falcon demo and optional sponsorship need the hosted API. This build is distributed as a ZIP outside the Chrome Web Store.
 
 ## Run it locally
 
