@@ -1,3 +1,4 @@
+import { Builders } from "@/components/landing/builders"
 import { Close } from "@/components/landing/close"
 import { ExtensionBand } from "@/components/landing/extension-band"
 import { Nav } from "@/components/landing/nav"
@@ -10,6 +11,7 @@ export default function Landing() {
       <Nav />
       <main>
         <Walkthrough />
+        <Builders />
         <ExtensionBand />
         <Trust />
         <Close />

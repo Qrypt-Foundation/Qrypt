@@ -196,3 +196,14 @@
     @apply bg-background text-foreground;
     }
 }
+
+/* Without JS the builders tabs can't switch, so every panel shows, stacked under its own heading.
+   Preflight hides [hidden] with !important inside the base layer, so this must sit in that layer to win on specificity. */
+@layer base {
+    html:not(.js) [data-slot="tabs-list"] {
+        display: none !important;
+    }
+    html:not(.js) [data-slot="tabs-content"][hidden] {
+        display: grid !important;
+    }
+}

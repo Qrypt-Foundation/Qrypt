@@ -5,6 +5,7 @@ import { links } from "@/lib/site"
 
 const NAV = [
   { href: "#wallet", label: "Wallet" },
+  { href: "#builders", label: "Builders" },
   { href: "#extension", label: "Extension" },
   { href: "#security", label: "Security" },
   { href: links.repo, label: "GitHub" },
