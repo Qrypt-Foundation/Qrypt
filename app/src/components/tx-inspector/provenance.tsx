@@ -8,7 +8,7 @@ import type { Source } from "@/lib/inspect/decode"
 
 export const SOURCES: Record<Source, { label: string; icon: typeof BinaryIcon; description: string }> = {
   decoded: { label: "Decoded", icon: BinaryIcon, description: "Read directly from the transaction bytes." },
-  node: { label: "Node", icon: ServerIcon, description: "Reported by the Daisugi node over read-only JSON-RPC." },
+  node: { label: "Node", icon: ServerIcon, description: "Reported by the selected RPC, live or in the Daisugi archive." },
   derived: { label: "Derived", icon: CalculatorIcon, description: "Computed deterministically from observed values." },
   inferred: {
     label: "Inferred",

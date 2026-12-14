@@ -1,5 +1,6 @@
 // Read-only integration smoke test. Load the built app locally and permit only
 // public Daisugi lookups. No wallet, extension, backend, or signing keys.
+import {POST} from "../app/api/hegota.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vectors from "../app/src/lib/inspect/vectors.json";
@@ -51,6 +52,11 @@ try {
     const url = new URL(request.url());
     if (url.origin === origin && request.method() === "GET" && !url.pathname.startsWith("/api/")) {
       return route.fulfill({ path: "app/dist" + (url.pathname === "/inspect" ? "/app.html" : url.pathname) });
+    }
+    if (url.href === origin+"/api/hegota"&&request.method()==="POST"&&allowed.has(request.postDataJSON().method)){
+      calls.push(request.postDataJSON().method)
+      const reply=await POST(new Request(url,{method:"POST",headers:{"content-type":"application/json"},body:request.postData()}))
+      return route.fulfill({status:reply.status,contentType:"application/json",body:await reply.text()})
     }
     if (url.href === "https://daisugi.fyi/rpc") {
       if (request.method() === "OPTIONS") return route.continue();
@@ -104,6 +110,10 @@ try {
     .waitFor();
   assert.equal(calls.length, 0);
   console.log("PASS local vectors, wrong envelope, invalid type, key upgrade and Falcon payment, no requests");
+  await page.goto(origin+"/inspect?network=hegota&tx=0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8")
+  await page.getByText(/Hegotá block 3,?000/).first().waitFor({timeout:25000})
+  await fits(page)
+  console.log("PASS native Hegotá payment and two-dimensional receipt")
   for (const { hash, block, gas, width } of cases) {
     calls.length = 0;
     await page.setViewportSize({ width, height: 880 });
@@ -116,7 +126,7 @@ try {
       { block, gas },
       { timeout: 25000 },
     );
-    assert(calls.includes("eth_getTransactionByHash") && calls.includes("eth_getTransactionReceipt"));
+    assert.equal(calls.length,0,"Daisugi examples must work without an RPC");
     await page
       .getByText(block === 180370 ? /Atomic batch rolled back/ : /appears to repay the sponsor/)
       .first()

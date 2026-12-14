@@ -104,7 +104,7 @@ function Summary({ tx, hash, receipt, pending, raw, origin }: ResultProps) {
         </CardDescription>
         <CardAction className="flex gap-1">
           <CopyButton value={raw} label="raw transaction" />
-          {hash && (
+          {hash && tx.revision==="daisugi" && (
             <Button variant="ghost" size="icon-xs" aria-label="Open in Daisugi explorer" nativeButton={false} render={<a href={explorerTx(hash)} target="_blank" rel="noreferrer" />}>
               <ExternalLinkIcon />
             </Button>

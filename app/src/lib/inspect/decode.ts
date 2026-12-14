@@ -24,7 +24,7 @@ export const REVISIONS: Record<Revision, { label: string; envelope: string; summ
   hegota: {
     label: "Hegotá",
     envelope: hegotaFixture.envelope,
-    summary: "7 outer fields with proofs in leading PROOF frames. execution-specs 58942c65b3. Offline only.",
+    summary: "7 outer fields with proofs in leading PROOF frames. execution-specs 58942c65b3. Devnet-0.",
   },
 }
 

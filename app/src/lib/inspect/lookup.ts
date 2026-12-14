@@ -1,5 +1,8 @@
-// Read-only Daisugi lookup. Four public JSON-RPC reads; nothing is signed or sent.
-import { isAddressEqual, type Address, type Hex } from "viem"
+import {endpoint} from "../hegota/rpc"
+import {hegota,rebuildHegota,type HegotaRpcTx} from "../../../../packages/protocol/src/hegota-network"
+import {decodeHegotaTx,decodeDaisugi} from "./decode"
+// Read-only lookup. Four public JSON-RPC reads; nothing is signed or sent.
+import { keccak256,isAddressEqual, type Address, type Hex } from "viem"
 import { checkNetwork, daisugi } from "../../../../packages/protocol/src/profiles"
 import { NODE_RPC } from "@/lib/site"
 import { addressLabel, fromDaisugi, LIMITS, type Finding, type Inspected } from "./decode"
@@ -10,6 +13,7 @@ type Method = (typeof READ_METHODS)[number]
 
 /** Hashes from scripts/verify-lean-execution.ts, which checks both against historical state. */
 export const EXAMPLES = [
+ {hash:"0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8" as Hex,label:"Hegotá payment",description:"Native leanSPHINCS proof in block 3000. Public network example."},
   {
     hash: "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050" as Hex,
     label: "Atomic rollback",
@@ -25,8 +29,8 @@ export const EXAMPLES = [
 const TIMEOUT_MS = 15_000
 const MAX_RESPONSE_CHARS = 512 * 1024
 
-async function read<T>(method: Method, params: unknown[], signal?: AbortSignal): Promise<T> {
-  const res = await fetch(NODE_RPC, {
+async function read<T>(method: Method, params: unknown[], signal?: AbortSignal, url=NODE_RPC): Promise<T> {
+  const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -52,7 +56,7 @@ interface RpcReceipt {
   gasUsed: Hex
   effectiveGasPrice?: Hex
   payer?: Address
-  frameReceipts?: { status: Hex; gasUsed: Hex; executionGasUsed?: Hex; stateGasUsed?: Hex; logs: unknown[] }[]
+  frameReceipts?: { status: Hex; gasUsed: Hex | Hex[]; executionGasUsed?: Hex; stateGasUsed?: Hex; logs: unknown[] }[]
   logs: unknown[]
 }
 interface RpcBlock {
@@ -82,6 +86,7 @@ export interface Receipt {
 }
 
 export interface Live {
+  archived?:boolean
   hash: Hex
   tx: Inspected
   /** The rebuilt envelope hashes to the requested hash, so the decoded fields are the signed ones. */
@@ -105,18 +110,46 @@ function checkChain() {
 
 const bit = (h: Hex) => (BigInt(h) === 1n ? 1 : 0)
 
-export async function lookup(hash: Hex, signal: AbortSignal): Promise<Live> {
-  await checkChain()
+export async function lookup(hash: Hex, signal: AbortSignal,native=false): Promise<Live> {
+  if(!native){
+    const {default:archive}=await import("../../../../docs/research/daisugi-archive/archive.json")
+    signal.throwIfAborted()
+    const record=archive.transactions.find(t=>t.hash===hash.toLowerCase())
+    if(record?.raw.startsWith("0x06")){
+      const raw=record.raw as Hex
+      const r=record.receipt
+      const b=archive.blocks[String(Number(r.blockNumber)) as keyof typeof archive.blocks]
+      if(!b||r.blockHash!==b.hash||keccak256(raw)!==record.hash||!b.transactions.includes(record.hash))throw Error("Archive integrity mismatch.")
+      const gasUsed=BigInt(r.gasUsed),effectiveGasPrice=BigInt(r.effectiveGasPrice)
+      const live:Live={archived:true,hash,tx:decodeDaisugi(raw),raw,rebuiltMatches:true,receipt:{
+        status:bit(r.status as Hex),gasUsed,effectiveGasPrice,fee:gasUsed*effectiveGasPrice,payer:r.payer as Address,logs:r.logs.length,
+        frames:(r.frameReceipts??[]).map(f=>({status:bit(f.status as Hex),gasUsed:BigInt(f.gasUsed),executionGasUsed:BigInt(f.executionGasUsed),stateGasUsed:BigInt(f.stateGasUsed),logs:f.logIndexes.length})),
+        block:{number:Number(b.number),hash:b.hash as Hex,timestamp:BigInt(b.timestamp),baseFee:BigInt(b.baseFeePerGas)}}}
+      live.tx.findings=[...liveFindings(live),...live.tx.findings]
+      return live
+    }
+  }
+  const query=<T>(method:Method,params:unknown[],s:AbortSignal)=>read<T>(method,params,s,native?endpoint:NODE_RPC)
+  if(native){
+    const [chain,g]=await Promise.all([query<Hex>("eth_chainId",[],signal),query<RpcBlock>("eth_getBlockByNumber",["0x0",false],signal)])
+    checkNetwork(hegota,chain,g.hash)
+  }else await checkChain()
   signal.throwIfAborted()
   const [json, rpcReceipt] = await Promise.all([
-    read<RpcFrameTx | null>("eth_getTransactionByHash", [hash], signal),
-    read<RpcReceipt | null>("eth_getTransactionReceipt", [hash], signal),
+    query<RpcFrameTx | null>("eth_getTransactionByHash", [hash], signal),
+    query<RpcReceipt | null>("eth_getTransactionReceipt", [hash], signal),
   ])
-  if (!json) throw Error("Daisugi has no transaction with this hash. It may be on another network or dropped from the mempool.")
+  if (!json) throw Error("This network has no transaction with this hash. It may be on another network or dropped from the mempool.")
   if (BigInt(json.type) !== 6n) throw Error(`This is a type ${BigInt(json.type)} transaction, not an EIP-8141 frame transaction.`)
   if (json.hash?.toLowerCase() !== hash.toLowerCase()) throw Error("Node returned a different transaction than requested.")
-  const { tx, raw, matches } = rebuild(json, LIMITS.frames)
-  const inspected = fromDaisugi(tx, raw)
+  const {raw,matches,inspected}=(()=>{
+    if(native){
+      const {raw}=rebuildHegota(json as unknown as HegotaRpcTx)
+      return {raw,matches:true,inspected:decodeHegotaTx(raw)}
+    }
+    const {tx,raw,matches}=rebuild(json,LIMITS.frames)
+    return {raw,matches,inspected:fromDaisugi(tx,raw)}
+  })()
   inspected.hashes[0] = {
     label: "Transaction hash",
     value: hash.toLowerCase() as Hex,
@@ -128,7 +161,7 @@ export async function lookup(hash: Hex, signal: AbortSignal): Promise<Live> {
     if (rpcReceipt.transactionHash?.toLowerCase() !== hash.toLowerCase() ||
         json.blockHash !== rpcReceipt.blockHash || json.blockNumber !== rpcReceipt.blockNumber)
       throw Error("Transaction and receipt disagree. Refresh to check for a chain reorganization.")
-    const block = await read<RpcBlock>("eth_getBlockByNumber", [rpcReceipt.blockNumber, false], signal)
+    const block = await query<RpcBlock>("eth_getBlockByNumber", [rpcReceipt.blockNumber, false], signal)
     if (!block || block.hash !== rpcReceipt.blockHash) throw Error("The receipt's block is no longer canonical. Try again.")
     const gasUsed = BigInt(rpcReceipt.gasUsed)
     const price = rpcReceipt.effectiveGasPrice ? BigInt(rpcReceipt.effectiveGasPrice) : undefined
@@ -140,9 +173,9 @@ export async function lookup(hash: Hex, signal: AbortSignal): Promise<Live> {
       payer: rpcReceipt.payer,
       frames: (rpcReceipt.frameReceipts ?? []).map((f) => ({
         status: bit(f.status),
-        gasUsed: BigInt(f.gasUsed),
-        executionGasUsed: f.executionGasUsed ? BigInt(f.executionGasUsed) : undefined,
-        stateGasUsed: f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
+        gasUsed: Array.isArray(f.gasUsed)? f.gasUsed.reduce((n,x)=>n+BigInt(x),0n):BigInt(f.gasUsed),
+        executionGasUsed: Array.isArray(f.gasUsed)?BigInt(f.gasUsed[0]): f.executionGasUsed ? BigInt(f.executionGasUsed) : undefined,
+        stateGasUsed: Array.isArray(f.gasUsed)?BigInt(f.gasUsed[1]): f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
         logs: f.logs?.length ?? 0,
       })),
       logs: rpcReceipt.logs?.length ?? 0,

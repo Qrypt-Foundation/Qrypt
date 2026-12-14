@@ -13,8 +13,9 @@ import { alsoDecodesAs, decodeAs, describeError, isTxHash, parseRaw, REVISIONS, 
 import { lookup } from "@/lib/inspect/lookup"
 import { checkVector, type Vector } from "@/lib/inspect/vectors"
 
-function setQuery(tx?: string) {
+function setQuery(tx?: string,network?:Revision) {
   const url = new URL(location.href)
+  if(network)url.searchParams.set("network",network)
   if (tx) url.searchParams.set("tx", tx)
   else url.searchParams.delete("tx")
   history.replaceState(null, "", url.pathname + url.search)
@@ -24,6 +25,8 @@ const readTx = () => new URLSearchParams(location.search).get("tx")?.trim() ?? "
 
 export default function InspectPage() {
   const [initialTx] = useState(readTx)
+  const [initialNetwork]=useState<Revision>(()=>new URLSearchParams(location.search).get("network")==="daisugi"|| (initialTx&&!new URLSearchParams(location.search).has("network"))?"daisugi":"hegota")
+  const [network,setNetwork]=useState<Revision>(initialNetwork)
   const [mode, setMode] = useState<Mode>("lookup")
   const [hash, setHash] = useState(initialTx)
   const [looking, setLooking] = useState(false)
@@ -41,7 +44,7 @@ export default function InspectPage() {
 
   const reveal = () => requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }))
 
-  const runLookup = useCallback(async (input: string) => {
+  const runLookup = useCallback(async (input: string,net:Revision) => {
     const h = input.trim()
     setLookupError(undefined)
     if (!isTxHash(h)) {
@@ -53,9 +56,10 @@ export default function InspectPage() {
     inflight.current = controller
     setLooking(true)
     setResult(undefined)
-    setQuery(h)
+    setNetwork(net)
+    setQuery(h,net)
     try {
-      const live = await lookup(h as Hex, controller.signal)
+      const live = await lookup(h as Hex, controller.signal,net==="hegota")
       if (controller.signal.aborted) return
       setResult({
         tx: live.tx,
@@ -63,12 +67,12 @@ export default function InspectPage() {
         receipt: live.receipt,
         pending: !live.receipt,
         raw: live.raw,
-        origin: live.receipt ? `Daisugi block ${live.receipt.block.number.toLocaleString()}` : "Daisugi mempool",
+        origin: (live.archived?"Archived ":"")+REVISIONS[net].label+(live.receipt ? ` block ${live.receipt.block.number.toLocaleString()}` : " mempool"),
       })
       reveal()
     } catch (e) {
       if (controller.signal.aborted) return
-      setLookupError(e instanceof DOMException && e.name === "TimeoutError" ? "The Daisugi RPC did not answer in 15 seconds." : describeError(e))
+      setLookupError(e instanceof DOMException && e.name === "TimeoutError" ? "The selected RPC did not answer in 15 seconds." : describeError(e))
     } finally {
       if (inflight.current === controller) setLooking(false)
     }
@@ -99,12 +103,12 @@ export default function InspectPage() {
 
   useEffect(() => {
     // Deferred so StrictMode's mount-unmount-mount starts one lookup, not two.
-    const timer = initialTx ? setTimeout(() => void runLookup(initialTx)) : undefined
+    const timer = initialTx ? setTimeout(() => void runLookup(initialTx,initialNetwork)) : undefined
     return () => {
       clearTimeout(timer)
       inflight.current?.abort()
     }
-  }, [initialTx, runLookup])
+  }, [initialTx, initialNetwork,runLookup])
 
   return (
     <TooltipProvider>
@@ -151,9 +155,9 @@ export default function InspectPage() {
               setResult({tx:decodeAs("daisugi", bytes), raw:bytes, origin:"Upgrade replay · " + title})
               if (scroll) reveal()
             }}
-            hash={hash}
+            network={network} onNetwork={setNetwork} hash={hash}
             onHash={setHash}
-            onLookup={(h) => void runLookup(h)}
+            onLookup={(h,net) => void runLookup(h,net??network)}
             looking={looking}
             lookupError={lookupError}
             revision={revision}

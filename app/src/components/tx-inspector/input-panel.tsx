@@ -23,7 +23,9 @@ interface Props {
   onMode: (mode: Mode) => void
   hash: string
   onHash: (hash: string) => void
-  onLookup: (hash: string) => void
+  network:Revision
+  onNetwork:(net:Revision)=>void
+  onLookup: (hash: string,network?:Revision) => void
   looking: boolean
   lookupError?: string
   revision: Revision
@@ -41,7 +43,7 @@ export function InputPanel(p: Props) {
       <CardHeader>
         <CardTitle>Inspect an EIP-8141 frame transaction</CardTitle>
         <CardDescription>
-          Look up a public Daisugi hash or decode raw bytes under an explicit envelope revision. Nothing is signed or broadcast.
+          Look up a Hegotá or historical Transaction hash or decode raw bytes under an explicit envelope revision. Nothing is signed or broadcast.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -49,7 +51,7 @@ export function InputPanel(p: Props) {
           <TabsList className="h-auto max-w-full flex-wrap">
             <TabsTrigger value="lookup">
               <SearchIcon />
-              Daisugi hash
+              Transaction hash
             </TabsTrigger>
             <TabsTrigger value="raw">
               <BinaryIcon />
@@ -72,7 +74,7 @@ export function InputPanel(p: Props) {
   )
 }
 
-function Lookup({ hash, onHash, onLookup, looking, lookupError }: Props) {
+function Lookup({ network,onNetwork,hash, onHash, onLookup, looking, lookupError }: Props) {
   return (
     <div className="flex flex-col gap-5">
       <form
@@ -82,6 +84,7 @@ function Lookup({ hash, onHash, onLookup, looking, lookupError }: Props) {
         }}
       >
         <FieldGroup>
+          <select className="rounded-lg border bg-background p-2" aria-label="Network" value={network} disabled={looking} onChange={e=>onNetwork(e.target.value as Revision)}><option value="hegota">Hegotá devnet-0</option><option value="daisugi">Daisugi · retired</option></select>
           <Field data-invalid={lookupError ? true : undefined}>
             <FieldLabel htmlFor="inspect-hash">Transaction hash</FieldLabel>
             <InputGroup>
@@ -107,14 +110,14 @@ function Lookup({ hash, onHash, onLookup, looking, lookupError }: Props) {
               <FieldError>{lookupError}</FieldError>
             ) : (
               <FieldDescription>
-                Read-only: {READ_METHODS.join(", ")} against the public Daisugi RPC after a chain ID and genesis check.
+                Read-only: {READ_METHODS.join(", ")} against the selected RPC after a chain ID and genesis check.
               </FieldDescription>
             )}
           </Field>
         </FieldGroup>
       </form>
       <div className="flex flex-col gap-2">
-        <span className="text-xs font-medium text-muted-foreground">Verified examples from scripts/verify-lean-execution.ts</span>
+        <span className="text-xs font-medium text-muted-foreground">Public transactions</span>
         <ItemGroup className="grid gap-2 sm:grid-cols-2">
           {EXAMPLES.map((ex) => (
             <Item
@@ -127,7 +130,7 @@ function Lookup({ hash, onHash, onLookup, looking, lookupError }: Props) {
                   disabled={looking}
                   onClick={() => {
                     onHash(ex.hash)
-                    onLookup(ex.hash)
+                    onLookup(ex.hash,ex===EXAMPLES[0]?"hegota":"daisugi")
                   }}
                 />
               }
