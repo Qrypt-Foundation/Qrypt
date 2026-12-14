@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import { ArrowRightIcon } from "lucide-react"
+import { ArrowRightIcon, DownloadIcon } from "lucide-react"
 import { GatheringMark } from "@/components/brand/gathering-mark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,10 +27,14 @@ export function HeroCopy() {
       <p className="max-w-xl text-lg text-pretty text-muted-foreground motion-safe:animate-rise" style={rise(2)}>
         Send, swap and get paid. Every payment is signed with post-quantum cryptography.
       </p>
-      <div className="motion-safe:animate-rise" style={rise(3)}>
+      <div className="flex flex-wrap justify-center gap-3 motion-safe:animate-rise" style={rise(3)}>
         <Button size="lg" className="h-11 px-5 text-base" nativeButton={false} render={<a href="/app" />}>
           Create a wallet
           <ArrowRightIcon data-icon="inline-end" />
+        </Button>
+        <Button size="lg" variant="outline" className="h-11 px-5 text-base max-sm:hidden" nativeButton={false} render={<a href="/qrypt-extension.zip" download />}>
+          <DownloadIcon data-icon="inline-start" />
+          Download the extension
         </Button>
       </div>
       <p className="text-sm text-muted-foreground motion-safe:animate-rise" style={rise(4)}>
