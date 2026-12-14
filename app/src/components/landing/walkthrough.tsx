@@ -91,15 +91,17 @@ export function Walkthrough() {
           <div
             aria-hidden
             data-on={current !== "hero" && current !== "handoff"}
-            className="absolute top-1/2 right-8 flex -translate-y-1/2 flex-col items-center gap-2 transition-opacity duration-450 data-[on=false]:opacity-0"
+            className="absolute inset-0 mx-auto flex max-w-6xl items-center justify-end px-6 transition-opacity duration-450 data-[on=false]:opacity-0"
           >
-            {STEPS.map((step) => (
-              <span
-                key={step.id}
-                data-active={current === step.id}
-                className="h-1.5 w-1.5 rounded-full bg-border transition-[height,background-color] duration-300 data-[active=true]:h-5 data-[active=true]:bg-foreground"
-              />
-            ))}
+            <div className="flex flex-col items-center gap-2">
+              {STEPS.map((step) => (
+                <span
+                  key={step.id}
+                  data-active={current === step.id}
+                  className="size-1.5 rounded-full bg-border transition-[height,background-color] duration-300 data-[active=true]:h-5 data-[active=true]:bg-foreground"
+                />
+              ))}
+            </div>
           </div>
         </div>
       </div>
