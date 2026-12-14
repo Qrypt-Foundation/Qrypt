@@ -8,7 +8,7 @@ import { short, units } from "@/lib/format"
 
 interface Props {
   account: Address
-  usdc: bigint | undefined
+  usdc: bigint | null | undefined
   onSend: () => void
   onReceive: () => void
   onActivity?: () => void
@@ -34,7 +34,7 @@ export function BalanceHero({ account, usdc, onSend, onReceive, onActivity, onSw
         </Button>
       </div>
       <div className="flex items-baseline gap-2">
-        {usdc !== undefined ? (
+        {usdc === null ? "Unavailable" : usdc !== undefined ? (
           <span className="text-4xl font-semibold tracking-tight tabular-nums">{units(usdc, 6)}</span>
         ) : (
           <Skeleton className="h-10 w-40 bg-white/10" />
