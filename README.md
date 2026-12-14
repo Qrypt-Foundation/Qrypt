@@ -1,22 +1,14 @@
 # Qrypt
 
-**An experimental Ethereum wallet for EIP-8141 on Daisugi.**
+**Experimental EIP-8141 wallet for Hegotá devnet-0.** Daisugi retired on 14 December 2026. [Open the wallet](https://www.qrypt.money/app) or [access Daisugi backups](https://www.qrypt.money/app?profile=daisugi).
 
-The default wallet signs with leanSPHINCS and activates on its first test ETH or token payment. [Phase 2](docs/research/phase-2.md) adds USDC and tEUR, optional USDC fees after activation, swaps, dapp approvals, an extension wallet and passkey recovery. The Falcon demo remains available. See [Ethereum upgrade compatibility](docs/research/ethereum-upgrades.md) for the Daisugi and Hegotá differences.
+Create a fresh leanSPHINCS account, verify its encrypted backup and use only Hegotá test ETH. Existing keys and balances stay on their original network. The first release targets native transfers. The signer and contracts are unaudited.
 
-It runs on [Daisugi](https://daisugi.fyi), a public EIP-8141 devnet run on Nethermind (chain id 701563864). Everything is test money. Nothing here touches mainnet, and the contracts are not audited.
+Read the [transition guide](docs/research/hegota-transition.md) for the RPC, faucet, limitations and reproducible checks. Run `pnpm app` for local development, `pnpm test:hegota:wallet` for the simulated browser flow, `pnpm test:hegota:live` for a public proof and `pnpm test:daisugi:archive` for historical evidence. The [inspector](https://www.qrypt.money/inspect) supports both envelope revisions.
 
-Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages and some storage keys keep the first name.
+## Historical Daisugi documentation
 
-## Experimental leanSPHINCS wallet
-
-Open [Qrypt](https://www.qrypt.money/app) for the Daisugi wallet. Desktop has a sidebar and a pinnable **Under the hood** panel. On mobile, open **Settings** for backup, key rotation and account details. **Activity** includes token transfers and receipts. The [Falcon demo](https://www.qrypt.money/app?profile=falcon) keeps its own account and vault. Switching views never converts a signing key.
-
-Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. Run `pnpm test:lean:receipts` to independently verify [public Daisugi payments and swaps](docs/research/phase-2-live.md) without a wallet. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
-
-Open [the frame inspector](http://localhost:5180/inspect) to compare public Daisugi receipts, decode Hegotá proof frames and replay a same-address leanSPHINCS to Falcon-512 switch with test keys. See [the Phase 3 guide](docs/research/phase-3.md) for commands and limitations. The switch is an offline demo for a new account template. Existing wallets retain their signing scheme.
-
-Run `pnpm test:lean:execution` to verify [approval rollback](docs/research/atomic-rollback.md) and [USDC sponsorship](docs/research/lean-sponsorship.md) using public Daisugi history. Run `pnpm test:profiles` for [offline Hegotá compatibility](docs/research/hegota-envelope.md).
+The following deployment, feature and operational notes describe the retired network. Its onboarding and sponsorship endpoints are disabled.
 
 ## Falcon demo and public transaction evidence
 

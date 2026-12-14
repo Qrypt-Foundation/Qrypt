@@ -3,9 +3,10 @@ import { ArrowRightIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { explorerTx, links } from "@/lib/site"
+import { links } from "@/lib/site"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
+const HEGOTA_EXAMPLE = "0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8"
 const EXPIRED_SWAP = "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050"
 const blob = (path: string) => `${links.repo}/blob/main/${path}`
 
@@ -19,7 +20,7 @@ type Panel = {
 
 function Block({ hash, n }: { hash: string; n: number }) {
   return (
-    <a href={explorerTx(hash)} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
+    <a href={`/inspect?tx=${hash}`} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
       block {n}
     </a>
   )
@@ -29,50 +30,50 @@ const PANELS = [
   {
     id: "signature",
     label: "Signature",
-    body: "leanSPHINCS is a hash-based signature specified in Ethereum's EthLib. Its security rests on hash functions, not on the elliptic-curve math a quantum computer would break. Qrypt signs in your browser and your account contract verifies onchain.",
+    body: "Hegotá devnet-0 checks a leanSPHINCS proof before the account approves a transfer. The private key stays in a local vault.",
     rows: [
-      { k: "Signature", v: "7,740 bytes" },
-      { k: "Public key", v: "32 bytes" },
-      { k: "Signatures per key", v: <>2<sup>30</sup></> },
-      { k: "Hash", v: "Keccak-256" },
+      { k: "Signature", v: "5,646 bytes" },
+      { k: "Public key", v: "36 bytes" },
+      { k: "Signatures per key", v: "340,000 (standard)" },
+      { k: "Hash", v: "SHAKE256" },
     ],
-    link: { href: blob("packages/lean/leansphincs.ts"), label: "Read the signer" },
+    link: { href: blob("packages/lean/hegota/scheme.ts"), label: "Read the signer" },
   },
   {
     id: "transaction",
     label: "Transaction",
-    body: "Every payment is one EIP-8141 frame transaction. Your account checks its own signature in a VERIFY frame, then your calls run. A swap's calls run as one atomic batch: all of them, or none.",
+    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then the payment runs. The first payment also deploys the account. You pay the fee in test ETH.",
     rows: [
-      { k: "Frames in a payment", v: "2 (3 the first time)" },
-      { k: "Activation and first payment", v: <>371,698 gas, <Block hash={FIRST_PAYMENT} n={180308} /></> },
-      { k: "Expired swap", v: <>Reverted whole, <Block hash={EXPIRED_SWAP} n={180370} /></> },
-      { k: "Chain ID", v: "701563864" },
+      { k: "Frames in a payment", v: "3 (4 the first time)" },
+      { k: "First payment", v: "699,894 gas in the reference client" },
+      { k: "Later payments", v: "385,312 gas in the reference client" },
+      { k: "Chain ID", v: "705632405" },
     ],
-    link: { href: `/inspect?tx=${FIRST_PAYMENT}`, label: "Inspect a transaction" },
+    link: { href: `/inspect?network=hegota&tx=${HEGOTA_EXAMPLE}`, label: "Inspect a Hegotá payment" },
   },
   {
     id: "recovery",
     label: "Recovery",
-    body: "Your key is encrypted on your device and unlocks with a password or passkey. Keep an encrypted backup file and, if you like, passkey recovery, which stores only ciphertext. Rotate your key with a transaction signed by the current one. Your address doesn't change.",
+    body: "Your key is encrypted on your device and unlocks with a password or passkey. Verify an encrypted backup before funding. Use one signing device.",
     rows: [
       { k: "Unlock", v: "Password or passkey" },
       { k: "Backup", v: "Encrypted file" },
-      { k: "Cloud recovery", v: "Opt-in passkey" },
-      { k: "Key rotation", v: "Same address" },
+      { k: "Cloud recovery", v: "Unavailable" },
+      { k: "Key rotation", v: "Unavailable" },
     ],
-    link: { href: blob("docs/research/phase-2.md"), label: "Phase 2 notes" },
+    link: { href: blob("docs/research/hegota-transition.md#wallet-and-trust-boundaries"), label: "Wallet notes" },
   },
   {
     id: "next",
     label: "What's next",
-    body: "Ethereum's Hegotá upgrade replaces Daisugi's signature list with proof frames and verifies leanSPHINCS natively. Qrypt already builds and checks those proofs offline against the reference client. Live signing waits for a public Hegotá network.",
+    body: "Hegotá devnet-1 is planned next, and core devs are weighing larger leanSPHINCS parameters. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh profile. Daisugi retired on 14 December 2026, and its results are archived.",
     rows: [
-      { k: "Native verification", v: "21,200 gas" },
-      { k: "Hegotá signature", v: "5,646 bytes" },
-      { k: "Status", v: "Offline tests pass" },
-      { k: "Existing wallets", v: "Keep their scheme" },
+      { k: "Native verification", v: "21,300 gas incl. access" },
+      { k: "Proposed parameters", v: "160-bit, ~6.7 KB signatures" },
+      { k: "Daisugi first payment", v: <>371,698 gas, <Block hash={FIRST_PAYMENT} n={180308} /></> },
+      { k: "Daisugi expired swap", v: <>Reverted whole, <Block hash={EXPIRED_SWAP} n={180370} /></> },
     ],
-    link: { href: blob("docs/research/ethereum-upgrades.md"), label: "Ethereum upgrade notes" },
+    link: { href: blob("docs/research/hegota-transition.md"), label: "Transition notes" },
   },
 ] as const satisfies readonly Panel[]
 

@@ -1,5 +1,7 @@
 # Architecture
 
+**15 December 2026 · [Hegotá devnet-0 transition](research/hegota-transition.md).** The default wallet now targets Hegotá. Daisugi instructions below are historical. Its services have retired.
+
 The default web wallet at `/app` uses [versioned network and signer rules](research/ethereum-upgrades.md). Its [wallet driver](../app/src/lib/lean/driver.ts) prepares a self-paid test ETH transaction and submits it directly to Daisugi. The [first payment](research/wallet-integration.md) deploys the account. The sponsored implementation below remains available at `/app?profile=falcon` and in the extension.
 
 ## Wallet presentation

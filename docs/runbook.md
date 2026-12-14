@@ -1,5 +1,7 @@
 # Runbook
 
+**15 December 2026 · [Hegotá devnet-0 transition](research/hegota-transition.md).** The default wallet now targets Hegotá. Daisugi instructions below are historical. Its services have retired.
+
 How to operate Qrypt on Daisugi (chain id 701563864). Live addresses are in `deployments/701563864.json`.
 
 Never print, paste or commit a key. Everything in `.qpay/` is a disposable testnet key and stays out of git.

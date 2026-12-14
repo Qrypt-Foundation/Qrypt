@@ -1,8 +1,10 @@
 # Qrypt research index
 
+**15 December 2026 · [Hegotá devnet-0 transition](hegota-transition.md).** The default wallet now targets Hegotá. Daisugi instructions below are historical. Its services have retired.
+
 **14 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
 
-## Current direction
+## Earlier research
 
 **[Phase 3 · Developer demo](phase-3.md).** Inspect Daisugi receipts, replay the same-address key switch and examine a Qrypt-signed Hegotá payment executed by the reference client.
 

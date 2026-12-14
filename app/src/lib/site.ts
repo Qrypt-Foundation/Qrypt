@@ -20,6 +20,7 @@ export const links = {
 }
 
 export const EXPLORER = "https://explorer.daisugi.fyi"
+export const HEGOTA_EXPLORER = "https://dora.hegota-devnet-0.ethpandaops.io"
 export const explorerTx = (hash: string) => `${EXPLORER}/tx/${hash}`
 
 /** The first wallet payment proven end to end on Daisugi; numbers below are from its receipt. */

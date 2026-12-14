@@ -5,18 +5,16 @@ import { Separator } from "@/components/ui/separator"
 import { TokenIcon } from "@/components/wallet/token-icon"
 import { cn } from "@/lib/utils"
 
-export type ScreenId = "home" | "unlock" | "send" | "swap" | "receive" | "recover"
+export type ScreenId = "home" | "unlock" | "send" | "receipt" | "receive" | "recover"
 
 const ASSETS = [
   { name: "Ether", token: "ETH", amount: "5.999" },
-  { name: "USDC", token: "USDC", amount: "100.00" },
-  { name: "tEUR", token: "tEUR", amount: "25.00" },
 ] as const
 
 const ACTIONS = [
   { label: "Receive", Icon: ArrowDownIcon },
   { label: "Send", Icon: ArrowUpIcon },
-  { label: "Swap", Icon: ArrowLeftRightIcon },
+  { label: "Activity", Icon: ArrowLeftRightIcon },
   { label: "Scan", Icon: ScanLineIcon },
 ]
 
@@ -58,7 +56,7 @@ function Home() {
     <>
       <Label>Account 1</Label>
       <p className="mt-[0.4em] text-[3.2em] leading-none font-bold tracking-[-0.04em]">5.999 ETH</p>
-      <Label className="mt-[0.5em]">+ 100 USDC · 25 tEUR</Label>
+      <Label className="mt-[0.5em]">Hegotá devnet-0</Label>
       <div className="my-[1.6em] grid grid-cols-4 gap-[0.6em]">
         {ACTIONS.map(({ label, Icon }) => (
           <div key={label} className="flex flex-col items-center gap-[0.5em] rounded-[1.4em] bg-background py-[0.9em] text-[0.95em] font-medium">
@@ -114,7 +112,7 @@ function Send() {
   )
 }
 
-function SwapBox({ label, value }: { label: string; value: string }) {
+function ReceiptBox({ label, value }: { label: string; value: string }) {
   return (
     <div className="mt-[1em] rounded-[1.6em] border p-[1.2em]">
       <Label>{label}</Label>
@@ -123,17 +121,17 @@ function SwapBox({ label, value }: { label: string; value: string }) {
   )
 }
 
-function Swap() {
+function Receipt() {
   return (
     <>
-      <Label>Swap</Label>
-      <SwapBox label="You pay" value="100 USDC" />
-      <SwapBox label="You get at least" value="0.0331 ETH" />
+      <Label>Activity</Label>
+      <ReceiptBox label="Sent" value="0.25 ETH" />
+      <ReceiptBox label="To" value="0x8c2d…a1f4" />
       <div className="mt-[1em] flex items-center gap-[0.8em] rounded-[1em] bg-success/12 px-[1em] py-[0.9em] text-[1.15em] text-success">
         <CheckIcon className="size-[1.2em] shrink-0" />
-        All or nothing. If the price slips, nothing moves.
+        Confirmed onchain.
       </div>
-      <Bar>Swap</Bar>
+      <Bar>Done</Bar>
     </>
   )
 }
@@ -170,7 +168,7 @@ export const SCREENS: Record<ScreenId, ComponentType> = {
   home: Home,
   unlock: Unlock,
   send: Send,
-  swap: Swap,
+  receipt: Receipt,
   receive: Receive,
   recover: Recover,
 }
@@ -180,7 +178,7 @@ export const SCREEN_LABELS: Record<ScreenId, string> = {
   home: "Qrypt wallet home screen with a balance of 5.999 ETH",
   unlock: "Qrypt unlocking with Face ID",
   send: "Qrypt send screen with 0.25 ETH ready to send",
-  swap: "Qrypt swap screen: 100 USDC for at least 0.0331 ETH",
+  receipt: "Qrypt activity showing a confirmed 0.25 ETH payment",
   receive: "Qrypt receive screen showing a QR code",
   recover: "Qrypt wallet recovered on a new device",
 }

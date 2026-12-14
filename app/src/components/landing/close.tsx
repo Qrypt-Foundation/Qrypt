@@ -6,7 +6,7 @@ import { links } from "@/lib/site"
 
 const FOOTER_LINKS = [
   { href: "/inspect", label: "Inspector" },
-  { href: "/app?profile=falcon", label: "Falcon demo" },
+  { href: "/app?profile=daisugi", label: "Daisugi backups" },
   { href: links.repo, label: "GitHub" },
   { href: "https://x.com/Qryptdotmoney", label: "Watch Before Q-Day", external: true },
 ]

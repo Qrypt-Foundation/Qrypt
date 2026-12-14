@@ -15,9 +15,9 @@ interface Step {
 export const STEPS = [
   { id: "unlock", title: "Opens with your face.", body: "Unlock with a passkey or a password. Your key stays encrypted on this device." },
   { id: "send", title: "Send in two taps.", body: "Type an amount, paste an address, confirm." },
-  { id: "swap", title: "Swaps never half‑happen.", body: "If the price moves past your limit, the whole swap is undone." },
+  { id: "receipt", title: "Know it landed.", body: "Every payment shows when it confirmed, right in your activity." },
   { id: "receive", title: "Get paid with a QR code.", body: "Show your code and anyone can scan it to pay you." },
-  { id: "recover", title: "Lose your phone, not your money.", body: "Turn on passkey recovery and sign back in on a new device." },
+  { id: "recover", title: "Lose your phone, not your wallet.", body: "Your encrypted backup and its password bring it back on any device." },
 ] as const satisfies readonly Step[]
 
 /** The pinned scene is one hero segment plus one per step. */
