@@ -19,18 +19,20 @@ function eip681Number(raw: string): bigint | null {
   if (!m) return null
   const [, int, frac = "", exp = "0"] = m
   const e = Number(exp) - frac.length
-  if (e < 0) return null
+  if (e < 0 || e > 77) return null
   return BigInt(int + frac) * 10n ** BigInt(e)
 }
 
-export function parsePaymentRequest(text: string, tokenDecimals: (token: Address) => number | undefined = () => 6): PaymentRequest | null {
+export function parsePaymentRequest(text: string, tokenDecimals: (token: Address) => number | undefined = () => 6, chainId?: bigint): PaymentRequest | null {
   const s = text.trim()
+  if (s.length > 4096) return null
   if (isAddress(s)) return { to: getAddress(s) }
 
   if (s.toLowerCase().startsWith("ethereum:")) {
-    const m = s.match(/^ethereum:(?:pay-)?(0x[0-9a-fA-F]{40})(?:@\d+)?(\/[a-zA-Z]+)?(?:\?(.*))?$/)
+    const m = s.match(/^ethereum:(?:pay-)?(0x[0-9a-fA-F]{40})(?:@(\d+))?(\/[a-zA-Z]+)?(?:\?(.*))?$/)
     if (!m) return null
-    const [, target, fn, query = ""] = m
+    const [, target, requestedChain, fn, query = ""] = m
+    if (chainId !== undefined && requestedChain && BigInt(requestedChain) !== chainId) return null
     const q = new URLSearchParams(query)
     if (fn === "/transfer") {
       const to = q.get("address")

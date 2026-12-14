@@ -7,15 +7,15 @@ import { Input } from "@/components/ui/input"
 import { parsePaymentRequest, type PaymentRequest } from "@/lib/payment-request"
 
 /** The camera, looking for a Qrypt pay link, an ethereum: URI, or an address. Also reads a QR from a photo. */
-export function ScanScreen({ onResult }: { onResult: (req: PaymentRequest) => void }) {
+export function ScanScreen({ onResult, chainId, decimals }: { chainId?: bigint; decimals?: (token: string) => number | undefined; onResult: (req: PaymentRequest) => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
 
   const handle = (text: string) => {
-    const req = parsePaymentRequest(text)
+    const req = parsePaymentRequest(text, decimals, chainId)
     if (req) onResult(req)
-    else setError("That QR code isn't a payment request or an address.")
+    else setError("Use an address or payment request for this network.")
   }
 
   useEffect(() => {

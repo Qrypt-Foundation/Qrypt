@@ -18,6 +18,9 @@ assert.deepEqual(
   { to: A, asset: getAddress(T), amount: "5" },
   "EIP-681 ERC-20 transfer, 6 decimals",
 );
+assert.equal(parsePaymentRequest(`ethereum:${A}@1?value=1`, undefined, 701563864n), null, "rejects another chain when scanning");
+assert.equal(parsePaymentRequest(`ethereum:${A}@701563864?value=1`, undefined, 701563864n)?.to, A);
+assert.equal(parsePaymentRequest(`ethereum:${A}?value=1e999999999`)?.amount, undefined);
 assert.equal(parsePaymentRequest("hello"), null, "junk");
 assert.equal(payLink("https://qrypt.money", { to: A, amount: "5" }), `https://qrypt.money/pay?to=${A}&amount=5`);
 assert.equal(payLink("https://qrypt.money", { to: A, asset: "tEUR" }), `https://qrypt.money/pay?to=${A}&asset=tEUR`);
