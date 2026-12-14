@@ -1,0 +1,1319 @@
+{
+  "client": "ethereum/execution-specs",
+  "commit": "58942c65b3f1e13b4fc513d5a0b0ab22455ae252",
+  "fork": "bogota",
+  "cases": [
+    {
+      "name": "upstream-vector:no-proofs",
+      "valid": true,
+      "sigHash": "0xafa279cff409f933fc1c7551c08bf7ec5f7cc35124f6d8ac62ccb7aa8578aa8d",
+      "txHash": "0x4a9d8f6d79d68cce3718e08df2317e39e5422098d54fbd4faa4fa37102d415a0"
+    },
+    {
+      "name": "upstream-vector:empty-proof",
+      "valid": true,
+      "sigHash": "0x4204634a76c3462cbf6e5f52c6dc7136f0ee942c0df47a21d669eb4827a1bca4",
+      "txHash": "0x0a120eec750116dcba2c8c001d20ea388199c761339319ae48f17847923ed974"
+    },
+    {
+      "name": "upstream-vector:mixed",
+      "valid": true,
+      "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+      "txHash": "0x917901eaab808f576364c038681fc7b3ce5e222611c6e93ba8156b2dafb89095"
+    },
+    {
+      "name": "upstream-vector:replace-sighash-proof",
+      "valid": true,
+      "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+      "txHash": "0x827665a287b0f8b41bd0627f4900f6fa63d77fecc6b450773d9208221001aef6"
+    },
+    {
+      "name": "upstream-vector:replace-explicit-proof",
+      "valid": true,
+      "sigHash": "0x0359a55e5b1a9adf3d23ce51ddbcb28730d019f2baf784adc420c0f634871cd6",
+      "txHash": "0xf757c8496517b98f9f179b953c0294f0ac24655095317a5c5c7a7728eb9372f0"
+    },
+    {
+      "name": "qrypt-signed-payment",
+      "expect": {
+        "valid": true,
+        "stage": null
+      },
+      "valid": true,
+      "errors": [],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x0682301bc644733d6e40fd22296bd812c8f9e224565b9c39154576d37a5cf7de",
+          "txHash": "0xfd6e21067d0fa203947f0783dec21fd51f50defad35886a6865b0468f82693ca",
+          "trieHash": "0xfd6e21067d0fa203947f0783dec21fd51f50defad35886a6865b0468f82693ca",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x42137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce",
+              "msg": "0x0682301bc644733d6e40fd22296bd812c8f9e224565b9c39154576d37a5cf7de",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": true,
+          "receipt": {
+            "cumulativeGasUsed": 568592,
+            "payer": "0x0000000000000000000000000000000000c0ffee",
+            "frames": [
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 137,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 3000,
+                "stateGasUsed": 183600,
+                "logs": 1
+              }
+            ]
+          },
+          "allFramesSucceeded": true,
+          "stateDiff": {
+            "0x0000000000000000000000000000000000c0ffee": {
+              "nonce": [
+                0,
+                1
+              ],
+              "balance": [
+                "1000000000000000000",
+                "999999999995450264"
+              ]
+            },
+            "0x4523452345234523452345234523452345234523": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "1000"
+              ]
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "568592"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "qrypt-altered-value",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "proof frame claim does not hold"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x80bb6a5e227dac1e0ba35942319041329ed9ea1c0fd58f61790fc00147492fd9",
+          "txHash": "0x94b41219da2971dc9ba058e92c8692f81bedb6fc1ea21cbcc37dd5b931ea590a",
+          "trieHash": "0x94b41219da2971dc9ba058e92c8692f81bedb6fc1ea21cbcc37dd5b931ea590a",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x42137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce",
+              "msg": "0x80bb6a5e227dac1e0ba35942319041329ed9ea1c0fd58f61790fc00147492fd9",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "valid-payment",
+      "expect": {
+        "valid": true,
+        "stage": null
+      },
+      "valid": true,
+      "errors": [],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "trieHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": true,
+          "receipt": {
+            "cumulativeGasUsed": 568592,
+            "payer": "0x0000000000000000000000000000000000c0ffee",
+            "frames": [
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 137,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 3000,
+                "stateGasUsed": 183600,
+                "logs": 1
+              }
+            ]
+          },
+          "allFramesSucceeded": true,
+          "stateDiff": {
+            "0x0000000000000000000000000000000000c0ffee": {
+              "nonce": [
+                0,
+                1
+              ],
+              "balance": [
+                "1000000000000000000",
+                "999999999995450264"
+              ]
+            },
+            "0x4523452345234523452345234523452345234523": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "1000"
+              ]
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "568592"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "valid-with-explicit-vector-proof",
+      "expect": {
+        "valid": true,
+        "stage": null
+      },
+      "valid": true,
+      "errors": [],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 11653,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x4d9fd69cdae2a483f582f2a90aff80ba9368b686b7971dc26843878ce18dee87",
+          "txHash": "0x8903d5b2c6f74049f6d952ad344f59d497e47bdc3aec39756ec19cc4c5c1d885",
+          "trieHash": "0x8903d5b2c6f74049f6d952ad344f59d497e47bdc3aec39756ec19cc4c5c1d885",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 203388,
+            "calldataFloor": 754976,
+            "maxGas": 938576
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x4d9fd69cdae2a483f582f2a90aff80ba9368b686b7971dc26843878ce18dee87",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            },
+            {
+              "frame": 1,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0xf64895414e79f99cb53819397b70923f4ea998a7f9d36c0a3fc8dd91410a2aca",
+              "msg": "0x3e745b26d0637416aa88abdfe671f2bbfb92a619213bf5441f8ed089aca69a20",
+              "msgIsSigHash": false,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 4
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": true,
+          "receipt": {
+            "cumulativeGasUsed": 938576,
+            "payer": "0x0000000000000000000000000000000000c0ffee",
+            "frames": [
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 137,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 3000,
+                "stateGasUsed": 183600,
+                "logs": 1
+              }
+            ]
+          },
+          "allFramesSucceeded": true,
+          "stateDiff": {
+            "0x0000000000000000000000000000000000c0ffee": {
+              "nonce": [
+                0,
+                1
+              ],
+              "balance": [
+                "1000000000000000000",
+                "999999999992490392"
+              ]
+            },
+            "0x4523452345234523452345234523452345234523": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "1000"
+              ]
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "938576"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verifier-only-gas",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "proof frame claim does not hold"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xd7c692847f31109eb7944290d0a855a17ef61d9de76c6dfa04411c4756db7d92",
+          "txHash": "0x65cd5decb46ce3ac03331962dca9be8d7d928eb9196eb71d6cb1d1e657308060",
+          "trieHash": "0x65cd5decb46ce3ac03331962dca9be8d7d928eb9196eb71d6cb1d1e657308060",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xd7c692847f31109eb7944290d0a855a17ef61d9de76c6dfa04411c4756db7d92",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": false,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "proof-gas-one-short",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "proof frame claim does not hold"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xc057a9457f2de112391ab89fcc7998a44d53d9606d632bef175e0e8516fe5dd4",
+          "txHash": "0x8fa7fda800b0757aa5bc31e35bc1c5d9abcf2ebe4c842208c3eacc17b2c83342",
+          "trieHash": "0x8fa7fda800b0757aa5bc31e35bc1c5d9abcf2ebe4c842208c3eacc17b2c83342",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xc057a9457f2de112391ab89fcc7998a44d53d9606d632bef175e0e8516fe5dd4",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": false,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "fresh-recipient-without-state-gas",
+      "expect": {
+        "valid": false,
+        "stage": "frame",
+        "error": "frame 2 status 0"
+      },
+      "valid": false,
+      "errors": [
+        "frame 2 status 0"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5869,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x76f200b3e7b47a2695164c09bd69159b73adbe3ea98717463b6ce82ebce4fe72",
+          "txHash": "0x3e6d16ddb99fe05e481397f875e95b8c7be0f81327a09a9eb721c898319bb60d",
+          "trieHash": "0x3e6d16ddb99fe05e481397f875e95b8c7be0f81327a09a9eb721c898319bb60d",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384800,
+            "maxGas": 384800
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x76f200b3e7b47a2695164c09bd69159b73adbe3ea98717463b6ce82ebce4fe72",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": true,
+          "receipt": {
+            "cumulativeGasUsed": 384800,
+            "payer": "0x0000000000000000000000000000000000c0ffee",
+            "frames": [
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 137,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 0,
+                "executionGasUsed": 30000,
+                "stateGasUsed": 0,
+                "logs": 0
+              }
+            ]
+          },
+          "allFramesSucceeded": false,
+          "error": "frame 2 status 0",
+          "stateDiff": {
+            "0x0000000000000000000000000000000000c0ffee": {
+              "nonce": [
+                0,
+                1
+              ],
+              "balance": [
+                "1000000000000000000",
+                "999999999996921600"
+              ]
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "384800"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "tampered-signature",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "proof frame claim does not hold"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0x22666b08394aac2f662d981013be63589c856caf6e3627804bf9dd7456a4f9ce",
+          "trieHash": "0x22666b08394aac2f662d981013be63589c856caf6e3627804bf9dd7456a4f9ce",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "placeholder-signature",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "proof frame claim does not hold"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0xbb83ce338fe8260baa726207f652fd7ca0d7f2854e478df03b21df62229c5131",
+          "trieHash": "0xbb83ce338fe8260baa726207f652fd7ca0d7f2854e478df03b21df62229c5131",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "wrong-key",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "VERIFY frame failed"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: VERIFY frame failed"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xad2d95a719d3eab086fe7ac4524c782f48b88b9a90c3fce125b29579e0aa2937",
+          "txHash": "0xd8f24a62279e0be60be17239301dc2b26090dd4b8f2ba84d21b58fc279f3ff8f",
+          "trieHash": "0xd8f24a62279e0be60be17239301dc2b26090dd4b8f2ba84d21b58fc279f3ff8f",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x020349b47ed7910b18468f03fa3cac4782e78e1b3db8e43edcc82e994861a9c4",
+              "msg": "0xad2d95a719d3eab086fe7ac4524c782f48b88b9a90c3fce125b29579e0aa2937",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: VERIFY frame failed"
+        }
+      ]
+    },
+    {
+      "name": "explicit-message-only",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "VERIFY frame failed"
+      },
+      "valid": false,
+      "errors": [
+        "FrameTransactionExecutionError: VERIFY frame failed"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf9e12ce11e86bb16c46d9c5cc0319ff3abdb2717340a8053b08d2ff53e6d6a00",
+          "txHash": "0x984368d4210d98c0764a737b8a55bd927e7ec67d1968118d16b812959ba7507e",
+          "trieHash": "0x984368d4210d98c0764a737b8a55bd927e7ec67d1968118d16b812959ba7507e",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 111361,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0xf64895414e79f99cb53819397b70923f4ea998a7f9d36c0a3fc8dd91410a2aca",
+              "msg": "0x3e745b26d0637416aa88abdfe671f2bbfb92a619213bf5441f8ed089aca69a20",
+              "msgIsSigHash": false,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "FrameTransactionExecutionError: VERIFY frame failed"
+        }
+      ]
+    },
+    {
+      "name": "replay",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "NonceMismatchError"
+      },
+      "valid": false,
+      "errors": [
+        "NonceMismatchError: nonce too low"
+      ],
+      "qryptDecoder": [
+        "accepted",
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "trieHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        },
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "trieHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": true,
+          "receipt": {
+            "cumulativeGasUsed": 568592,
+            "payer": "0x0000000000000000000000000000000000c0ffee",
+            "frames": [
+              {
+                "status": 1,
+                "executionGasUsed": 21300,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 137,
+                "stateGasUsed": 0,
+                "logs": 0
+              },
+              {
+                "status": 1,
+                "executionGasUsed": 3000,
+                "stateGasUsed": 183600,
+                "logs": 1
+              }
+            ]
+          },
+          "allFramesSucceeded": true,
+          "stateDiff": {
+            "0x0000000000000000000000000000000000c0ffee": {
+              "nonce": [
+                0,
+                1
+              ],
+              "balance": [
+                "1000000000000000000",
+                "999999999995450264"
+              ]
+            },
+            "0x4523452345234523452345234523452345234523": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "1000"
+              ]
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "nonce": [
+                0,
+                0
+              ],
+              "balance": [
+                "0",
+                "568592"
+              ]
+            }
+          }
+        },
+        {
+          "position": 1,
+          "included": false,
+          "error": "NonceMismatchError: nonce too low"
+        }
+      ]
+    },
+    {
+      "name": "stale-nonce",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "NonceMismatchError"
+      },
+      "valid": false,
+      "errors": [
+        "NonceMismatchError: nonce too low"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+          "txHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "trieHash": "0x046a87ded1077afb610c9a7e4e7520ae7d44d018286122ca4a34b9bf987ae7e6",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xf98f1478021d6c6fe8bfb2e25d31f80aacb43b3de2ab6064331130a60b73de56",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "NonceMismatchError: nonce too low"
+        }
+      ]
+    },
+    {
+      "name": "wrong-chain",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "WrongChainIdError"
+      },
+      "valid": false,
+      "errors": [
+        "WrongChainIdError: expected chain_id `33089` but got `33090`"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33090,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0xe73bee0d1818707518f7a765d6f71dbe8249bc7871721a5306a16afe2cd31355",
+          "txHash": "0x7d0c2d6f35787cd62a08c54b80eee04e59feab649555cc600e846a69d0954dbb",
+          "trieHash": "0x7d0c2d6f35787cd62a08c54b80eee04e59feab649555cc600e846a69d0954dbb",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0xe73bee0d1818707518f7a765d6f71dbe8249bc7871721a5306a16afe2cd31355",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "WrongChainIdError: expected chain_id `33089` but got `33090`"
+        }
+      ]
+    },
+    {
+      "name": "insufficient-max-fee",
+      "expect": {
+        "valid": false,
+        "stage": "execution",
+        "error": "InsufficientMaxFeeError"
+      },
+      "valid": false,
+      "errors": [
+        "InsufficientMaxFeeError: max fee 1000 below the required 3980144"
+      ],
+      "qryptDecoder": [
+        "accepted"
+      ],
+      "transactions": [
+        {
+          "bytes": 5867,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x1acaf77bf19fc1100c0b5718b68c876f5217fa28bbdb915151cacbe55a851658",
+          "txHash": "0xc6e0610287e40ec44ad60a8ccd696ebb4a28bfbb22e7f17e00edc84d4e7511cd",
+          "trieHash": "0xc6e0610287e40ec44ad60a8ccd696ebb4a28bfbb22e7f17e00edc84d4e7511cd",
+          "static": {
+            "ok": true,
+            "intrinsicExecution": 110977,
+            "calldataFloor": 384992,
+            "maxGas": 568592
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x1acaf77bf19fc1100c0b5718b68c876f5217fa28bbdb915151cacbe55a851658",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": true
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": [
+        {
+          "position": 0,
+          "included": false,
+          "error": "InsufficientMaxFeeError: max fee 1000 below the required 3980144"
+        }
+      ]
+    },
+    {
+      "name": "proof-not-leading",
+      "expect": {
+        "valid": false,
+        "stage": "static",
+        "error": "proof frames must lead the frame list"
+      },
+      "valid": false,
+      "errors": [
+        "InvalidFrameError: proof frames must lead the frame list"
+      ],
+      "qryptDecoder": [
+        "rejected: Invalid Hegotá proof position or limits"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x060fbcb150de966faa15bfa0d7e17eefeb3036730a7a937f14a5410a75a60ee8",
+          "txHash": "0x6666ea471f7bd08e07209493269262a6056445015ef01913b088a44b753e8057",
+          "trieHash": "0x6666ea471f7bd08e07209493269262a6056445015ef01913b088a44b753e8057",
+          "static": {
+            "ok": false,
+            "error": "InvalidFrameError: proof frames must lead the frame list"
+          },
+          "proofs": [
+            {
+              "frame": 1,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x060fbcb150de966faa15bfa0d7e17eefeb3036730a7a937f14a5410a75a60ee8",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": "skipped: static validation failed"
+    },
+    {
+      "name": "proof-with-flags",
+      "expect": {
+        "valid": false,
+        "stage": "static",
+        "error": "invalid flags for a proof frame"
+      },
+      "valid": false,
+      "errors": [
+        "InvalidFrameError: invalid flags for a proof frame"
+      ],
+      "qryptDecoder": [
+        "rejected: Invalid Hegotá proof position or limits"
+      ],
+      "transactions": [
+        {
+          "bytes": 5872,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x459973a1b8685d687e9aee3f42690ded4c794238c5c723a0dc8adfdb8e1b7de9",
+          "txHash": "0x92b8fd2f2f28bd7d74285093d078fa321f61dde3fbe8097473e321ea6a060890",
+          "trieHash": "0x92b8fd2f2f28bd7d74285093d078fa321f61dde3fbe8097473e321ea6a060890",
+          "static": {
+            "ok": false,
+            "error": "InvalidFrameError: invalid flags for a proof frame"
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x459973a1b8685d687e9aee3f42690ded4c794238c5c723a0dc8adfdb8e1b7de9",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": "skipped: static validation failed"
+    },
+    {
+      "name": "nonce-key-present",
+      "expect": {
+        "valid": false,
+        "stage": "static",
+        "error": "nonce keys must be empty"
+      },
+      "valid": false,
+      "errors": [
+        "InvalidFrameError: nonce keys must be empty"
+      ],
+      "qryptDecoder": [
+        "rejected: Invalid Hegotá list"
+      ],
+      "transactions": [
+        {
+          "bytes": 5873,
+          "decoded": true,
+          "canonical": true,
+          "chainId": 33089,
+          "nonce": 0,
+          "sender": "0x0000000000000000000000000000000000c0ffee",
+          "sigHash": "0x3c977d47d15dacf85ddd40507082d0a2745a65a683bcab276b3267774bb4c559",
+          "txHash": "0xe1e14e90cae540f19912e9b0a01738969b67e412c5a310cea6ce54521624054e",
+          "trieHash": "0xe1e14e90cae540f19912e9b0a01738969b67e412c5a310cea6ce54521624054e",
+          "static": {
+            "ok": false,
+            "error": "InvalidFrameError: nonce keys must be empty"
+          },
+          "proofs": [
+            {
+              "frame": 0,
+              "verifier": "0x00000000000000000000000000000000000081a3",
+              "key": "0x283edc0164843d50af808ce7b308217b4c05d4a2525139beb6f67e2c19478479",
+              "msg": "0x3c977d47d15dacf85ddd40507082d0a2745a65a683bcab276b3267774bb4c559",
+              "msgIsSigHash": true,
+              "proofBytes": 5682,
+              "gasRequired": 21300,
+              "gasCovered": true,
+              "signatureValid": false
+            }
+          ],
+          "frames": 3
+        }
+      ],
+      "execution": "skipped: static validation failed"
+    }
+  ]
+}
