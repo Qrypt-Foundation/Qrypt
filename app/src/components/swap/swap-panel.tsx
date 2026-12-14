@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { TokenIcon } from "@/components/wallet/token-icon"
 import { Separator } from "@/components/ui/separator"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -438,9 +439,7 @@ function TokenSelect({ assets, value, onChange, label }: { assets: Asset[]; valu
   return (
     <Select items={assets.map((a) => ({ label: assetSymbol(a), value: assetKey(a) }))} value={value} onValueChange={(v) => onChange(String(v))}>
       <SelectTrigger aria-label={label} className="h-10 rounded-full bg-background pr-3 pl-1.5">
-        <span className="flex size-7 items-center justify-center rounded-full bg-muted font-mono text-xs">
-          {assetSymbol(assets.find((a) => assetKey(a) === value) ?? assets[0]).slice(0, 2)}
-        </span>
+        <TokenIcon symbol={assetSymbol(assets.find((a) => assetKey(a) === value) ?? assets[0])} className="size-7 text-xs" />
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

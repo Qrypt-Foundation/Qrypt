@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { toast, Toaster } from "@/components/ui/toast"
 import { ProtectionChoice } from "@/components/vault/protection-choice"
 import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useKeepAlive, useVaultState } from "@/components/vault/use-vault"
@@ -21,8 +22,8 @@ import { ReceiveDialog } from "@/components/wallet/receive-dialog"
 import { RestoreDialog } from "@/components/wallet/restore-dialog"
 import { passkeysAllowedHere } from "@/lib/passkey"
 import { openWallet } from "@/lib/wallet/registry"
-import type { Account, View, Review, WalletDriver } from "@/lib/wallet/driver"
-import { short } from "@/lib/format"
+import type { Account, Activity, View, Review, WalletDriver } from "@/lib/wallet/driver"
+import { short, shortFee } from "@/lib/format"
 
 const extension = location.protocol === "chrome-extension:"
 const home = extension ? "wallet.html" : "/app"
@@ -32,6 +33,8 @@ const legacy = toolbar ? "popup.html?profile=falcon" : extension ? "dashboard.ht
 const inspector = (hash?: string) =>
   (extension ? "https://www.qrypt.money/inspect" : "/inspect") + (hash ? "?tx=" + hash : "")
 const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
+const kindLabel = (kind: Activity["kind"]) =>
+  kind === "rotate" ? "Rotation" : kind === "swap" ? "Swap" : kind === "mint" ? "Claim" : "Payment"
 const message = (e: unknown) => (e instanceof Error ? e.message : "Could not complete this action.")
 export default function WalletPage() {
   const [wallet] = useState(() => openWallet(new URLSearchParams(location.search)))
@@ -255,6 +258,25 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
     window.addEventListener("hashchange", sync)
     return () => window.removeEventListener("hashchange", sync)
   }, [busy, change, tab])
+  // An inclusion seen live gets a toast; the receipt itself lives in Activity. Loading the page or switching accounts never toasts.
+  const seen = useRef<{ address: Address; hash?: string; status?: Activity["status"] }>(undefined)
+  useEffect(() => {
+    if (!view) return
+    const latest = view.attempt
+    const before = seen.current
+    seen.current = { address: view.account.address, hash: latest?.hash, status: latest?.status }
+    if (!before || before.address !== view.account.address || latest?.status !== "included") return
+    if (before.hash === latest.hash && before.status === "included") return
+    toast.add({
+      type: "success",
+      title: kindLabel(latest.kind) + " included",
+      description: latest.label + (latest.to ? " to " + short(latest.to) : ""),
+      actionProps: {
+        children: "Inspect",
+        onClick: () => window.open(inspector(latest.hash), extension ? "_blank" : "_self"),
+      },
+    })
+  }, [view])
   function switchTo(dest: Section) {
     // File pickers and downloads can close an extension popup mid-backup.
     if (toolbar && (dest === "backup" || dest === "rotate")) {
@@ -353,9 +375,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
   const funding = (
     <Card>
       <CardContent className="grid min-w-0 gap-3 text-sm">
-        <CardDescription>
-          {driver.signature} · {active ? "Active" : "Activates on first send"}
-        </CardDescription>
+        <CardDescription>{driver.signature} · Activates on first send</CardDescription>
         <button
           className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 text-left font-mono text-xs"
           aria-label="Copy address"
@@ -370,26 +390,23 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
           <span className="break-all">{account.address}</span>
           {copied ? <Check className="size-4 shrink-0" /> : <Copy className="size-4 shrink-0" />}
         </button>
-        {!active &&
-          (backed ? (
-            <a
-              className="inline-flex items-center gap-1 underline underline-offset-4"
-              href={network.faucet}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open {network.label} faucet <ExternalLink className="size-4" />
-            </a>
-          ) : (
-            <Button variant="outline" disabled={busy} onClick={() => switchTo("backup")}>
-              <Download />
-              Verify a backup before funding
-            </Button>
-          ))}
+        {backed ? (
+          <a
+            className="inline-flex items-center gap-1 underline underline-offset-4"
+            href={network.faucet}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open {network.label} faucet <ExternalLink className="size-4" />
+          </a>
+        ) : (
+          <Button variant="outline" disabled={busy} onClick={() => switchTo("backup")}>
+            <Download />
+            Verify a backup before funding
+          </Button>
+        )}
         <p className="text-xs text-muted-foreground">
-          {active
-            ? "This address is a deployed contract. Receive test ETH by transfer."
-            : "The public faucet needs an address without code. Copy this address and claim test ETH before activation."}
+          The public faucet needs an address without code. Copy this address and claim test ETH before activation.
         </p>
       </CardContent>
     </Card>
@@ -413,7 +430,6 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
           <AssetList assets={assets} holdings={balances} />
         </CardContent>
       </Card>
-      {active && funding}
     </>
   )
   const status = (
@@ -424,7 +440,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
           {networkError}
         </p>
       )}
-      {attempt && (
+      {attempt && attempt.status !== "included" && (
         <Card>
           <CardContent className="grid gap-1 text-sm">
             <a
@@ -433,21 +449,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
               rel="noreferrer"
               href={network.explorer + "/tx/" + attempt.hash}
             >
-              {attempt.kind === "rotate"
-                ? "Rotation"
-                : attempt.kind === "swap"
-                  ? "Swap"
-                  : attempt.kind === "mint"
-                    ? "Claim"
-                    : "Payment"}{" "}
-              · {attempt.status} · {short(attempt.hash)}
+              {kindLabel(attempt.kind)} · {attempt.status} · {short(attempt.hash)}
               <ExternalLink className="size-3" />
             </a>
             <span>
               {attempt.label}
               {attempt.to ? " to " + short(attempt.to) : ""}
             </span>
-            {attempt.fee && <span>Fee {attempt.fee}</span>}
+            {attempt.fee && <span>Fee {shortFee(attempt.fee)}</span>}
             <a
               className="flex items-center gap-1 text-muted-foreground underline"
               href={inspector(attempt.hash)}
@@ -474,7 +483,27 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
   )
   const activity = (
     <div className="grid gap-4">
-      {!attempt && <p>No payments on this device yet.</p>}
+      {view.history.length ? (
+        <section className="rounded-xl border p-4 text-sm">
+          <h3 className="font-medium">On this device</h3>
+          {view.history.map((item) => (
+            <a
+              key={item.hash}
+              target="_blank"
+              rel="noreferrer"
+              href={network.explorer + "/tx/" + item.hash}
+              className="mt-3 block border-t pt-3"
+            >
+              {kindLabel(item.kind)} · {item.label} {item.to && "→ " + short(item.to)} · {item.status}
+              <div className="text-xs text-muted-foreground">
+                {short(item.hash)} {item.block && "· Block " + item.block} {item.fee && "· Fee " + shortFee(item.fee)}
+              </div>
+            </a>
+          ))}
+        </section>
+      ) : (
+        <p>No payments on this device yet.</p>
+      )}
       <details className="rounded-xl border p-4 text-sm">
         <summary className="cursor-pointer">Onchain token activity</summary>
         <p className="my-2 text-xs text-muted-foreground">
@@ -504,25 +533,6 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
           </a>
         ))}
       </details>
-      {view.history.length > 1 && (
-        <details className="rounded-xl border p-4 text-sm">
-          <summary className="cursor-pointer">Earlier activity on this device</summary>
-          {view.history.slice(1).map((item) => (
-            <a
-              key={item.hash}
-              target="_blank"
-              rel="noreferrer"
-              href={network.explorer + "/tx/" + item.hash}
-              className="mt-3 block border-t pt-3"
-            >
-              {item.label} {item.to && "→ " + short(item.to)} · {item.status}
-              <div className="text-xs text-muted-foreground">
-                {short(item.hash)} {item.block && "· Block " + item.block} {item.fee && "· Fee " + item.fee}
-              </div>
-            </a>
-          ))}
-        </details>
-      )}
     </div>
   )
 
@@ -726,6 +736,9 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
       <p>
         {active ? "Account deployed" : "Deploys on first payment"} · {formatEther(state.funds)} ETH
       </p>
+      {active && (
+        <p className="text-xs text-muted-foreground">The public faucet only funds addresses without code. Receive test ETH by transfer.</p>
+      )}
       <a className="underline" href={inspector(attempt?.hash)} {...inspectorTarget}>
         Open transaction inspector
       </a>
@@ -793,6 +806,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
         receive={() => setReceive(true)}
         prefill={prefill}
       />
+      <Toaster />
       <ReceiveDialog
         open={receive}
         onOpenChange={(open) => {

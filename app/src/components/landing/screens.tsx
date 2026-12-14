@@ -2,22 +2,10 @@ import type { ComponentType, ReactNode } from "react"
 import { ArrowDownIcon, ArrowLeftRightIcon, ArrowUpIcon, CheckIcon, DeleteIcon, ScanLineIcon } from "lucide-react"
 import { LogoMark } from "@/components/brand/logo"
 import { Separator } from "@/components/ui/separator"
+import { TokenIcon } from "@/components/wallet/token-icon"
 import { cn } from "@/lib/utils"
 
 export type ScreenId = "home" | "unlock" | "send" | "swap" | "receive" | "recover"
-
-/** Token brand colours are the one place the landing uses raw colour. */
-const ETH_GLYPH = (
-  <svg viewBox="0 0 32 32" className="size-[1.4em]" fill="currentColor">
-    <path d="M16 3 8.5 15.6 16 20l7.5-4.4z" />
-    <path d="m16 21.5-7.5-4.4L16 29l7.5-11.9z" opacity=".75" />
-  </svg>
-)
-const TOKENS = {
-  ETH: { color: "#627EEA", glyph: ETH_GLYPH },
-  USDC: { color: "#2775CA", glyph: "$" },
-  tEUR: { color: "#1B9E77", glyph: "€" },
-} as const satisfies Record<string, { color: string; glyph: ReactNode }>
 
 const ASSETS = [
   { name: "Ether", token: "ETH", amount: "5.999" },
@@ -65,18 +53,6 @@ function Label({ children, className }: { children: ReactNode; className?: strin
   return <p className={cn("text-[1.1em] text-muted-foreground", className)}>{children}</p>
 }
 
-function TokenDot({ token }: { token: keyof typeof TOKENS }) {
-  return (
-    <span
-      aria-hidden
-      className="grid size-[2.4em] place-items-center rounded-full text-white"
-      style={{ background: TOKENS[token].color }}
-    >
-      <span className="text-[1.15em] leading-none font-semibold">{TOKENS[token].glyph}</span>
-    </span>
-  )
-}
-
 function Home() {
   return (
     <>
@@ -98,7 +74,7 @@ function Home() {
           <Separator />
           <div className="flex items-center justify-between py-[1em] text-[1.3em]">
             <span className="flex items-center gap-[0.7em]">
-              <TokenDot token={token} />
+              <TokenIcon symbol={token} className="size-[2.4em]" />
               {name}
             </span>
             <b className="tabular-nums">{amount}</b>

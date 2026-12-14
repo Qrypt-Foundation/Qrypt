@@ -28,7 +28,7 @@ export function BalanceHero({ account, usdc, onSend, onReceive, onActivity, onSw
     <div className={cn("flex flex-col gap-5 rounded-2xl bg-aurora p-5 text-white shadow-lg", className)}>
       <div className="flex items-center justify-between">
         <span className="text-sm text-white/75">Balance</span>
-        <Button variant="ghost" size="xs" className="font-mono text-white/80 hover:bg-white/10 hover:text-white" onClick={copy}>
+        <Button variant="ghost" size="xs" className="font-mono text-white/80 hover:bg-white/10 hover:text-white" aria-label="Copy wallet address" title={account} onClick={copy}>
           {copied ? <CheckIcon data-icon="inline-start" /> : <CopyIcon data-icon="inline-start" />}
           {short(account, 4)}
         </Button>

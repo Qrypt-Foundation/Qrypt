@@ -3,6 +3,11 @@ import { formatEther, formatUnits } from "viem"
 export const usdc = (v: bigint) => `${Number(formatUnits(v, 6)).toLocaleString(undefined, { maximumFractionDigits: 4 })} USDC`
 export const eth = (v: bigint) => `${Number(formatEther(v)).toLocaleString(undefined, { maximumFractionDigits: 6 })} ETH`
 export const short = (hex: string, n = 6) => (hex.length > 2 * n + 2 ? `${hex.slice(0, n + 2)}…${hex.slice(-n)}` : hex)
+/** A stored fee such as "0.000000468718281005 ETH", rounded to three significant digits. */
+export const shortFee = (fee: string) => {
+  const [amount, unit] = fee.split(" ")
+  return `${Number(amount).toLocaleString(undefined, { maximumSignificantDigits: 3 })} ${unit}`
+}
 export const gas = (v: bigint) => `${Number(v).toLocaleString()} gas`
 export const usdcAmount = (v: bigint) =>
   Number(formatUnits(v, 6)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })

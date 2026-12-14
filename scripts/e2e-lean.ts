@@ -227,6 +227,9 @@ async function open(path: string) {
 }
 const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 const click = (p: Page, name: string) => button(p, name).click();
+/** The balance card shows the account in short form whether or not it is activated. */
+const shown = (p: Page) => button(p, "Copy wallet address").innerText();
+const shortForm = (address: string) => address.slice(0, 6) + "…" + address.slice(-4);
 const password = "local-device-password";
 const filePassword = "local-backup-password";
 async function protect(p: Page, action: string) {
@@ -278,7 +281,7 @@ async function pay(p: Page, hold = false) {
   await p.getByLabel("Amount in test ETH").fill("0.01");
   await click(p, "Review payment");
   await click(p, "Sign and send");
-  await p.getByText(hold ? /Payment · pending/ : /Payment · included/).waitFor();
+  await p.getByText(hold ? /Payment · pending/ : "Payment included").waitFor();
 }
 let p: Page | undefined;
 try {
@@ -350,11 +353,10 @@ try {
   await mobileTab(p, "Home");
   await p.getByText("3.75", { exact: true }).first().waitFor();
   await mobileTab(p, "Activity");
-  await p.getByText(/Payment · included/).waitFor();
+  await p.getByText(/^Payment · .* · included/).first().waitFor();
   await p.getByText("Onchain token activity").click();
   await click(p, "Load transfers");
   await p.getByText(/Sent 1.25 USDC to/).waitFor();
-  await p.getByText("Earlier activity on this device").click();
   await p.getByText(/0.01 ETH →/).waitFor();
   assert.equal(nonce, 3n);
   await click(p, "Swap");
@@ -386,7 +388,7 @@ try {
   await click(p, "Prepare new key");
   const rotated = await backup(p);
   await click(p, "Sign and send");
-  await p.getByText(/Rotation · included/).waitFor();
+  await p.getByText("Rotation included").waitFor();
   await more(p, "Under the hood");
   await click(p, "Check app signature");
   await p.getByText(/ERC-1271 proof verified/).waitFor();
@@ -431,7 +433,7 @@ try {
   await button(p, "Recover with passkey").waitFor();
   recovery = currentRecovery;
   await click(p, "Recover with passkey");
-  assert.equal(await button(p, "Copy address").innerText(), address);
+  assert.equal(await shown(p), shortForm(address));
   await more(p, "Under the hood");
   await click(p, "Check app signature");
   await p.getByText(/ERC-1271 proof verified/).waitFor();
@@ -443,7 +445,7 @@ try {
     await restore(p, file);
     if (file === old) await p.getByText(/no longer controls/).waitFor();
     else {
-      assert.equal(await button(p, "Copy address").innerText(), address);
+      assert.equal(await shown(p), shortForm(address));
       await pay(p);
       assert.equal(nonce, 5n);
       delayReceipt = true;
@@ -509,7 +511,7 @@ try {
       await popup.close();
       await p.goto(base + "/wallet.html");
       await restore(p, rotated);
-      assert.equal(await button(p, "Copy address").innerText(), address);
+      assert.equal(await shown(p), shortForm(address));
       await click(p, "Under the hood");
       await click(p, "Check app signature");
       await p.getByText(/ERC-1271 proof verified/).waitFor();
@@ -519,7 +521,7 @@ try {
       await reopened.goto(base + "/popup.html");
       await reopened.locator("#unlock-password").fill(password);
       await click(reopened, "Unlock with password");
-      assert.equal(await button(reopened, "Copy address").innerText(), address);
+      assert.equal(await shown(reopened), shortForm(address));
       await fits(reopened);
       await mobileTab(reopened, "Send");
       await reopened.getByLabel("Recipient").waitFor();

@@ -1,5 +1,6 @@
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
+import { TokenIcon } from "@/components/wallet/token-icon"
 import { assetDecimals, assetKey, assetSymbol, type Asset } from "@/lib/assets"
 import { units } from "@/lib/format"
 
@@ -12,7 +13,7 @@ export function AssetList({ assets, holdings }: { assets: Asset[]; holdings: Rec
         return (
           <Item key={assetKey(a)} variant="muted" size="sm">
             <ItemMedia>
-              <span className="flex size-9 items-center justify-center rounded-full bg-background font-mono text-xs">{assetSymbol(a).slice(0, 2)}</span>
+              <TokenIcon symbol={assetSymbol(a)} className="size-9 bg-background text-sm" />
             </ItemMedia>
             <ItemContent>
               <ItemTitle>{assetSymbol(a)}</ItemTitle>
