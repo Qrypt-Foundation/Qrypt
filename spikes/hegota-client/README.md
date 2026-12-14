@@ -2,7 +2,7 @@
 
 **14 December 2026 · Offline.** This spike runs transactions encoded by Qrypt's [Hegotá codec](../../packages/protocol/src/hegota.ts) through the Ethereum [execution-specs](https://github.com/ethereum/execution-specs/tree/58942c65b3f1e13b4fc513d5a0b0ab22455ae252) reference client, Bogotá fork, commit `58942c65b3f1e13b4fc513d5a0b0ab22455ae252`. The reference client decodes each transaction, checks it statically, evaluates its proofs and executes it against a prestate. Qrypt code builds the bytes and the reference client judges them. Neither side imports the other.
 
-Nothing in this spike broadcasts, opens an RPC connection or reads a secret. Signing uses public test seeds from Qrypt and upstream (`0x11…11` is `LEANSPHINCS_KEY` in `tests/bogota/eip8141_frame_transactions/proof_helpers.py`).
+Nothing in this spike broadcasts or reads a secret. Only `live-probe.ts` opens an RPC connection, and it makes read-only calls. Signing uses public test seeds from Qrypt and upstream (`0x11…11` is `LEANSPHINCS_KEY` in `tests/bogota/eip8141_frame_transactions/proof_helpers.py`).
 
 ## Run
 
@@ -10,11 +10,12 @@ Nothing in this spike broadcasts, opens an RPC connection or reads a secret. Sig
 spikes/hegota-client/run.sh
 ```
 
-The script runs three steps:
+The script runs four steps:
 
 1. `setup.sh` fetches execution-specs at the pinned commit into `~/.cache/qrypt-hegota-client/execution-specs` and runs `uv sync --frozen --python 3.12`. Set `QRYPT_HEGOTA_CACHE` to use another location. The repository stays free of dependencies.
 2. `pnpm exec tsx spikes/hegota-client/build.ts` builds every case with `encodeHegota`, `leanProofFrame` and `hegotaHashes`. Two cases use the [Qrypt signer](../../packages/lean/hegota/README.md) and a key-bound account. The remaining cases use the upstream reference signer (`execution_testing.LeanSphincsKey` from py-lean-pq 0.23.0b3, called through `sign.py`). It writes `fixtures/cases.json`. Signing is deterministic, so rebuilding reproduces the file byte for byte (SHA-256 `9421628cebd6ed16da43b943a7bd6e8361e978a32f45a2f89284e1c427897852`).
 3. `pnpm exec tsx spikes/hegota-client/verify.ts` runs each case through `reference.py`. It checks the verdict, the failing stage and error, that Qrypt's signing hash and transaction hash equal the reference's, and the payment's balance and nonce changes. It writes `evidence/report.json`.
+4. `pnpm exec tsx spikes/hegota-client/account.ts` runs the first-spend account cases. See [Account first spend](#account-first-spend).
 
 ## Check an external transaction
 
@@ -58,6 +59,40 @@ Each run first decodes and hashes all five [upstream hash vectors](../../scripts
 | proof-with-flags (hand-encoded) | Rejected statically: `invalid flags for a proof frame`. Qrypt also rejects it. |
 | nonce-key-present (hand-encoded) | Rejected statically: `nonce keys must be empty`. Qrypt also rejects it. |
 
+## Account first spend
+
+[`account.ts`](account.ts) tests the [Hegotá account](../../packages/protocol/src/hegota-account/README.md). It builds each transaction with `build`, signs it with the Qrypt signer's `signHegota` and runs it through `reference.py --alloc`. The prestate holds the canonical CREATE2 deployer at `0x4e59…956c`, a funded account with no code and a recipient that does not exist yet. The chain ID is the live devnet's, `705632405`. For every transaction the script checks that Qrypt's signing hash, transaction hash and `maxGas` equal the reference's. It writes `evidence/account-report.json` and takes about 20 seconds.
+
+| Case | Reference verdict |
+|---|---|
+| first-spend | Valid. The DEFAULT frame deploys the runtime, VERIFY approves and SENDER pays a fresh recipient 0.001 ETH. The deployed code hash equals `keccak256(runtime)`. The nonce goes from 0 to 2. The sender pays gas used × (7 + 1) plus the value. |
+| first-spend-then-repeat | Valid. A second payment at nonce 2 with `active: true` has three frames. The nonce goes from 2 to 3 and the recipient now holds 0.002 ETH. Gas falls from 699,894 to 385,312. |
+| live-fees | Valid at the live devnet's quoted fees: a max fee per gas of 2 gwei + 7 and a 2-gwei tip. |
+| account-to-account | Valid. Bob's first spend pays Alice's deployed account. Alice's runtime stops for a caller other than the entry point and keeps the value. |
+| predeployed-stale-first-spend | Rejected: `NonceMismatchError`. A third party deployed the runtime first, which sets the account's nonce to 1, so the pending first spend is not charged. |
+| predeployed-rebuilt-active | Valid. Rebuilt from fresh reads with `active: true` and nonce 1. |
+| active-but-undeployed | Rejected: `VERIFY frame failed`. With no code at the address, the protocol default code runs, and it accepts only secp256k1. |
+| wrong-key | Rejected: `VERIFY frame failed`. Bob's valid proof over the same signing hash does not satisfy Alice's account. |
+| altered-value | Rejected: `proof frame claim does not hold` |
+| unsigned-placeholder | Rejected: `proof frame claim does not hold` |
+| replay | The first copy is included and the second is rejected: `NonceMismatchError` |
+| wrong-chain | Rejected: `WrongChainIdError` |
+| fee-underfunded (balance = `maxFee` − 1) | Rejected: `VERIFY frame failed`, because APPROVE refuses payment |
+| value-underfunded (balance = `maxCost` − 1) | Included. The SENDER frame fails and the fee is charged. |
+| no-deployer | Rejected: `VERIFY frame failed`. The DEFAULT frame calls an empty account, so nothing is deployed. |
+
+Measured frame use for the first spend, as execution gas and state gas: proof 21,300 and 0, deploy 15,180 and 120,870, VERIFY 194 and 0, send 3,000 and 183,600.
+
+### Live devnet, read-only
+
+[`live-probe.ts`](live-probe.ts) calls only `eth_chainId`, `eth_getBlockByNumber`, `eth_getCode`, `eth_getBalance`, `eth_getTransactionCount`, `eth_call`, `eth_estimateGas` and `web3_clientVersion`, and refuses any other method. On 15 December 2026 it found the following:
+
+- The RPC endpoint is an eRPC proxy, and the client reported Erigon `3.10.0-dev-d9af3c5e`. The chain ID `705632405` and genesis `0x5007…a758` match `hegotaDevnet0`.
+- The CREATE2 deployer `0x4e59…956c` holds the canonical runtime and has nonce `0x495`.
+- The live RPC does not tell valid transactions from invalid ones, so it cannot judge them. `eth_call` returned `0x` for the signed first spend and for every negative control. `eth_estimateGas` returned `0xd7b26` (exactly `maxGas`) for the valid case from one upstream, and `0x32af0` for every case from another. Frame objects in call arguments use the field names `executionGas` and `stateGas`.
+
+In the last 60 blocks, 2,119 of 2,149 transactions were frame transactions. An ad hoc scan of blocks 1 to 3,024, whose script is not kept in the repository, found 32,346 leanSPHINCS proof frames to `0x…81a3` (the sampled ones budget 21,300) and 1,130 frames targeting the deployer. Nine included transactions deploy their sender before VERIFY in the shape `build` uses: nonce 0, a `0x81a3` proof, a DEFAULT frame to `0x4e59` with a zero salt, then VERIFY, with every frame succeeding. They appear in blocks 715 to 1,816, for example `0x9a91b734…8ed0`. Live lean accounts run the same VERIFY logic as Qrypt's runtime but read the key from slot 0, for example `0xb81e…4c03`.
+
 ## Findings for the codec
 
 - **Qrypt now budgets 21,300 gas for leanSPHINCS proof frames.** The reference client charges 100 for warm access and 21,200 for verification. The suite checks both the old 21,200 budget and the 21,299 boundary fail.
@@ -67,7 +102,7 @@ Each run first decodes and hashes all five [upstream hash vectors](../../scripts
 
 - The reference client is the Python specification, not a production client. No production client for this revision was available to run. The spike covers block-level validity, not mempool admission policy.
 - Each run executes one synthetic block over the harness prestate, as a state test does. It applies no system contracts and validates no header, state root or block-access-list hash.
-- The harness account (`harness_account_code` in `reference.py`) is a 54-byte test contract that runs `HASCLAIM(0x81a3, key, SIG_HASH)` and then `APPROVE(3)`. It is not a reviewed Qrypt Hegotá account template, and none exists yet. Recovery behavior is untested.
+- The harness account (`harness_account_code` in `reference.py`) is a 54-byte test contract that runs `HASCLAIM(0x81a3, key, SIG_HASH)` and then `APPROVE(3)`. It is not Qrypt's account. The account cases use the 79-byte runtime from [`hegota-account`](../../packages/protocol/src/hegota-account/README.md), which nobody has reviewed. It has no recovery.
 - All signing keys are public fixtures. Never fund these accounts.
-- Chain ID 0x8141 is arbitrary. No network or fork window is pinned. Blob transactions, the expiry verifier and secp256k1 proofs are not covered.
+- `build.ts` uses chain ID 0x8141, which is arbitrary. `account.ts` uses devnet-0's 705632405, but the pinned spec and the live fork were not compared. Nothing was broadcast. Blob transactions, the expiry verifier and secp256k1 proofs are not covered.
 - EIP-8141 is a draft. Gas constants and encoding are only valid for commit 58942c65b3.
