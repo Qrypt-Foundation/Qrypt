@@ -85,9 +85,9 @@ export function Builders() {
           <p className="text-lg text-pretty text-muted-foreground">How Qrypt works, in four parts.</p>
         </div>
         <Tabs defaultValue={PANELS[0].id} className="gap-8">
-          <TabsList className="w-full justify-start overflow-x-auto sm:w-fit">
+          <TabsList className="grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:inline-flex sm:w-fit sm:group-data-horizontal/tabs:h-8">
             {PANELS.map((p) => (
-              <TabsTrigger key={p.id} value={p.id} className="px-1 sm:px-3">
+              <TabsTrigger key={p.id} value={p.id} className="h-8 sm:h-[calc(100%-1px)] sm:px-3">
                 {p.label}
               </TabsTrigger>
             ))}
