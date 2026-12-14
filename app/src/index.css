@@ -37,7 +37,7 @@
     }
     @keyframes peek {
         from {
-            transform: translateY(80px);
+            transform: translateY(var(--peek, 80px));
         }
     }
     --color-success: var(--success);

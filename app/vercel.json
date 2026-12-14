@@ -7,23 +7,23 @@
   "rewrites": [
     {
       "source": "/app",
-      "destination": "/index.html"
+      "destination": "/app.html"
     },
     {
       "source": "/connect",
-      "destination": "/index.html"
+      "destination": "/app.html"
     },
     {
       "source": "/dapp",
-      "destination": "/index.html"
+      "destination": "/app.html"
     },
     {
       "source": "/pay",
-      "destination": "/index.html"
+      "destination": "/app.html"
     },
     {
       "source": "/inspect",
-      "destination": "/index.html"
+      "destination": "/app.html"
     }
   ],
   "redirects": [

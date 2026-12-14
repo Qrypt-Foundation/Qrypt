@@ -1,5 +1,5 @@
 import { StrictMode, Suspense, lazy } from "react"
-import { createRoot } from "react-dom/client"
+import { createRoot, hydrateRoot } from "react-dom/client"
 import { MotionConfig } from "motion/react"
 
 import "./index.css"
@@ -20,7 +20,8 @@ const ROUTES: Record<string, React.LazyExoticComponent<React.ComponentType>> = {
 
 const Page = ROUTES[window.location.pathname.replace(/\/+$/, "")]
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!
+const app = (
   <StrictMode>
     <MotionConfig reducedMotion="user">
       {Page ? (
@@ -33,3 +34,7 @@ createRoot(document.getElementById("root")!).render(
     </MotionConfig>
   </StrictMode>
 )
+
+// dist/index.html ships the landing page prerendered; every other route starts from an empty root.
+if (!Page && root.hasChildNodes()) hydrateRoot(root, app)
+else createRoot(root).render(app)

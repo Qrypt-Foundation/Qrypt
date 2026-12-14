@@ -50,7 +50,7 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === origin && request.method() === "GET" && !url.pathname.startsWith("/api/")) {
-      return route.fulfill({ path: "app/dist" + (url.pathname === "/inspect" ? "/index.html" : url.pathname) });
+      return route.fulfill({ path: "app/dist" + (url.pathname === "/inspect" ? "/app.html" : url.pathname) });
     }
     if (url.href === "https://daisugi.fyi/rpc") {
       if (request.method() === "OPTIONS") return route.continue();

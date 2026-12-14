@@ -185,7 +185,7 @@ async function intercept(context: BrowserContext) {
       }
       if ((url.origin === site || url.origin === recoverySite) && !url.pathname.startsWith("/api/")) {
         return await route.fulfill({
-          path: "app/dist" + (["/app", "/connect"].includes(url.pathname) ? "/index.html" : url.pathname),
+          path: "app/dist" + (["/app", "/connect"].includes(url.pathname) ? "/app.html" : url.pathname),
         });
       }
       if (denySponsor && url.origin === site && url.pathname === "/api/sponsor") {
