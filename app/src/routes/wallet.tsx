@@ -1,15 +1,16 @@
-import type { ReactNode } from "react"
 import { DriverDashboard } from "@/components/dashboard/driver-dashboard"
 import { DriverMobile } from "@/components/mobile/driver-mobile"
 import { AssetList } from "@/components/wallet/asset-list"
 import { BalanceHero } from "@/components/wallet/balance-hero"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import type { Section } from "@/lib/wallet/shell"
+import type { AccountMenu, Section } from "@/lib/wallet/shell"
 import type { PaymentRequest } from "@/lib/payment-request"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { formatEther, formatUnits, getAddress, isAddress, parseUnits, type Address } from "viem"
-import { ArrowUpRight, Binary, Check, Copy, Download, ExternalLink, KeyRound, ShieldCheck } from "lucide-react"
-import { Wordmark } from "@/components/brand/logo"
+import { ArrowUpRight, Binary, Check, ChevronsUpDown, Copy, Download, ExternalLink, KeyRound, Lock, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react"
+import { LogoMark, Wordmark } from "@/components/brand/logo"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { AccountAvatar, AccountSwitcher } from "@/components/wallet/account-switcher"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -52,37 +53,42 @@ export default function WalletPage() {
 function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWallet>>) {
   const { vault, network } = driver
   const saved = slots()
-  const switcher = (
-    <nav aria-label="Wallet accounts" className="flex flex-wrap items-center justify-center gap-3 text-sm">
-      {saved.map((n) =>
-        n === number ? (
-          <strong key={n}>Account {n}</strong>
-        ) : (
-          <a key={n} href={home + "?account=" + n} onClick={() => void vault.lock()} className="underline">
-            Account {n}
-          </a>
-        )
-      )}
-      {saved.includes(number) && (
-        <a className="underline" href={home + "?account=" + (saved[saved.length - 1] + 1)} onClick={() => void vault.lock()}>
-          Add account
-        </a>
-      )}
-      {toolbar && <a className="underline" href={home + location.search}>Open full wallet</a>}
-      <a href={legacy} className="text-muted-foreground underline" onClick={() => void vault.lock()}>
-        Falcon demo
-      </a>
-    </nav>
-  )
+  const accounts: AccountMenu = {
+    current: number,
+    saved,
+    accountHref: (n) => home + "?account=" + n,
+    addHref: saved.includes(number) ? home + "?account=" + (saved[saved.length - 1] + 1) : undefined,
+    fullWalletHref: toolbar ? home + location.search : undefined,
+    falconHref: legacy,
+    leave: () => void vault.lock(),
+  }
   const state = useVaultState(vault)
   useKeepAlive(vault, state === "unlocked")
   const [recovering, setRecovering] = useState(false)
   const [failure, setFailure] = useState("")
   const [restore, setRestore] = useState(false)
   if (!state) return null
-  if (state === "locked") return <UnlockScreen vault={vault} alternative={switcher} />
+  if (state === "locked")
+    return (
+      <UnlockScreen
+        vault={vault}
+        alternative={
+          <AccountSwitcher
+            menu={accounts}
+            align="center"
+            trigger={
+              <Button variant="ghost" className="self-center">
+                <AccountAvatar n={number} />
+                Account {number}
+                <ChevronsUpDown data-icon="inline-end" />
+              </Button>
+            }
+          />
+        }
+      />
+    )
 
-  if (state === "unlocked") return <Balance driver={driver} accounts={switcher} />
+  if (state === "unlocked") return <Balance driver={driver} accounts={accounts} />
   return (
     <main className="min-h-svh bg-lattice px-4 py-6 text-foreground">
       <div className="mx-auto flex max-w-lg flex-col gap-5">
@@ -155,7 +161,25 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
             await driver.restore(file, password, protection)
           }}
         />
-        {switcher}
+        {saved.length ? (
+          <AccountSwitcher
+            menu={accounts}
+            align="center"
+            trigger={
+              <Button variant="ghost" className="self-center">
+                Switch account
+                <ChevronsUpDown data-icon="inline-end" />
+              </Button>
+            }
+          />
+        ) : (
+          <p className="text-center text-sm text-muted-foreground">
+            Just looking?{" "}
+            <a className="underline underline-offset-4 hover:text-foreground" href={legacy}>
+              Try the Falcon demo
+            </a>
+          </p>
+        )}
       </div>
     </main>
   )
@@ -176,7 +200,7 @@ function sectionFromHash(): Section {
       return "portfolio"
   }
 }
-function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNode }) {
+function Balance({ driver, accounts }: { driver: WalletDriver; accounts: AccountMenu }) {
   const phone = useMediaQuery("(max-width: 767px)")
   const { network } = driver
   const [transfers, setTransfers] = useState<Awaited<ReturnType<View["transfers"]>>>()
@@ -212,6 +236,12 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
       if (request === last.current) setNetworkError(message(e))
     }
   }, [driver])
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (view) return
+    const timer = setTimeout(() => setSlow(true), 8000)
+    return () => clearTimeout(timer)
+  }, [view])
   useEffect(() => {
     const timer = setTimeout(() => void refresh(), 0)
     const id = setInterval(() => void refresh(), 12000)
@@ -287,36 +317,75 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
     change(dest)
   }
   const lock = () => void driver.vault.lock()
+  if (!view && !networkError)
+    return (
+      <main className="grid min-h-svh place-items-center bg-background p-6 text-foreground">
+        <div
+          role="status"
+          className="flex flex-col items-center gap-4 text-sm text-muted-foreground motion-safe:animate-rise"
+          style={{ animationDelay: "300ms" }}
+        >
+          <LogoMark className="size-10 text-foreground" />
+          <span className="flex items-center gap-2">
+            <Spinner />
+            {slow ? "Still connecting to " + driver.network.label + "…" : "Loading your wallet…"}
+          </span>
+          {slow && (
+            <Button variant="outline" size="sm" onClick={() => void refresh()}>
+              Try again
+            </Button>
+          )}
+        </div>
+      </main>
+    )
   if (!view)
     return (
-      <Card className="mx-auto mt-8 max-w-lg">
-        <CardContent className="grid gap-3">
-          {networkError || "Checking the network and your signing key…"}
-          <Button variant="outline" onClick={() => void refresh()}>
-            Refresh
+      <main className="grid min-h-svh place-items-center bg-background p-6 text-foreground">
+        <div className="flex w-full max-w-md flex-col gap-4">
+          <Alert variant="destructive">
+            <TriangleAlert />
+            <AlertTitle>Couldn't load your wallet</AlertTitle>
+            <AlertDescription className="break-words">{networkError}</AlertDescription>
+          </Alert>
+          <Button onClick={() => void refresh()}>
+            <RefreshCw data-icon="inline-start" />
+            Try again
           </Button>
-          {local && networkError && (
-            <>
-              <p>Save the key on this device. Its onchain status is unconfirmed. Keep any newer backup too.</p>
-              <Backup
-                driver={driver}
-                target={local}
-                pending={false}
-                busy={busy}
-                run={run}
-                onVerified={() => setNote("Local backup verified.")}
-              />
-              {error && <p role="alert">{error}</p>}
-              {note && <p role="status">{note}</p>}
-            </>
+          {local && (
+            <Card>
+              <CardContent className="grid gap-3 text-sm">
+                <p>Save the key on this device. Its onchain status is unconfirmed. Keep any newer backup too.</p>
+                <Backup
+                  driver={driver}
+                  target={local}
+                  pending={false}
+                  busy={busy}
+                  run={run}
+                  onVerified={() => setNote("Local backup verified.")}
+                />
+                {error && <p role="alert">{error}</p>}
+                {note && <p role="status">{note}</p>}
+              </CardContent>
+            </Card>
           )}
-
-          <Button variant="outline" onClick={lock}>
-            Lock wallet
-          </Button>
-          {accounts}
-        </CardContent>
-      </Card>
+          <div className="flex items-center justify-between gap-2">
+            <AccountSwitcher
+              menu={accounts}
+              trigger={
+                <Button variant="ghost" size="sm">
+                  <AccountAvatar n={accounts.current} />
+                  Account {accounts.current}
+                  <ChevronsUpDown data-icon="inline-end" />
+                </Button>
+              }
+            />
+            <Button variant="ghost" size="sm" onClick={lock}>
+              <Lock data-icon="inline-start" />
+              Lock wallet
+            </Button>
+          </div>
+        </div>
+      </main>
     )
   const { account, state, attempt, holdings } = view
   const selected = holdings.find((t) => t.address === currency)
@@ -789,14 +858,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: ReactNo
         lock={lock}
         refresh={() => void refresh()}
         busy={busy}
-        accounts={
-          <Card>
-            <CardHeader>
-              <CardTitle>Wallet accounts</CardTitle>
-            </CardHeader>
-            <CardContent>{accounts}</CardContent>
-          </Card>
-        }
+        accounts={accounts}
         portfolio={portfolio}
         actions={actions}
         status={status}

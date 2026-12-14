@@ -7,6 +7,7 @@ import {
   HistoryIcon,
   HouseIcon,
   KeyRoundIcon,
+  ChevronDownIcon,
   LockIcon,
   RefreshCwIcon,
   ScanLineIcon,
@@ -20,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
+import { AccountAvatar, AccountSwitcher } from "@/components/wallet/account-switcher"
 import { short } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { DriverShellProps, Section } from "@/lib/wallet/shell"
@@ -126,7 +128,6 @@ export function DriverMobile({
       <div className="flex flex-col gap-6">
         {portfolio}
         <Separator />
-        {accounts}
         <Button variant="ghost" className="self-center rounded-full" onClick={() => navigate("hood")}>
           <CpuIcon data-icon="inline-start" />
           Under the hood
@@ -138,7 +139,6 @@ export function DriverMobile({
   else
     body = (
       <div className="flex flex-col gap-6">
-        {accounts}
         <ItemGroup className="gap-2">
           {MORE.map(({ section: target, title, description, icon: Icon }) => (
             <Item key={target} variant="outline" render={<button type="button" onClick={() => navigate(target)} />}>
@@ -177,7 +177,22 @@ export function DriverMobile({
             <LogoMark className="size-6" />
           )}
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base font-semibold">{scanning ? "Scan to pay" : TITLES[section]}</h1>
+            <h1 className="truncate text-base font-semibold">
+              {scanning || section !== "portfolio" ? (
+                scanning ? "Scan to pay" : TITLES[section]
+              ) : (
+                <AccountSwitcher
+                  menu={accounts}
+                  trigger={
+                    <button type="button" className="flex max-w-full items-center gap-1.5 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                      <AccountAvatar n={accounts.current} />
+                      <span className="truncate">Account {accounts.current}</span>
+                      <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
+                    </button>
+                  }
+                />
+              )}
+            </h1>
             <button
               type="button"
               className="w-fit truncate text-left font-mono text-xs text-muted-foreground hover:text-foreground"

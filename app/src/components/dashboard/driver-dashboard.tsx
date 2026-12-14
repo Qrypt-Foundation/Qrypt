@@ -5,6 +5,7 @@ import {
   CpuIcon,
   DownloadIcon,
   KeyRoundIcon,
+  ChevronsUpDownIcon,
   LockIcon,
   PinIcon,
   PinOffIcon,
@@ -22,6 +23,7 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Toggle } from "@/components/ui/toggle"
+import { AccountAvatar, AccountSwitcher } from "@/components/wallet/account-switcher"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { short, units } from "@/lib/format"
 import { BRAND } from "@/lib/site"
@@ -92,12 +94,7 @@ export function DriverDashboard({
     switch (section) {
       case "portfolio":
         return (
-          <div className="grid items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="flex min-w-0 flex-col gap-6">{portfolio}</div>
-            <aside aria-label="Accounts" className="flex min-w-0 flex-col gap-6">
-              {accounts}
-            </aside>
-          </div>
+          <div className="flex max-w-3xl min-w-0 flex-col gap-6">{portfolio}</div>
         )
       case "send":
       case "swap":
@@ -110,10 +107,7 @@ export function DriverDashboard({
         return <div className="rounded-2xl border bg-lattice p-6">{inspector}</div>
       case "settings":
         return (
-          <div className="grid items-start gap-6 @3xl:grid-cols-2">
-            <div className="flex min-w-0 flex-col gap-6">{accounts}</div>
-            <div className="flex min-w-0 flex-col gap-6">{settings}</div>
-          </div>
+          <div className="flex max-w-3xl min-w-0 flex-col gap-6">{settings}</div>
         )
     }
   })()
@@ -129,23 +123,36 @@ export function DriverDashboard({
           </Badge>
         </div>
 
-        <div className="flex flex-col gap-1 rounded-xl bg-muted p-3">
-          <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            Account
-            {view.state.active ? (
-              <Badge variant="success">
-                <ShieldCheckIcon data-icon="inline-start" />
-                active
-              </Badge>
-            ) : (
-              <Badge variant="outline">not activated</Badge>
-            )}
-          </span>
-          <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
-          <span className="text-sm tabular-nums">
-            {lead && lead.balance !== null ? `${units(lead.balance, lead.decimals)} ${lead.symbol}` : "…"}
-          </span>
-        </div>
+        <AccountSwitcher
+          menu={accounts}
+          trigger={
+            <button
+              type="button"
+              aria-label={"Account " + accounts.current + ", switch account"}
+              className="flex flex-col gap-1 rounded-xl bg-muted p-3 text-left outline-none hover:bg-muted/70 focus-visible:ring-[3px] focus-visible:ring-ring/50 data-popup-open:bg-muted/70"
+            >
+              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <AccountAvatar n={accounts.current} />
+                  Account {accounts.current}
+                  <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
+                </span>
+                {view.state.active ? (
+                  <Badge variant="success">
+                    <ShieldCheckIcon data-icon="inline-start" />
+                    active
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">not activated</Badge>
+                )}
+              </span>
+              <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
+              <span className="text-sm tabular-nums">
+                {lead && lead.balance !== null ? `${units(lead.balance, lead.decimals)} ${lead.symbol}` : "…"}
+              </span>
+            </button>
+          }
+        />
 
         <nav aria-label="Wallet" className="flex flex-col gap-1">
           <NavList busy={busy} items={WALLET_NAV} section={section} go={go} />

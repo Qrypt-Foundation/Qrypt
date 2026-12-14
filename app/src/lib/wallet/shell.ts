@@ -3,6 +3,20 @@ import type { View, WalletDriver } from "./driver"
 
 export type Section = "portfolio" | "send" | "swap" | "activity" | "settings" | "hood" | "backup" | "rotate"
 
+/** Every way to leave the open account: the other saved accounts, a new one, the full-page wallet and the Falcon demo. */
+export type AccountMenu = {
+  current: number
+  saved: readonly number[]
+  accountHref: (n: number) => string
+  /** Set only when the open account is saved, so a new slot follows the last one. */
+  addHref?: string
+  /** The toolbar popup links to the full-page wallet. */
+  fullWalletHref?: string
+  falconHref: string
+  /** Switching accounts locks the open one first. */
+  leave: () => void
+}
+
 export interface DriverShellProps {
   view: View
   driver: WalletDriver
@@ -11,7 +25,7 @@ export interface DriverShellProps {
   lock: () => void
   refresh: () => void
   busy: boolean
-  accounts: ReactNode
+  accounts: AccountMenu
   portfolio: ReactNode
   actions: ReactNode
   activity: ReactNode

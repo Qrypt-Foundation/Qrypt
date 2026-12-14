@@ -298,10 +298,12 @@ try {
   const old = await backup(p);
   await p.getByText("Open Daisugi faucet").waitFor();
   await mobileTab(p, "Home");
-  await p.getByRole("link", { name: "Add account" }).click();
+  await click(p, "Account 1");
+  await p.getByRole("menuitem", { name: "Add account" }).click();
   await protect(p, "Create");
   assert.notEqual(await button(p, "Copy address").innerText(), address);
-  await p.getByRole("link", { name: "Account 1" }).click();
+  await click(p, "Account 2");
+  await p.getByRole("menuitem", { name: "Account 1" }).click();
   await p.locator("#unlock-password").waitFor();
   await p.goto(site + "/app?network=hegota");
   await p.getByText(/Unsupported account or network/).waitFor();
