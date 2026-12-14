@@ -1,8 +1,10 @@
 # Qrypt research index
 
-**13 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
+**14 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
 
 ## Current direction
+
+**[Phase 3 · Developer demo](phase-3.md).** Inspect Daisugi receipts, replay the same-address key switch and examine a Qrypt-signed Hegotá payment executed by the reference client.
 
 **[Phase 3 · Hegotá envelope](hegota-envelope.md).** Five upstream hash vectors pass offline. On Daisugi, the [expired swap](atomic-rollback.md) restored both allowances and the [sponsored transfer](lean-sponsorship.md) left wallet ETH unchanged.
 
@@ -43,6 +45,7 @@ Each report links its primary evidence next to the relevant claim. The table ide
 | [23 · Atomic swap rollback](atomic-rollback.md) | Do approvals survive an expired router call? | [State checks](../../scripts/verify-lean-execution.ts), block 180370. |
 | [24 · USDC sponsorship](lean-sponsorship.md) | Who pays for a sponsored lean payment? | [Public fee and transfer checks](../../scripts/verify-lean-execution.ts), block 180372. |
 | [25 · Hegotá envelope](hegota-envelope.md) | Can the two transaction revisions be distinguished and hashed independently? | [Five pinned Ethereum vectors](../../scripts/fixtures/hegota-hashes-58942c65b3.json), offline. |
+| [26 · Signatures and execution](phase-3.md) | Can a Qrypt-signed proof execute, and how does a wallet switch algorithms? | [Reference report](../../spikes/hegota-client/evidence/report.json), [account tests](../../scripts/check-agile.ts), [inspector](../../scripts/e2e-inspector.ts). Offline execution and public receipt reads. |
 | [18 · Ethereum upgrade compatibility](ethereum-upgrades.md) | Which changes require a new wallet implementation? | [Ethereum test release](https://github.com/ethereum/execution-specs/releases/tag/tests-hegota-devnet%40v0.1.0) and [offline tests](../../scripts/check-profiles.ts). |
 | [17 · Web wallet integration](wallet-integration.md) | Can the wallet operate without Qrypt services? | [Browser test](../../scripts/e2e-lean.ts) with simulated RPC, [network checks](../../app/src/lib/lean/network.ts) and read-only Daisugi block 179254. |
 | [16 · WASM signing latency](lean-performance.md) | Can signing beat 200 ms? | [Chromium benchmark](../../spikes/first-payment/wasm/README.md) and [wallet equivalence test](../../spikes/first-payment/wasm/test/account.ts). Desktop only. |

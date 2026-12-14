@@ -12,6 +12,8 @@ Qrypt was called Q-Pay, then Eyrie, while we built it, so the `@qpay/*` packages
 
 Run `pnpm app` and open [the local wallet](http://localhost:5180/app). Create a Daisugi account, verify an encrypted backup and fund it from the public faucet before the first payment. This profile pays fees in test ETH. Run `pnpm test:lean` for the isolated browser test. Run `pnpm test:lean:receipts` to independently verify [public Daisugi payments and swaps](docs/research/phase-2-live.md) without a wallet. See [integration notes and limitations](docs/research/wallet-integration.md) for the evidence and remaining live checks.
 
+Open [the frame inspector](http://localhost:5180/inspect) to compare public Daisugi receipts, decode Hegotá proof frames and replay a same-address leanSPHINCS to Falcon-512 switch with test keys. See [the Phase 3 guide](docs/research/phase-3.md) for commands and limitations. The switch is an offline demo for a new account template. Existing wallets retain their signing scheme.
+
 Run `pnpm test:lean:execution` to verify [approval rollback](docs/research/atomic-rollback.md) and [USDC sponsorship](docs/research/lean-sponsorship.md) using public Daisugi history. Run `pnpm test:profiles` for [offline Hegotá compatibility](docs/research/hegota-envelope.md).
 
 ## Falcon demo and public transaction evidence
