@@ -262,7 +262,7 @@ async function main() {
 
       const popup = await ext.newPage();
       await popup.setViewportSize({ width: 380, height: 600 });
-      await popup.goto(`chrome-extension://${id}/popup.html`);
+      await popup.goto(`chrome-extension://${id}/popup.html?profile=falcon`);
       await popup.getByText("Assets").waitFor({ timeout: 30_000 });
       await sleep(1500);
       await record("6a-popup", popup, async (clip) => {

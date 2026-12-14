@@ -16,6 +16,7 @@ import { assetKey } from "@/lib/assets"
 import { AssetList } from "@/components/wallet/asset-list"
 import { BalanceHero } from "@/components/wallet/balance-hero"
 import { VaultGate } from "./components/vault-gate"
+import { LeanPopup, POPUP } from "./lean-popup"
 import { mount, openFullscreen, openOnboarding } from "./mount"
 import { lock } from "./vault"
 
@@ -187,7 +188,22 @@ function SettingsScreen() {
   )
 }
 
-void mount(<div className="flex h-full flex-col">
-  <Button className="m-2 shrink-0" onClick={()=>void chrome.tabs.create({url:chrome.runtime.getURL("wallet.html")})}>Open leanSPHINCS wallet</Button>
-  <div className="min-h-0 flex-1 overflow-auto"><VaultGate><Popup /></VaultGate></div>
-</div>)
+const falcon = new URLSearchParams(location.search).get("profile") === "falcon"
+
+void mount(
+  falcon ? (
+    <div className="flex h-full flex-col">
+      <Button variant="ghost" size="sm" className="m-2 shrink-0 self-start" nativeButton={false} render={<a href={POPUP} />}>
+        <ArrowLeftIcon data-icon="inline-start" />
+        leanSPHINCS wallet
+      </Button>
+      <div className="min-h-0 flex-1 overflow-auto">
+        <VaultGate>
+          <Popup />
+        </VaultGate>
+      </div>
+    </div>
+  ) : (
+    <LeanPopup />
+  ),
+)

@@ -56,7 +56,7 @@ async function main() {
 
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 360, height: 600 });
-    await popup.goto(extensionUrl(id, "popup.html"));
+    await popup.goto(extensionUrl(id, "popup.html?profile=falcon"));
     await popup.getByText("Assets").waitFor({ timeout: 30_000 });
     await popup.waitForTimeout(3000);
     if (process.env.QRYPT_SHOTS) await popup.screenshot({ path: `${process.env.QRYPT_SHOTS}/popup.png` });
@@ -138,7 +138,7 @@ async function main() {
       step(`imported the backup in a fresh browser: same account ${imported}`);
       const popup2 = await second.context.newPage();
       await popup2.setViewportSize({ width: 360, height: 600 });
-      await popup2.goto(extensionUrl(second.id, "popup.html"));
+      await popup2.goto(extensionUrl(second.id, "popup.html?profile=falcon"));
       await popup2.getByRole("button", { name: "Send", exact: true }).click({ timeout: 30_000 });
       await popup2.locator("#amount").fill("1");
       await popup2.getByRole("button", { name: "Review USDC payment" }).click();
