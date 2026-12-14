@@ -6,10 +6,11 @@
  * secrets from SHAKE256, a 36-byte public key and message, and a 5,646-byte signature.
  *
  * Each function names the Spec.lean definition it transcribes. TEST SIGNER: no constant-time guarantees, no
- * signature counting, no key storage. Node only, because SHAKE256 comes from node:crypto.
+ * signature counting, no key storage. Runs in Node and in browsers or Web Workers: SHAKE256 comes from ./shake.ts and
+ * Keccak-256 from viem, with no Node built-ins.
  */
-import { createHash } from "node:crypto";
 import { concatBytes, equalBytes, keccak } from "../bytes.ts";
+import { shake256 } from "./shake.ts";
 
 // Parameters
 export const N = 18;
@@ -45,9 +46,6 @@ const CHAIN = 0, WOTS_PK = 1, TREE = 2, FORS_TREE = 3, FORS_ROOTS = 4, WOTS_PRF 
 const ENCODING = 7, SURROGATE = 8, KEYS = 9;
 
 // Hashes
-const shake256 = (data: Uint8Array, length: number) =>
-  new Uint8Array(createHash("shake256", { outputLength: length }).update(data).digest());
-
 const be4 = (x: number) => {
   const b = new Uint8Array(4);
   new DataView(b.buffer).setUint32(0, x);
@@ -178,11 +176,13 @@ class Hashes {
   }
 }
 
+const toBig = (x: Uint8Array) => x.reduce((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
+
 /** digest: FIPS 205's H_msg. The 28-bit hypertree index (bottom layer lowest) and the K FORS indices. */
 function digest(R: Uint8Array, P: Uint8Array, root: Uint8Array, m: Uint8Array) {
   const d = keccak(concatBytes(R, P, root, FRAME, m));
   const index = (((d[20] << 16) | (d[21] << 8) | d[22]) % 2 ** 23) * 2 ** 5 + (d[23] % 2 ** 5);
-  const bits = BigInt("0x" + Buffer.from(d.subarray(0, 20)).toString("hex"));
+  const bits = toBig(d.subarray(0, 20));
   const indices = Array.from({ length: K }, (_, c) => Number((bits >> BigInt(160 - A * (c + 1))) & BigInt(2 ** A - 1)));
   return { index, indices };
 }
@@ -199,7 +199,6 @@ const beN = (x: bigint) => {
   for (let i = N - 1; i >= 0; i--, x >>= 8n) out[i] = Number(x & 0xffn);
   return out;
 };
-const toBig = (x: Uint8Array) => BigInt("0x" + Buffer.from(x).toString("hex"));
 
 function checkLen(name: string, b: Uint8Array, n: number) {
   if (!(b instanceof Uint8Array) || b.length !== n) throw RangeError(`${name} must be ${n} bytes`);

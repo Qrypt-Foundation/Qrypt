@@ -1,5 +1,7 @@
 /** node_modules/.bin/tsx --test packages/lean/hegota/test.ts */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bytesToHex, concat, hexToBytes, keccak256, sha256, toHex, type Hex } from "viem";
@@ -21,6 +23,7 @@ import {
   verify,
   verifyHegota,
 } from "./protocol.ts";
+import { shake256 } from "./shake.ts";
 
 const vectors: { name: string; publicKey: Hex; message: Hex; signature: Hex; valid: boolean }[] = JSON.parse(
   readFileSync(new URL("./fixtures/leansphincs-vectors-58942c65b3.json", import.meta.url), "utf8"),
@@ -189,4 +192,56 @@ test("signing preserves the requested verifier gas budget", () => {
   assert.equal(signed.frames[0].execution, 30_000n);
   assert.equal(hegotaHashes(signed).sigHash, hegotaHashes(unsigned).sigHash);
   assert.deepEqual(verifyHegota(signed), [true]);
+});
+
+test("shake256 matches FIPS 202 and node:crypto across block boundaries", () => {
+  assert.equal(bytesToHex(shake256(new Uint8Array(0), 32)), "0x46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f");
+  const node = (data: Uint8Array, length: number) => createHash("shake256", { outputLength: length }).update(data).digest("hex");
+  // Rate 136: inputs and outputs on either side of one, two and three blocks, and the scheme's own lengths.
+  const inputs = [0, 1, 54, 135, 136, 137, 271, 272, 273, 408, 409];
+  const outputs = [0, 1, 18, 50, 135, 136, 137, 272, 324, 648, 18 * 1024];
+  for (const n of inputs) {
+    const data = Uint8Array.from({ length: n }, (_, i) => (i * 167 + n) & 255);
+    for (const length of outputs) assert.equal(bytesToHex(shake256(data, length)).slice(2), node(data, length), `${n} -> ${length}`);
+  }
+});
+
+test("signer and verifier import graph uses no Node built-ins", () => {
+  // Every module a Web Worker would load through protocol.ts: relative imports and viem only.
+  const seen = new Set<string>();
+  const visit = (url: URL) => {
+    if (seen.has(url.href)) return;
+    seen.add(url.href);
+    const code = readFileSync(url, "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    assert.doesNotMatch(code, /\b(Buffer|require|process|__dirname)\b/, url.pathname);
+    for (const [, spec] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']/g)) {
+      if (!spec.startsWith(".")) {
+        assert.equal(spec, "viem", `${url.pathname} imports ${spec}`);
+        continue;
+      }
+      const next = new URL(spec, url);
+      visit(next.pathname.endsWith(".ts") ? next : new URL(`${spec}.ts`, url));
+    }
+  };
+  visit(new URL("./protocol.ts", import.meta.url));
+  assert.ok([...seen].some((href) => href.endsWith("/hegota/shake.ts")));
+  assert.ok([...seen].some((href) => href.endsWith("/lean/bytes.ts")));
+});
+
+test("signs and verifies with Buffer and require removed, byte for byte", () => {
+  const out = execFileSync(process.execPath, ["--import", "tsx", new URL("./browser-check.ts", import.meta.url).pathname], {
+    cwd: new URL("../../../", import.meta.url),
+    encoding: "utf8",
+  });
+  assert.deepEqual(JSON.parse(out), {
+    bufferGone: true,
+    shakeEmpty: "0x46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f",
+    zeroPk: "0xbfa620a555fbb192a36d609f2004d659b720b63e4d20df2634c6115701c4ffffa4897b29",
+    zeroSig: "0xa61a5f1fdda4fc69f35813d147cda0ea1932b590c9fdbb6f4351c53e0d4da87b",
+    zeroVerifies: true,
+    fixturePk: stored.publicKey,
+    fixtureSig: stored.signature,
+    storedVerifies: true,
+    protocolVerifies: true,
+  });
 });

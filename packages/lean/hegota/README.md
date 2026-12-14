@@ -1,6 +1,6 @@
 # Hegotá leanSPHINCS: offline signer and verifier
 
-This folder holds a TypeScript leanSPHINCS signer and verifier for the Hegotá `LEANSPHINCS_VERIFIER` proof frame. It matches the verifier in Ethereum execution-specs at commit [`58942c65b3f1e13b4fc513d5a0b0ab22455ae252`](https://github.com/ethereum/execution-specs/blob/58942c65b3f1e13b4fc513d5a0b0ab22455ae252/src/ethereum/forks/bogota/vm/protocol_verifiers/leansphincs.py). It runs offline only. It has no RPC, no key storage and no transaction submission, and the wallet does not use it.
+This folder holds a TypeScript leanSPHINCS signer and verifier for the Hegotá `LEANSPHINCS_VERIFIER` proof frame. It matches the verifier in Ethereum execution-specs at commit [`58942c65b3f1e13b4fc513d5a0b0ab22455ae252`](https://github.com/ethereum/execution-specs/blob/58942c65b3f1e13b4fc513d5a0b0ab22455ae252/src/ethereum/forks/bogota/vm/protocol_verifiers/leansphincs.py). It runs offline only, in Node and in a browser or Web Worker. It has no RPC, no key storage and no transaction submission. The production wallet does not use it; the browser support exists for a test-only wallet worker.
 
 The parameter set differs from the Daisugi signer in [`../leansphincs.ts`](../leansphincs.ts). A Daisugi key or signature does not work here, and a key or signature from this folder does not work on Daisugi.
 
@@ -62,7 +62,8 @@ A claim with an explicit nonzero message is signed with `signDigest(signer, mess
 | `placeholderFrame(signer)`, `signHegota(tx, signer)` | `protocol.ts` | Fills every canonical-digest proof frame for this key. Throws if the transaction has no such frame. |
 | `verifyHegota(tx)` | `protocol.ts` | Returns one boolean per proof claim. A claim to any other verifier is `false`. |
 | `LEANSPHINCS_VERIFIER`, `PROOF_LEN` | `protocol.ts` | `0x…81a3` (a provisional devnet address) and 5,682. |
-| `buildFixture()`, `FIXTURE_SEED` | `fixture.ts` | The deterministic public fixture. |
+| `buildFixture()`, `FIXTURE_SEED` | `fixture.ts` | The deterministic public fixture. Node only (`node:fs`). |
+| `shake256(data, length)` | `shake.ts` | One-shot SHAKE256 (FIPS 202) in plain TypeScript. Used for secret derivation. |
 
 `protocol.ts` re-exports everything in `scheme.ts`.
 
@@ -79,5 +80,8 @@ A claim with an explicit nonzero message is signed with `signDigest(signer, mess
 
 - This is a test signer. It gives no constant-time guarantee and does not count signatures. The caller must stay under the profile limit: 340,000 signatures for `standard`. Key generation takes about 2 s, and each signature about 0.3 s.
 - The `automated` profile (b = 18) is implemented but has not been tested. Its key generation builds 2^18 top leaves, about 256 times the work of `standard`.
-- The code runs on Node only, because SHAKE256 comes from `node:crypto`. Keccak-256 comes from viem, as in `../bytes.ts`.
+- `scheme.ts`, `protocol.ts` and `shake.ts` use no Node built-ins: SHAKE256 comes from `shake.ts` and Keccak-256 from viem, as in `../bytes.ts`. Their import graph is `viem` plus relative files, so a bundler can load `protocol.ts` into a Web Worker. `fixture.ts`, `test.ts` and `browser-check.ts` are Node only.
+- `shake.ts` is a one-shot sponge for test use. It is not constant time, does not stream, and does not wipe its state. It runs slower than `node:crypto`'s native SHAKE256, but secret derivation is a small share of the work next to viem's Keccak-256. The timings above still hold with it (measured in Node 24).
+- `LeanSphincs` keeps the seed and its derived secrets in memory for the object's lifetime, with no way to wipe them. A worker that uses it should be short-lived. The signer is synchronous: key generation blocks the worker's thread for about 2 s, so run it off the main thread.
+- Three tests guard browser support. One checks `shake256` against a FIPS 202 vector and against `node:crypto` across block boundaries. One walks the import graph from `protocol.ts` and fails on any import other than `viem` or a relative file, or any use of `Buffer`, `require`, `process` or `__dirname`. One runs `browser-check.ts` in a child process that deletes `Buffer`, `require`, `global` and `setImmediate` before any key generation, signing or verification. It then compares the seed-`0^32` public key and signature hash and the full fixture signature, byte for byte. The tsx loader needs `Buffer` to load modules, so that process removes the globals after loading, not before. This is a Node stand-in, not a run in a real browser.
 - The code follows the draft EIP-8141 as written at execution-specs `58942c65b3`. The verifier address `0x81a3` is provisional. Gas, admission rules and fork activation are out of scope.
