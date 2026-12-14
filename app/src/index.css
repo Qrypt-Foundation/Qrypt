@@ -2,18 +2,44 @@
 @source "./";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@fontsource-variable/onest";
 @import "@fontsource-variable/geist-mono";
-@import "@fontsource/instrument-serif/400.css";
-@import "@fontsource/instrument-serif/400-italic.css";
 
 @custom-variant dark (&:is(.dark *));
 
+/* The landing page pins its walkthrough only on wide screens that allow motion, and only once JS has set html.js. */
+@custom-variant pinned {
+    @media (min-width: 64rem) and (prefers-reduced-motion: no-preference) {
+        html.js & {
+            @slot;
+        }
+    }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: 'Onest Variable', sans-serif;
     --font-mono: 'Geist Mono Variable', ui-monospace, monospace;
-    --font-serif: 'Instrument Serif', Georgia, serif;
+    --animate-gather: gather 1000ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+    --animate-rise: rise 600ms cubic-bezier(0.215, 0.61, 0.355, 1) both;
+    --animate-peek: peek 800ms cubic-bezier(0.215, 0.61, 0.355, 1) 900ms both;
+    @keyframes gather {
+        from {
+            opacity: 0.25;
+            transform: translate(var(--dx), var(--dy));
+        }
+    }
+    @keyframes rise {
+        from {
+            opacity: 0;
+            transform: translateY(14px);
+        }
+    }
+    @keyframes peek {
+        from {
+            transform: translateY(80px);
+        }
+    }
     --color-success: var(--success);
     --color-success-foreground: var(--success-foreground);
     --color-sidebar-ring: var(--sidebar-ring);
@@ -135,6 +161,20 @@
     background-image:
         radial-gradient(120% 140% at 0% 0%, oklch(0.45 0.12 150 / 0.85), transparent 60%),
         radial-gradient(120% 140% at 100% 100%, oklch(0.4 0.14 285 / 0.85), transparent 60%);
+}
+
+/* The landing phone: --handoff runs 0 (peeking at the bottom of the hero) to 1 (right of centre in the walkthrough). */
+@utility phone-handoff {
+    transform: translate3d(
+        calc(var(--handoff) * min(14vw, 200px)),
+        calc((1 - var(--handoff)) * (50svh + var(--ph) / 2 - var(--peek, 80px))),
+        0
+    );
+}
+
+@utility hero-handoff {
+    opacity: max(0, calc(1 - var(--handoff) * 2.4));
+    transform: translateY(calc(var(--handoff) * -56px));
 }
 
 @utility bg-lattice {
