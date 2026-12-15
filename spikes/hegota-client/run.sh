@@ -6,3 +6,4 @@ spikes/hegota-client/setup.sh
 pnpm exec tsx spikes/hegota-client/build.ts
 pnpm exec tsx spikes/hegota-client/verify.ts
 pnpm exec tsx spikes/hegota-client/account.ts
+pnpm exec tsx spikes/hegota-client/account-v2.ts

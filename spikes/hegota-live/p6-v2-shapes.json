@@ -1,0 +1,90 @@
+{
+ "account": "0x9140ef31582ba65b2e5ea53448ae44c53aea67ef",
+ "tipWei": "50000000",
+ "rows": [
+  {
+   "label": "first-spend-sponsored",
+   "tx": "0x65970072eec57e54725e533bcbf1517cdaf0714cd29492673d8133c105f019dd",
+   "block": 3339,
+   "status": "0x1",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 1440384,
+   "frames": "1,1,1,1,1,1,1",
+   "prefix": 35400,
+   "repayUsdc": 0.216058
+  },
+  {
+   "label": "approve-hash",
+   "tx": "0x5e8363009599714e0b36c04db3ec7e8e4bd44bceab9eb3a16f3981ba8624865f",
+   "block": 3341,
+   "status": "0x1",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 502816,
+   "frames": "1,1,1,1,1,1",
+   "prefix": 35400,
+   "repayUsdc": 0.090111
+  },
+  {
+   "label": "swap-atomic",
+   "tx": "0xbc42d298a25a4977d3b999afe63302ec440040c32efb2fe14a74a6455f042a23",
+   "block": 3342,
+   "status": "0x1",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 687456,
+   "frames": "1,1,1,1,1,1,1,1",
+   "prefix": 35400,
+   "repayUsdc": 0.310307
+  },
+  {
+   "label": "swap-atomic-rollback",
+   "tx": "0x31ea15778617ae9c68b65172b2b2fa018ca01e3876f9d9f5627ed6ace2741859",
+   "block": 3343,
+   "status": "0x0",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 491616,
+   "frames": "1,1,1,1,1,1,1,0",
+   "prefix": 35400,
+   "repayUsdc": 0.31031
+  },
+  {
+   "label": "rotate",
+   "tx": "0xcfda18ddca854fb1f28cb13b0170eaa7a27517098d29756532a2b8ce5acfccde",
+   "block": 3345,
+   "status": "0x1",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 776864,
+   "frames": "1,1,1,1,1,1,1",
+   "prefix": 56700,
+   "repayUsdc": 0.131218
+  },
+  {
+   "label": "payment-new-key",
+   "tx": "0xe54b3f4bdb931e4e5dc7258897db023cb633c0f423c8ea987fcca89f0bff4e7b",
+   "block": 3346,
+   "status": "0x1",
+   "payer": "0x0ec79739d89762e4a07843805580dbd5c28a1651",
+   "gasUsed": 408352,
+   "frames": "1,1,1,1,1,1",
+   "prefix": 35400,
+   "repayUsdc": 0.090629
+  },
+  {
+   "label": "eth-in-type2",
+   "tx": "0x32ef5f15fd979204e4122d0bc1e6a0688c25b21c0e0dadd44a5ebc1aeb31751a",
+   "block": 3347,
+   "status": "0x1",
+   "gasUsed": 21040
+  },
+  {
+   "label": "self-paid-eth",
+   "tx": "0x9c6ff7677ae04322d48555a43895d5e846cb07835bce8e844d78a38527c69c6a",
+   "block": 3348,
+   "status": "0x1",
+   "payer": "0x9140ef31582ba65b2e5ea53448ae44c53aea67ef",
+   "gasUsed": 568912,
+   "frames": "1,1,1",
+   "prefix": 27300,
+   "repayUsdc": 0
+  }
+ ]
+}

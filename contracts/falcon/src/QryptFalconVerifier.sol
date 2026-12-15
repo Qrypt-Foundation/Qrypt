@@ -19,6 +19,10 @@ contract QryptFalconVerifier {
 
     /// `pubkey` is the NTT-domain key in ZKNOX's compact layout, `sig` is `salt(40) || compact(s2)`.
     function verify(bytes calldata pubkey, bytes32 digest, bytes calldata sig) external pure returns (bytes4) {
+        return _verify(pubkey, digest, sig);
+    }
+
+    function _verify(bytes calldata pubkey, bytes32 digest, bytes calldata sig) internal pure returns (bytes4) {
         if (pubkey.length != KEY_LEN || sig.length != SIG_LEN) return FAIL;
         uint256[] memory ntth = new uint256[](32);
         uint256[] memory s2 = new uint256[](32);

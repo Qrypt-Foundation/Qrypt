@@ -12,15 +12,15 @@ export function ExtensionBand() {
         <div className="flex flex-col items-start gap-4">
           <h2 className="text-4xl leading-[1.05] font-semibold tracking-[-0.04em] text-balance lg:text-5xl">And in your browser.</h2>
           <p className="max-w-md text-lg text-pretty text-muted-foreground">
-            The Qrypt extension keeps your wallet a click away. Unlock, check, send.
+            The Qrypt extension connects to apps the way you expect. Approve, sign, done.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <Button size="lg" nativeButton={false} render={<a href="/qrypt-extension.zip" download />}>
               <DownloadIcon data-icon="inline-start" />
               Download the extension
             </Button>
-            <Button size="lg" variant="outline" nativeButton={false} render={<a href="/app" />}>
-              Open the web wallet
+            <Button size="lg" variant="outline" nativeButton={false} render={<a href="/dapp" />}>
+              Try it with a demo app
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">Unzip it and load it unpacked in Chrome.</p>

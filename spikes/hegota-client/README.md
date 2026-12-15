@@ -10,12 +10,13 @@ Nothing in this spike broadcasts or reads a secret. Only `live-probe.ts` opens a
 spikes/hegota-client/run.sh
 ```
 
-The script runs four steps:
+The script runs five steps:
 
 1. `setup.sh` fetches execution-specs at the pinned commit into `~/.cache/qrypt-hegota-client/execution-specs` and runs `uv sync --frozen --python 3.12`. Set `QRYPT_HEGOTA_CACHE` to use another location. The repository stays free of dependencies.
 2. `pnpm exec tsx spikes/hegota-client/build.ts` builds every case with `encodeHegota`, `leanProofFrame` and `hegotaHashes`. Two cases use the [Qrypt signer](../../packages/lean/hegota/README.md) and a key-bound account. The remaining cases use the upstream reference signer (`execution_testing.LeanSphincsKey` from py-lean-pq 0.23.0b3, called through `sign.py`). It writes `fixtures/cases.json`. Signing is deterministic, so rebuilding reproduces the file byte for byte (SHA-256 `9421628cebd6ed16da43b943a7bd6e8361e978a32f45a2f89284e1c427897852`).
 3. `pnpm exec tsx spikes/hegota-client/verify.ts` runs each case through `reference.py`. It checks the verdict, the failing stage and error, that Qrypt's signing hash and transaction hash equal the reference's, and the payment's balance and nonce changes. It writes `evidence/report.json`.
 4. `pnpm exec tsx spikes/hegota-client/account.ts` runs the first-spend account cases. See [Account first spend](#account-first-spend).
+5. `pnpm exec tsx spikes/hegota-client/account-v2.ts` runs the v2 account cases. See [Account v2](#account-v2).
 
 ## Check an external transaction
 
@@ -29,8 +30,9 @@ spikes/hegota-client/check <0xRAW | @file | -> [more raws…] [options]
 - With no `--alloc`, the harness prestate funds each sender with 1 ETH and sets its nonce to the transaction's nonce. It installs the harness account, which accepts the first leanSPHINCS claim over the signing hash.
 - **The default harness accepts any valid key.** Pass `--account-key 0x<keccak256(pk)>` to pin the key that the account accepts. Pass `--account-nonce N` to set the account's nonce.
 - `--chain-id N` sets the block's chain ID. The default is the first transaction's chain ID.
+- `--call TO:0xDATA` (repeatable) runs an `eth_call` equivalent after the block executes: a top-level call from `0x…ca11` in an ordinary, non-frame transaction context, over the post-block state, with its changes discarded. Each result appears in `calls[]` as `success`, `error` and `returnData`.
 
-The command prints one JSON report. For each transaction, `transactions[]` holds `decoded`, `canonical`, `sigHash`, `txHash`, the frames, `static` (ok or error, intrinsic gas, calldata floor, max gas) and `proofs[]`. Each proof entry holds the verifier, key and resolved message, `gasRequired`, `gasCovered` and `signatureValid` from the native verifier. `execution[]` holds `included`, `error`, the receipt with per-frame status and gas, `allFramesSucceeded` and a balance and nonce `stateDiff`.
+The command prints one JSON report. Receipt frames list `logTopics` alongside the log count. For each transaction, `transactions[]` holds `decoded`, `canonical`, `sigHash`, `txHash`, the frames, `static` (ok or error, intrinsic gas, calldata floor, max gas) and `proofs[]`. Each proof entry holds the verifier, key and resolved message, `gasRequired`, `gasCovered` and `signatureValid` from the native verifier. `execution[]` holds `included`, `error`, the receipt with per-frame status and gas, `allFramesSucceeded` and a balance and nonce `stateDiff`.
 
 The command exits with 0 when every transaction is valid, included and has all frames succeeding. It exits with 1 when the client rejects any transaction and 2 on bad input. Run `setup.sh` once first, or `check` runs it on first use.
 
@@ -83,6 +85,34 @@ Each run first decodes and hashes all five [upstream hash vectors](../../scripts
 
 Measured frame use for the first spend, as execution gas and state gas: proof 21,300 and 0, deploy 15,180 and 120,870, VERIFY 194 and 0, send 3,000 and 183,600.
 
+## Account v2
+
+[`account-v2.ts`](account-v2.ts) tests [account v2](../../packages/protocol/src/hegota-account/README.md#account-v2). It builds with `buildV2`, signs the lean proofs with `signHegota` and the secp256k1 proofs with viem, and runs `reference.py --alloc` with `--call` reads. The prestate holds the CREATE2 deployer, MockUSDC (runtime snapshotted in [`fixtures/mock-usdc.json`](fixtures/mock-usdc.json) from `contracts/src/MockUSDC.sol`) with 1,000 USDC for Alice's and Bob's accounts, and the funded accounts. The chain ID is 705632405. Every transaction is checked as in `account.ts`: Qrypt's signing hash, transaction hash and `maxGas` must equal the reference's. The script also pins the runtime hash, checks that every frame stays within its budget and that every shape's validation prefix is under 100,000, and runs eight `serverVerifySignature` cases. It writes `evidence/account-v2-report.json` and takes about 30 seconds.
+
+| Case | Reference verdict |
+|---|---|
+| v2-first-spend | Valid. Deploy stores the signer, VERIFY (flags 3) approves, SENDER pays a fresh recipient. The code hash, nonce (0 to 2) and fee plus value are checked. `signer()` returns `(0x…81a3, keccak256(pk))`. A non-frame call with empty calldata succeeds, and one with an unknown selector reverts. |
+| v2-first-spend-sponsored-erc20 | Valid. The account has no ETH. The sponsor's secp256k1 proof and VERIFY (flags 1) pay, and the account's VERIFY uses flags 2. MockUSDC `transfer(sponsor, 2 USDC)` repays the sponsor. The payer is the sponsor, the sponsor's ETH falls by gas × 8, the sponsor's nonce stays put, and the account ends with 0 ETH and 998 USDC. |
+| v2-repeat-payment | Valid at nonce 2, with three frames. |
+| v2-erc20-transfer | Valid. `balanceOf(recipient)` is 5 USDC. |
+| v2-atomic-batch-rollback | Pay, then `approveHash`, then a transfer above the balance, as an atomic batch. Included with `frame 4 status 0`, and the frame statuses are 1, 1, 0. The payment and the approval are rolled back (`isValidSignature` returns `0xffffffff`). The nonce goes from 2 to 3, and only the fee leaves the account. |
+| v2-non-atomic-control | The same calls without the flag. The first two stay, and the third fails alone. |
+| v2-approve-hash | Valid. `isValidSignature(H, 0x)` returns `0x1626ba7e`, another hash returns `0xffffffff`, and the frame logs `HashApproved(H)`. |
+| v2-rotation | Valid. Proofs come from the old key and the new key. `signer()` then returns the new key hash, and the frame logs `SignerRotated`. |
+| v2-rotation-without-new-key-proof | The rotate frame fails (`frame 2 status 0`) and the key is unchanged. |
+| v2-rotation-wrong-new-key-proof | A valid proof by a third key does not count (`frame 3 status 0`). The key is unchanged. |
+| v2-old-key-after-rotation | Rejected: `VERIFY frame failed`. |
+| v2-new-key-after-rotation | Valid. The new key pays from the same address, with the nonce going from 3 to 4. |
+| v2-rotation-to-secp256k1 | Valid. `rotate(0x…81a1, address)` with that address's secp256k1 proof changes both slots. The next payment carries only a secp256k1 proof. |
+| v2-stranger-rotate-and-approve | Bob's account calls `rotate`, with a valid proof by the would-be key, and `approveHash` on Alice's account. Both frames fail. Alice's signer and approvals are unchanged, and non-frame `eth_call`s of both revert. |
+| v2-eth-in-from-another-account | Valid. Bob's account pays Alice's deployed account. |
+| v2-sponsor-unsigned | Rejected: `proof frame claim does not hold`. |
+| v2-wrong-key | Rejected: `VERIFY frame failed`. |
+| v2-replay | The first copy is included and the second is rejected: `NonceMismatchError`. |
+| v2-wrong-chain | Rejected: `WrongChainIdError`. |
+
+The measured gas for each shape is in the [account README](../../packages/protocol/src/hegota-account/README.md#gas).
+
 ### Live devnet, read-only
 
 [`live-probe.ts`](live-probe.ts) calls only `eth_chainId`, `eth_getBlockByNumber`, `eth_getCode`, `eth_getBalance`, `eth_getTransactionCount`, `eth_call`, `eth_estimateGas` and `web3_clientVersion`, and refuses any other method. On 15 December 2026 it found the following:
@@ -104,5 +134,5 @@ In the last 60 blocks, 2,119 of 2,149 transactions were frame transactions. An a
 - Each run executes one synthetic block over the harness prestate, as a state test does. It applies no system contracts and validates no header, state root or block-access-list hash.
 - The harness account (`harness_account_code` in `reference.py`) is a 54-byte test contract that runs `HASCLAIM(0x81a3, key, SIG_HASH)` and then `APPROVE(3)`. It is not Qrypt's account. The account cases use the 79-byte runtime from [`hegota-account`](../../packages/protocol/src/hegota-account/README.md), which nobody has reviewed. It has no recovery.
 - All signing keys are public fixtures. Never fund these accounts.
-- `build.ts` uses chain ID 0x8141, which is arbitrary. `account.ts` uses devnet-0's 705632405, but the pinned spec and the live fork were not compared. Nothing was broadcast. Blob transactions, the expiry verifier and secp256k1 proofs are not covered.
+- `build.ts` uses chain ID 0x8141, which is arbitrary. `account.ts` uses devnet-0's 705632405, but the pinned spec and the live fork were not compared. Nothing was broadcast. Blob transactions and the expiry verifier are not covered. secp256k1 proofs are covered only by the v2 sponsor and rotation cases.
 - EIP-8141 is a draft. Gas constants and encoding are only valid for commit 58942c65b3.

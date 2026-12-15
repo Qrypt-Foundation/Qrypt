@@ -1,0 +1,2922 @@
+{
+  "client": "ethereum/execution-specs",
+  "commit": "58942c65b3f1e13b4fc513d5a0b0ab22455ae252",
+  "fork": "bogota",
+  "chainId": "705632405",
+  "runtime": {
+    "bytes": 280,
+    "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146069578063238ac9331460945730331415603f578063f7cd1ef21460a35763d4d9bdcd1460e0575b5f5ffd5b005b6002600ab0b3600114156043576008b06001545f54b415603f576006600ab0b35f5faa5b6004355f52600260205260405f205460845763ffffffff608a565b631626ba7e5b60e01b5f5260205ff35b5f545f5260015460205260405ff35b6024356004356008b08282b415603f57805f55816001557fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa3005b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa200",
+    "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902"
+  },
+  "initPrefix": "0x60406101355f395f515f55602051600155610118601d5f396101185ff3",
+  "accounts": {
+    "alice": {
+      "publicKey": "0xe34e25a113fd42a5ee08f5112ee1aff5d97667beee351161a6cb8a807fcc6fc7a87c7404",
+      "address": "0x8b78bd25a798572298bcaaaa08acc69a0af13214"
+    },
+    "bob": {
+      "publicKey": "0xe9a27a41e5843c1524b5be69d8929c114592f9f655cd20c35b6ce051b185d71d72f8ba1a",
+      "address": "0x09929b32075dd392cd11aecf509c03f03cf195f3"
+    },
+    "carol": {
+      "publicKey": "0x3413af655a4b5b3081b507bf790f8e79a6c1a716d3313c2910936139cf468b347fa568fc"
+    },
+    "sponsor": "0x32cf3a7be61339edce4f29df8274c82a3d3ee7ef"
+  },
+  "gasBudgets": {
+    "proof": "21300",
+    "secpProof": "3100",
+    "deploy": "46000",
+    "deployState": "807840",
+    "verify": "6000",
+    "sponsorVerify": "5000",
+    "send": "30000",
+    "sendState": "183600",
+    "erc20Transfer": "45000",
+    "erc20TransferState": "97920",
+    "rotate": "30000",
+    "approveHash": "20000",
+    "approveHashState": "97920"
+  },
+  "gas": {
+    "firstSpendSelfPaid": {
+      "gasUsed": "1221504",
+      "maxGas": "1405104",
+      "prefixProofAndVerify": "27300",
+      "prefixThroughLastVerify": "73300",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "DEFAULT",
+          "execution": "39606/46000",
+          "state": "624240/807840"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "3000/30000",
+          "state": "183600/183600"
+        }
+      ]
+    },
+    "firstSpendSponsoredErc20": {
+      "gasUsed": "1335808",
+      "maxGas": "1335808",
+      "prefixProofAndVerify": "35400",
+      "prefixThroughLastVerify": "81400",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "PROOF",
+          "execution": "3100/3100",
+          "state": "0/0"
+        },
+        {
+          "mode": "DEFAULT",
+          "execution": "39606/46000",
+          "state": "807840/807840"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "3000/5000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "29912/45000",
+          "state": "97920/97920"
+        }
+      ]
+    },
+    "repeatPayment": {
+      "gasUsed": "385312",
+      "maxGas": "568912",
+      "prefixProofAndVerify": "27300",
+      "prefixThroughLastVerify": "27300",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "4397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "3000/30000",
+          "state": "0/183600"
+        }
+      ]
+    },
+    "erc20Transfer": {
+      "gasUsed": "487264",
+      "maxGas": "487264",
+      "prefixProofAndVerify": "27300",
+      "prefixThroughLastVerify": "27300",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "4397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "29912/45000",
+          "state": "97920/97920"
+        }
+      ]
+    },
+    "rotation": {
+      "gasUsed": "757856",
+      "maxGas": "757856",
+      "prefixProofAndVerify": "48600",
+      "prefixThroughLastVerify": "48600",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "4397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "12000/30000",
+          "state": "0/0"
+        }
+      ]
+    },
+    "rotationChangingVerifier": {
+      "gasUsed": "398240",
+      "maxGas": "398240",
+      "prefixProofAndVerify": "30400",
+      "prefixThroughLastVerify": "30400",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "PROOF",
+          "execution": "3100/3100",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "4397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "22000/30000",
+          "state": "0/0"
+        }
+      ]
+    },
+    "approveHash": {
+      "gasUsed": "483808",
+      "maxGas": "483808",
+      "prefixProofAndVerify": "27300",
+      "prefixThroughLastVerify": "27300",
+      "frames": [
+        {
+          "mode": "PROOF",
+          "execution": "21300/21300",
+          "state": "0/0"
+        },
+        {
+          "mode": "VERIFY",
+          "execution": "4397/6000",
+          "state": "0/0"
+        },
+        {
+          "mode": "SENDER",
+          "execution": "13570/20000",
+          "state": "97920/97920"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "v2-first-spend",
+      "why": "Undeployed, funded account. DEFAULT frame deploys v2 (storing verifier and key hash), VERIFY (flags 3) approves on HASCLAIM(sload 0, sload 1, SIG_HASH), SENDER pays a fresh recipient.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a342137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x",
+          "success": true,
+          "error": null,
+          "returnData": "0x"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0xdeadbeef",
+          "success": false,
+          "error": "Revert",
+          "returnData": "0x"
+        }
+      ]
+    },
+    {
+      "name": "v2-first-spend-sponsored-erc20",
+      "why": "Account holds no ETH, only MockUSDC. A sponsor EOA's secp256k1 proof and VERIFY (flags 1) pay gas; the account's VERIFY uses flags 2; the SENDER frame repays the sponsor 2 USDC.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x32cf3a7be61339edce4f29df8274c82a3d3ee7ef",
+          "gasUsed": 1335808,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              3100,
+              0
+            ],
+            [
+              1,
+              39606,
+              807840
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              0
+            ],
+            [
+              1,
+              29912,
+              97920
+            ]
+          ],
+          "stateDiff": {
+            "0x32cf3a7be61339edce4f29df8274c82a3d3ee7ef": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "999999999989313536",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "0",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1335808",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x00000000000000000000000000000000000c0de2",
+          "data": "0x70a0823100000000000000000000000032cf3a7be61339edce4f29df8274c82a3d3ee7ef",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000001e8480"
+        },
+        {
+          "to": "0x00000000000000000000000000000000000c0de2",
+          "data": "0x70a082310000000000000000000000008b78bd25a798572298bcaaaa08acc69a0af13214",
+          "success": true,
+          "error": null,
+          "returnData": "0x000000000000000000000000000000000000000000000000000000003b7c4580"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a342137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce"
+        }
+      ]
+    },
+    {
+      "name": "v2-repeat-payment",
+      "why": "First spend, then a second payment from the deployed account at nonce 2 (PROOF, VERIFY, SENDER).",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1606816,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              3000,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "2000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "997999999987145472",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1606816",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "v2-erc20-transfer",
+      "why": "A deployed account's SENDER frame calls MockUSDC.transfer to a fresh holder.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1708768,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              29912,
+              97920
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999986329856",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1708768",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x00000000000000000000000000000000000c0de2",
+          "data": "0x70a082310000000000000000000000004523452345234523452345234523452345234523",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000004c4b40"
+        }
+      ]
+    },
+    {
+      "name": "v2-atomic-batch-rollback",
+      "why": "Atomic batch: pay a fresh address, approveHash, then an ERC-20 transfer above the balance that reverts. The first two are rolled back; the fee is charged and the nonce advances.",
+      "expect": [
+        "frame 4 status 0"
+      ],
+      "errors": [
+        "frame 4 status 0"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "error": "frame 4 status 0",
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1616672,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              3000,
+              0
+            ],
+            [
+              1,
+              13570,
+              0
+            ],
+            [
+              0,
+              5674,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999987066624",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1616672",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x1626ba7e68cefe128f4929bbcfb35f012f38c8592acf5f5e4f57c6093b4c9a705d5e119d00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+          "success": true,
+          "error": null,
+          "returnData": "0xffffffff00000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "v2-non-atomic-control",
+      "why": "The same three calls without the atomic flag: the first two stay, the third fails alone.",
+      "expect": [
+        "frame 4 status 0"
+      ],
+      "errors": [
+        "frame 4 status 0"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "error": "frame 4 status 0",
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1898192,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ],
+            [
+              1,
+              13570,
+              97920
+            ],
+            [
+              0,
+              5674,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x4524452445244524452445244524452445244524": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "997999999984814464",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1898192",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x1626ba7e68cefe128f4929bbcfb35f012f38c8592acf5f5e4f57c6093b4c9a705d5e119d00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+          "success": true,
+          "error": null,
+          "returnData": "0x1626ba7e00000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "v2-approve-hash",
+      "why": "approveHash(H) from the account's own SENDER frame. isValidSignature(H, 0x) then returns the ERC-1271 magic value to any caller; another hash returns 0xffffffff.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1705312,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              13570,
+              97920
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999986357504",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1705312",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x1626ba7e68cefe128f4929bbcfb35f012f38c8592acf5f5e4f57c6093b4c9a705d5e119d00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+          "success": true,
+          "error": null,
+          "returnData": "0x1626ba7e00000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x1626ba7ee3a35b625c9d2bd3bd7f88c61058d2e4bd60c0d11af8a1d323dc43240bca555600000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+          "success": true,
+          "error": null,
+          "returnData": "0xffffffff00000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "v2-rotation",
+      "why": "rotate(0x81a3, keccak(carol)) in a SENDER frame to self, with proofs by the current key (alice) and the new key (carol) over the signing hash.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1979360,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              12000,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999984165120",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1979360",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a3332171857e9045f8887b13de828c6c163ba512dfada583d4c6c4fd0d1ea90ce6"
+        }
+      ]
+    },
+    {
+      "name": "v2-rotation-without-new-key-proof",
+      "why": "The same rotate call, but no proof by the new key. HASCLAIM fails, the rotate frame reverts, the key stays.",
+      "expect": [
+        "frame 2 status 0"
+      ],
+      "errors": [
+        "frame 2 status 0"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "error": "frame 2 status 0",
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1609376,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              0,
+              287,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999987124992",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1609376",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a342137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce"
+        }
+      ]
+    },
+    {
+      "name": "v2-rotation-wrong-new-key-proof",
+      "why": "rotate to carol's key, with a valid proof by mallory instead of carol. The frame reverts.",
+      "expect": [
+        "frame 3 status 0"
+      ],
+      "errors": [
+        "frame 3 status 0"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "error": "frame 3 status 0",
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1979360,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              0,
+              287,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999984165120",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1979360",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a342137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce"
+        }
+      ]
+    },
+    {
+      "name": "v2-old-key-after-rotation",
+      "why": "After the rotation, a payment signed by alice's old key at the same address is rejected.",
+      "expect": [
+        "VERIFY frame failed"
+      ],
+      "errors": [
+        "FrameTransactionExecutionError: VERIFY frame failed"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1979360,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              12000,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999984165120",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1979360",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": false,
+          "error": "FrameTransactionExecutionError: VERIFY frame failed"
+        }
+      ]
+    },
+    {
+      "name": "v2-new-key-after-rotation",
+      "why": "After the rotation, carol's key pays from the same address.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1979360,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              12000,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999984165120",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1979360",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 2548272,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4524452445244524452445244524452445244524": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 3,
+                "balance": "998999999984165120",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 4,
+                "balance": "997999999979613824",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1979360",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "2548272",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "v2-rotation-to-secp256k1",
+      "why": "rotate(0x81a1, address) proven by that address's secp256k1 signature changes both slots. A later payment carries only a secp256k1 proof and VERIFY accepts it.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1619744,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              3100,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              22000,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 3,
+                "balance": "998999999987042048",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1619744",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1834802,
+          "frames": [
+            [
+              1,
+              3100,
+              0
+            ],
+            [
+              1,
+              4397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4524452445244524452445244524452445244524": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 3,
+                "balance": "998999999987042048",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 4,
+                "balance": "997999999985321584",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1619744",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1834802",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a10000000000000000000000005fa077d3352da08877930210522586410da65b45"
+        }
+      ]
+    },
+    {
+      "name": "v2-stranger-rotate-and-approve",
+      "why": "Bob's account calls rotate (with a valid proof by the would-be key) and approveHash on Alice's account. Both revert (CALLER is not the account); a plain eth_call of each reverts too.",
+      "expect": [
+        "frame 4 status 0",
+        "frame 5 status 0"
+      ],
+      "errors": [
+        "frame 4 status 0; frame 5 status 0"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "error": "frame 4 status 0; frame 5 status 0",
+          "payer": "0x09929b32075dd392cd11aecf509c03f03cf195f3",
+          "gasUsed": 2637776,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              0,
+              3122,
+              0
+            ],
+            [
+              0,
+              3122,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x09929b32075dd392cd11aecf509c03f03cf195f3": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "999999999988669824",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "2637776",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ],
+      "calls": [
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x238ac933",
+          "success": true,
+          "error": null,
+          "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a342137fc70cfce79b407d2423b5da6e3e61e64759d61b39c242870a966a1462ce"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0x1626ba7e68cefe128f4929bbcfb35f012f38c8592acf5f5e4f57c6093b4c9a705d5e119d00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000",
+          "success": true,
+          "error": null,
+          "returnData": "0xffffffff00000000000000000000000000000000000000000000000000000000"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0xf7cd1ef200000000000000000000000000000000000000000000000000000000000081a3f4630433ba599ab03888161212554aaeb3306b884204bbf92b2c687b05c3fc2d",
+          "success": false,
+          "error": "Revert",
+          "returnData": "0x"
+        },
+        {
+          "to": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "data": "0xd4d9bdcd68cefe128f4929bbcfb35f012f38c8592acf5f5e4f57c6093b4c9a705d5e119d",
+          "success": false,
+          "error": "Revert",
+          "returnData": "0x"
+        }
+      ]
+    },
+    {
+      "name": "v2-eth-in-from-another-account",
+      "why": "Bob's first spend pays Alice's deployed v2 account. The runtime accepts value with empty calldata.",
+      "expect": "valid",
+      "errors": [],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": true,
+          "payer": "0x09929b32075dd392cd11aecf509c03f03cf195f3",
+          "gasUsed": 2259408,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3040,
+              0
+            ]
+          ],
+          "stateDiff": {
+            "0x09929b32075dd392cd11aecf509c03f03cf195f3": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999991696768",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "999999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "2259408",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "v2-sponsor-unsigned",
+      "why": "Sponsored first spend whose secp256k1 proof is the zero placeholder.",
+      "expect": [
+        "proof frame claim does not hold"
+      ],
+      "errors": [
+        "FrameTransactionExecutionError: proof frame claim does not hold"
+      ],
+      "execution": [
+        {
+          "included": false,
+          "error": "FrameTransactionExecutionError: proof frame claim does not hold"
+        }
+      ]
+    },
+    {
+      "name": "v2-wrong-key",
+      "why": "Alice's account and deploy frame, but the only lean proof is Bob's, over the same signing hash.",
+      "expect": [
+        "VERIFY frame failed"
+      ],
+      "errors": [
+        "FrameTransactionExecutionError: VERIFY frame failed"
+      ],
+      "execution": [
+        {
+          "included": false,
+          "error": "FrameTransactionExecutionError: VERIFY frame failed"
+        }
+      ]
+    },
+    {
+      "name": "v2-replay",
+      "why": "The first spend twice in one block.",
+      "expect": [
+        "NonceMismatchError"
+      ],
+      "errors": [
+        "NonceMismatchError: nonce too low"
+      ],
+      "execution": [
+        {
+          "included": true,
+          "payer": "0x8b78bd25a798572298bcaaaa08acc69a0af13214",
+          "gasUsed": 1221504,
+          "frames": [
+            [
+              1,
+              21300,
+              0
+            ],
+            [
+              1,
+              39606,
+              624240
+            ],
+            [
+              1,
+              397,
+              0
+            ],
+            [
+              1,
+              3000,
+              183600
+            ]
+          ],
+          "stateDiff": {
+            "0x4523452345234523452345234523452345234523": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              },
+              "after": {
+                "nonce": 1,
+                "balance": "0",
+                "codeHash": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+                "codeBytes": 69
+              }
+            },
+            "0x8b78bd25a798572298bcaaaa08acc69a0af13214": {
+              "before": {
+                "nonce": 0,
+                "balance": "1000000000000000000",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 2,
+                "balance": "998999999990227968",
+                "codeHash": "0xf3175d76728637c91b71c986ffaca176c61a040f51b55ad18fcbee60f7513902",
+                "codeBytes": 280
+              }
+            },
+            "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0": {
+              "before": {
+                "nonce": 0,
+                "balance": "0",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              },
+              "after": {
+                "nonce": 0,
+                "balance": "1221504",
+                "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+                "codeBytes": 0
+              }
+            }
+          }
+        },
+        {
+          "included": false,
+          "error": "NonceMismatchError: nonce too low"
+        }
+      ]
+    },
+    {
+      "name": "v2-wrong-chain",
+      "why": "Signed for chain ID + 1.",
+      "expect": [
+        "WrongChainIdError"
+      ],
+      "errors": [
+        "WrongChainIdError: expected chain_id `705632405` but got `705632406`"
+      ],
+      "execution": [
+        {
+          "included": false,
+          "error": "WrongChainIdError: expected chain_id `705632405` but got `705632406`"
+        }
+      ]
+    }
+  ]
+}

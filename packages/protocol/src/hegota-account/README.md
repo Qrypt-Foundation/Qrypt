@@ -1,6 +1,15 @@
 # Hegotá devnet-0 leanSPHINCS account
 
-Experimental, and nobody has reviewed it. This folder holds a counterfactual leanSPHINCS account for Hegotá devnet-0, plus a builder for its unsigned payments. The reference client accepts the first spend, which deploys the account and pays in one transaction, and a repeat transfer. Both were run through Ethereum execution-specs at commit `58942c65b3` with negative controls. See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#account-first-spend). Nothing here has been broadcast to the live devnet.
+Experimental, and nobody has reviewed it. This folder holds the counterfactual leanSPHINCS accounts that Qrypt uses on Hegotá devnet-0, their transaction builders, the gas sponsor's policy and the signature check behind Qrypt's own APIs. The reference client accepts every shape below at Ethereum execution-specs commit `58942c65b3`, with negative controls. See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#account-first-spend). Both account versions have also paid on the live devnet.
+
+| File | Holds |
+| --- | --- |
+| [`index.ts`](index.ts) | Account v1: 79-byte runtime, immutable key, self-paid ETH only |
+| [`v2.ts`](v2.ts) | [Account v2](#account-v2): key rotation, ERC-1271 approved hashes, gas sponsors and batches |
+| [`sponsor.ts`](sponsor.ts) | [Sponsorship](#sponsorship): the shared build and check for gas repaid in test USDC |
+| [`server.ts`](server.ts) | [Authorization](#authorization-for-qrypts-apis): off-chain checks for the sponsor, recovery and push APIs |
+
+The wallet creates v2 accounts. v1 is the legacy account from the first Hegotá release, and `scripts/hegota-canary.ts` still uses it. When a key's v1 address holds ETH, the wallet offers one transaction that moves it to the key's v2 address. This README first describes v1.
 
 The module is browser-safe. It imports only `viem`, [`../hegota.ts`](../hegota.ts) and [`../profiles.ts`](../profiles.ts). An esbuild `platform: "browser"` bundle builds to 52 KB with no Node built-ins. It makes no RPC calls, holds no keys, does not sign and does not broadcast.
 
@@ -70,8 +79,179 @@ The first spend's total includes 120,870 state gas for the code deposit and 183,
 
 ## Not verified
 
-- **Live inclusion.** Nothing was broadcast. On the live devnet, simulation does not tell valid transactions from invalid ones. `eth_call` returns `0x` for the signed first spend and also for the unsigned, altered and wrongly-active variants. `eth_estimateGas` depends on which upstream answers: one returned exactly `maxGas` (883,494) for the valid case, while another returned 207,600 for every case. Run [`spikes/hegota-client/live-probe.ts`](../../../../spikes/hegota-client/live-probe.ts) to reproduce this.
-- **Mempool admission of a DEFAULT frame before VERIFY.** The pinned spec has no mempool policy. The live chain has nonetheless included this shape at least 9 times, in blocks 715 to 1,816. Each of those transactions had nonce 0, a `0x81a3` proof, a DEFAULT frame to `0x4e59` with a zero salt, then VERIFY, and every frame succeeded. Examples are `0x9a91b734…8ed0` and `0xf210cb88…89e8`. Those accounts also carried a secp256k1 proof and used a separate payer frame, so Qrypt's exact frame list has not been admitted live.
+- **Simulation.** v1 payments were included live in blocks 3124 and 3129 (see [the transition guide](../../../../docs/research/hegota-transition.md)), but simulation on the live devnet does not tell valid transactions from invalid ones. `eth_call` returns `0x` for the signed first spend and also for the unsigned, altered and wrongly-active variants. `eth_estimateGas` depends on which upstream answers: one returned exactly `maxGas` (883,494) for the valid case, while another returned 207,600 for every case. Run [`spikes/hegota-client/live-probe.ts`](../../../../spikes/hegota-client/live-probe.ts) to reproduce this.
+- **Mempool admission of a DEFAULT frame before VERIFY.** The pinned spec has no mempool policy. The live chain has nonetheless included this shape at least 9 times, in blocks 715 to 1,816. Each of those transactions had nonce 0, a `0x81a3` proof, a DEFAULT frame to `0x4e59` with a zero salt, then VERIFY, and every frame succeeded. Examples are `0x9a91b734…8ed0` and `0xf210cb88…89e8`. Those accounts also carried a secp256k1 proof and used a separate payer frame. Qrypt's own v1 first spend, with this exact frame list, was then included in block 3124.
 - The fee semantics of this revision: `maxFee` is a total in wei, and the tip is paid on top of the base fee, up to that total.
 
 All keys in the spike are public test fixtures. **Never fund `0xF53b…3Ab7` or any other test address.**
+
+## Account v2
+
+Experimental, and nobody has reviewed it. [`v2.ts`](v2.ts) holds the account and its builder, and [`server.ts`](server.ts) holds an off-chain signature check. v1 stays as it is. The reference client accepts all 19 v2 cases, valid and invalid, in [`account-v2-report.json`](../../../../spikes/hegota-client/evidence/account-v2-report.json). See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#account-v2). Every wallet shape has also landed on the live devnet, in blocks 3339 to 3348. See [Live gas](#live-gas).
+
+v2 keeps its signer in storage, so the key can change while the address stays the same:
+
+| Storage | Holds |
+|---|---|
+| slot 0 | `verifier`: the address of the verifier, such as `0x…81a3` for leanSPHINCS or `0x…81a1` for secp256k1 |
+| slot 1 | `keyHash`: the claim key. For leanSPHINCS this is `keccak256(pk)` of the 36-byte public key. For secp256k1 it is the address, left-padded. |
+| `keccak256(h ‖ 2)` | `approved[h]`, 1 once `approveHash(h)` has run (a Solidity mapping at slot 2) |
+
+The address is a CREATE2 address through `0x4e59…956c` with a zero salt. The initcode is the 29-byte constructor, then the 280-byte runtime, then `verifier` and `keyHash` as 32-byte words. Those two words are the initial signer, so the address commits to the initial key and survives every rotation.
+
+### API
+
+```ts
+import { identityV2, buildV2, paymentCall, erc20TransferCall, rotationCalls, approveHashCall,
+  fillSponsorProof, sponsorDigest, maxCostV2 } from "packages/protocol/src/hegota-account/v2.ts"
+import { serverVerifySignature } from "packages/protocol/src/hegota-account/server.ts"
+
+const { address } = identityV2(pk)                                     // fixed by the initial key
+let tx = buildV2({ pk, chainId, nonce, active, calls: [paymentCall(to, value)], maxFeePerGas })
+tx = signHegota(tx, signer)                                            // once per leanSPHINCS key in the tx
+// sponsored: buildV2({ ..., sponsor, calls: [erc20TransferCall(token, sponsor, fee)] }), then
+tx = fillSponsorProof(tx, await sponsorAccount.sign({ hash: sponsorDigest(tx) }))
+// rotation: buildV2({ ..., ...rotationCalls(newPk) }), then signHegota with the old key and with the new key
+// after a rotation: buildV2({ pk: newPk, account: address, ... })
+```
+
+| Export | What it does |
+|---|---|
+| `identityV2(pk)`, `identityFor(verifier, keyHash)` → `{address, initcode, runtime}` | The counterfactual account. `identityV2` uses `0x…81a3` and `keccak256(pk)`. |
+| `buildV2(params)` → `HegotaTx` | Returns an unsigned transaction. Its frames, in order: the lean PROOF (placeholder), one lean PROOF per `extraProofs` key, the sponsor's secp256k1 PROOF placeholder when `sponsor` is set, a DEFAULT deploy frame when `!active`, the account's VERIFY (flags 3, or flags 2 when sponsored), the sponsor's VERIFY (flags 1, empty data), then one SENDER frame per call. With `atomic`, every SENDER frame except the last carries ATOMIC_BATCH. A call `to: null`, or to the account, targets the account itself. `maxFee` is `maxFeePerGas × maxGas(tx)`. The builder refuses: no calls; a nonzero nonce, or a key other than the initial key, while `!active`; the account as its own sponsor; and a PROOF + VERIFY budget at or above `MEMPOOL_PREFIX_CAP`. |
+| `BuildV2Params` | `{pk, account?, chainId, nonce, active, calls: CallV2[], atomic?, sponsor?, maxFeePerGas, priorityFeePerGas?, extraProofs?: Hex[]}` |
+| `CallV2` | `{to: Address \| null, value, data, execution, state}` |
+| `paymentCall(to, value)`, `erc20TransferCall(token, to, amount)` | Calls with the measured budgets |
+| `rotationCalls(newPk)` → `{calls, extraProofs}` | `rotate(0x81a3, keccak256(newPk))` on the account itself, plus the new key as an extra proof. Spread both into `buildV2`. |
+| `approveHashCall(hash)` | `approveHash(hash)` on the account itself |
+| `sponsorDigest(tx)`, `fillSponsorProof(tx, sig65)`, `fillSecp256k1Proof(tx, signer, sig65)`, `secp256k1ProofFrame(signer, proof?)`, `sponsorOf(tx)` | Fill a secp256k1 proof from a 65-byte `r ‖ s ‖ v` signature of the raw signing hash. `v` may be 0, 1, 27 or 28, and `s` must be low. The signing hash commits only to proof lengths, so lean signing and sponsor signing can happen in either order. |
+| `maxCostV2(tx)` → `{account, sponsor}` | The balance each party must hold. The account always pays the values, and the fee escrow `maxFee` unless a sponsor pays it. |
+| `validationPrefix(tx)` → `{proofAndVerify, throughLastVerify}`, `MEMPOOL_PREFIX_CAP` | The declared execution budgets that the live mempool caps at 100,000, plus the same sum including the deploy frame |
+| `serverVerifySignature({account, pk, digest, signature, keyHashOnChain})` | An off-chain check for Qrypt's APIs, described below. Malformed input returns false. |
+| `RUNTIME_V2`, `RUNTIME_V2_SOURCE`, `INIT_PREFIX_V2`, `initCodeV2`, `SELECTOR`, `EVENT`, `ERC1271_MAGIC`, `approvedSlot(h)`, `SECP256K1_VERIFIER`, `GAS_V2` | Code, ABI and constants |
+
+The nonces work as in v1: 0 for the first spend, then 2.
+
+`serverVerifySignature` returns true only when `pk` is the account's current key and `signature` is that key's leanSPHINCS signature of `digest` (`signDigest(signer, digest)`). Pass `keyHashOnChain` as `signer()[1]` read from the deployed account. The key must hash to it, and the caller should also check that `signer()[0]` is `0x…81a3`. Pass null when the account has no code yet, and the address must then equal `identityV2(pk).address`. The signature is checked with `leansphincsVerifier(keyHash ‖ digest ‖ pk ‖ signature)`, the port of the protocol verifier. `server.ts` imports the verifier from `packages/lean/hegota`, so it is a separate module from `v2.ts`. Both bundle for the browser with no Node built-ins: `v2.ts` builds to 92 KB and `server.ts` to 69 KB.
+
+### Runtime
+
+The runtime is 280 bytes, and its `keccak256` is `0xf317…3902`. It is hand-assembled from `RUNTIME_V2_SOURCE` by a small two-pass assembler in `v2.ts`, and the spike pins its hash. The frame-only opcodes (APPROVE `0xaa`, TXPARAM `0xb0`, FRAMEPARAM `0xb3`, HASCLAIM `0xb4`) halt in any other transaction type. They therefore appear only on the paths that a frame transaction reaches: calls from the entry point and the account's own SENDER frames. Plain ETH and the two views run anywhere, including `eth_call`.
+
+```
+00: CALLER PUSH1 0xaa EQ PUSH1 0x45 JUMPI                 entry point (VERIFY/DEFAULT frame) -> 45
+07: CALLDATASIZE ISZERO PUSH1 0x43 JUMPI                  no calldata -> STOP: ETH in from anyone
+0c: PUSH0 CALLDATALOAD PUSH1 0xe0 SHR                     selector
+    DUP1 PUSH4 0x1626ba7e EQ PUSH1 0x69 JUMPI             isValidSignature(bytes32,bytes) -> 69, anyone
+1b: DUP1 PUSH4 0x238ac933 EQ PUSH1 0x94 JUMPI             signer() -> 94, anyone
+25: ADDRESS CALLER EQ ISZERO PUSH1 0x3f JUMPI             caller is not the account itself -> REVERT
+2c: DUP1 PUSH4 0xf7cd1ef2 EQ PUSH1 0xa3 JUMPI             rotate(address,bytes32) -> a3
+36: PUSH4 0xd4d9bdcd EQ PUSH1 0xe0 JUMPI                  approveHash(bytes32) -> e0
+3f: JUMPDEST PUSH0 PUSH0 REVERT                           anything else
+43: JUMPDEST STOP
+45: JUMPDEST PUSH1 0x02 PUSH1 0x0a TXPARAM FRAMEPARAM      FRAMEPARAM(current frame, MODE)
+    PUSH1 0x01 EQ ISZERO PUSH1 0x43 JUMPI                 not VERIFY -> STOP
+53: PUSH1 0x08 TXPARAM PUSH1 0x01 SLOAD PUSH0 SLOAD       SIG_HASH, keyHash, verifier
+    HASCLAIM ISZERO PUSH1 0x3f JUMPI                      no claim by the current signer over SIG_HASH -> REVERT
+60: PUSH1 0x06 PUSH1 0x0a TXPARAM FRAMEPARAM PUSH0 PUSH0 APPROVE   approve the frame's allowed scope
+69: JUMPDEST PUSH1 0x04 CALLDATALOAD PUSH0 MSTORE PUSH1 0x02 PUSH1 0x20 MSTORE
+    PUSH1 0x40 PUSH0 KECCAK256 SLOAD PUSH1 0x84 JUMPI     approved[hash] -> 84
+7c: PUSH4 0xffffffff PUSH1 0x8a JUMP
+84: JUMPDEST PUSH4 0x1626ba7e
+8a: JUMPDEST PUSH1 0xe0 SHL PUSH0 MSTORE PUSH1 0x20 PUSH0 RETURN   bytes4, left-aligned
+94: JUMPDEST PUSH0 SLOAD PUSH0 MSTORE PUSH1 0x01 SLOAD PUSH1 0x20 MSTORE PUSH1 0x40 PUSH0 RETURN   (verifier, keyHash)
+a3: JUMPDEST PUSH1 0x24 CALLDATALOAD PUSH1 0x04 CALLDATALOAD     verifier', keyHash'
+    PUSH1 0x08 TXPARAM DUP3 DUP3 HASCLAIM ISZERO PUSH1 0x3f JUMPI    no claim by the NEW signer over SIG_HASH -> REVERT
+b4: DUP1 PUSH0 SSTORE DUP2 PUSH1 0x01 SSTORE              store both
+    PUSH32 SignerRotated PUSH0 PUSH0 LOG3 STOP           SignerRotated(address indexed verifier, bytes32 indexed keyHash)
+e0: JUMPDEST PUSH1 0x04 CALLDATALOAD DUP1 PUSH0 MSTORE PUSH1 0x02 PUSH1 0x20 MSTORE
+    PUSH1 0x01 PUSH1 0x40 PUSH0 KECCAK256 SSTORE         approved[hash] = 1
+    PUSH32 HashApproved PUSH0 PUSH0 LOG2 STOP            HashApproved(bytes32 indexed hash)
+```
+
+The constructor (`INIT_PREFIX_V2`, 29 bytes) copies the two argument words into memory and stores them in slots 0 and 1. It then returns the runtime: `PUSH1 0x40 PUSH2 0x0135 PUSH0 CODECOPY PUSH0 MLOAD PUSH0 SSTORE PUSH1 0x20 MLOAD PUSH1 0x01 SSTORE PUSH2 0x0118 PUSH1 0x1d PUSH0 CODECOPY PUSH2 0x0118 PUSH0 RETURN`.
+
+How each path is authorized:
+
+- **VERIFY.** The account accepts any claim that the transaction proves for `(sload 0, sload 1, signing hash)`. The verifier can be any verifier. A VERIFY frame in another sender's transaction can target the account, and the account then approves payment for that transaction, but only when that transaction carries this account's proof over its own signing hash. That makes a v2 account usable as a sponsor. A DEFAULT frame that calls the account just stops.
+- **`rotate`.** Only the account can call it, through its own SENDER frame, which can run only after VERIFY approved execution under the current key. It also requires a claim by the new signer over the same signing hash, as proof that the new key is held. The verifier word is compared whole, so a dirty address never matches, and a zero key can never be claimed. Rotating to `0x…81a1` with a left-padded address hands control to a secp256k1 key, and the spike runs that case.
+- **`approveHash`.** Only the account can call it. The approval is permanent: there is no revoke, and a rotation does not clear it. `isValidSignature` ignores its signature argument, as Safe does for approved hashes. An approval applies only to the account that made it, so it cannot be replayed to another account.
+
+### Gas
+
+All figures below are from the reference client. The calldata floor dominates (64 gas per encoded frame byte, and a lean proof is 5.7 KB), so for most shapes `maxGas` equals the gas used. Execution budgets then cost nothing extra, and unused budget is refunded. The prefix is the declared execution budgets: PROOF + VERIFY, then the same sum with the deploy frame included.
+
+| Shape | Gas used | `maxGas` | Prefix: PROOF+VERIFY / incl. deploy | Measured per frame: execution / budget, state |
+|---|---|---|---|---|
+| First spend, self-paid, ETH to a fresh address | 1,221,504 | 1,405,104 | 27,300 / 73,300 | proof 21,300; deploy 39,606/46,000, state 624,240/807,840; VERIFY 397/6,000; send 3,000/30,000, 183,600 |
+| First spend, sponsored, ERC-20 repays the sponsor | 1,335,808 | 1,335,808 | 35,400 / 81,400 | lean 21,300; secp 3,100; deploy 39,606, state 807,840 (includes NEW_ACCOUNT); VERIFY 397; sponsor VERIFY 3,000/5,000; transfer 29,912/45,000, 97,920 |
+| Repeat payment | 385,312 | 568,912 | 27,300 / 27,300 | VERIFY 4,397/6,000 (cold slots); send 3,000 |
+| ERC-20 transfer (MockUSDC, fresh holder) | 487,264 | 487,264 | 27,300 / 27,300 | transfer 29,912/45,000, 97,920 |
+| Rotation (new lean key) | 757,856 | 757,856 | 48,600 / 48,600 | two lean proofs; `rotate` 12,000/30,000 |
+| Rotation to secp256k1 (verifier changes too) | 398,240 | 398,240 | 30,400 / 30,400 | `rotate` 22,000/30,000 |
+| approveHash | 483,808 | 483,808 | 27,300 / 27,300 | `approveHash` 13,570/20,000, 97,920 |
+
+Every prefix is under 100,000. Combining shapes adds up: a sponsored first spend that also rotates totals 56,700 for PROOF + VERIFY, but 102,700 once the deploy frame is counted. That fails the stricter count, so rotate after the first spend. `buildV2` enforces only the measured PROOF + VERIFY rule. The 280-byte code deposit costs 428,400 state gas, and 66 bytes of that are the two event topics. Each of the two fresh storage slots costs 97,920 state gas plus 12,100 execution gas.
+
+### Live gas
+
+[`spikes/hegota-live/p6-v2-shapes.ts`](../../../../spikes/hegota-live/p6-v2-shapes.ts) sent every wallet shape from one fresh account that held only test USDC, with a 0.05 gwei tip. The results are in [`p6-v2-shapes.json`](../../../../spikes/hegota-live/p6-v2-shapes.json). The sponsor paid every transaction except the type-2 deposit and the last one.
+
+| Block | Shape | Status | Gas used | PROOF + VERIFY | Repay (test USDC) |
+| ---: | --- | --- | ---: | ---: | ---: |
+| 3339 | Sponsored first spend: deploy, USDC payment, repay | success | 1,440,384 | 35,400 | 0.216058 |
+| 3341 | `approveHash` | success | 502,816 | 35,400 | 0.090111 |
+| 3342 | Atomic swap, 5 USDC to tEUR | success | 687,456 | 35,400 | 0.310307 |
+| 3343 | Same swap with an impossible minimum | swap frame failed, repay kept | 491,616 | 35,400 | 0.310310 |
+| 3345 | Rotation to a new lean key | success | 776,864 | 56,700 | 0.131218 |
+| 3346 | Payment signed by the new key | success | 408,352 | 35,400 | 0.090629 |
+| 3347 | ETH in, from a type-2 transaction | success | 21,040 | | |
+| 3348 | Self-paid ETH payment | success | 568,912 | 27,300 | 0 |
+
+In block 3343 the last frame failed, which rolled back the approvals in the batch. The repay frame sits outside the batch, so it still paid the sponsor.
+
+### Not verified (v2)
+
+- **The deploy frame and the cap.** The mempool caps PROOF + VERIFY at 100,000 ([`p5-prefix-cap.ts`](../../../../spikes/hegota-live/p5-prefix-cap.ts)). Every live shape also stays under 100,000 when the deploy frame is counted, so it is still unknown whether the cap counts that frame.
+- **Tokens other than MockUSDC.** The `erc20Transfer` budget has 50% headroom over MockUSDC. A real token can cost more, so pass an explicit `execution`.
+- **Mempool rules for storage reads in VERIFY.** The account reads only its own slots 0 and 1.
+
+## Sponsorship
+
+[`sponsor.ts`](sponsor.ts) is the one module that both the wallet and `app/api/sponsor.ts` import, so the repay amount and the frame layout cannot drift between them.
+
+A sponsored transaction has two VERIFY frames. The account's VERIFY approves execution only (flags 2). The sponsor is an EOA. It signs the signing hash with secp256k1, the transaction carries that signature in a PROOF frame to the protocol verifier `0x…81a1`, and the sponsor's own VERIFY frame approves payment (flags 1). The account's first SENDER frame then repays the sponsor in test USDC. The repay sits outside any atomic batch, so a failed swap still repays.
+
+| Export | What it does |
+| --- | --- |
+| `repayUsdc(maxFee, usdcPerEth)` | The repay: the whole `maxFee` at the fixed rate, rounded up. Unused gas is not refunded in USDC. |
+| `buildSponsored(params, terms)` → `{tx, repay}` | `buildV2` with the sponsor set and `transfer(sponsor, repay)` as the first call. The repay's own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces. |
+| `checkSponsored(tx, terms & {chainId, maxFeeWei, maxTipWei})` → `{account, repay}` | Pure policy. Throws a message fit for an API response. |
+| `SponsorTerms` | `{sponsor, usdc, usdcPerEth}`. The deployment sets `usdcPerEth` to 3,000 USDC per ETH. |
+
+`checkSponsored` refuses a transaction when any of these hold:
+
+- the chain ID is wrong, or the transaction names another sponsor, or the sponsor is the sender,
+- `maxFee` or the tip is over the caller's cap,
+- PROOF + VERIFY is at or over `MEMPOOL_PREFIX_CAP`,
+- the sponsor's secp256k1 PROOF frame is missing,
+- there are not exactly two VERIFY frames, or the account's VERIFY does not approve execution only,
+- any frame other than the sponsor's VERIFY calls the sponsor,
+- a DEFAULT frame does anything other than deploy the sender's own v2 account through the CREATE2 deployer,
+- the first SENDER frame is not `usdc.transfer(sponsor, amount)` with `amount` at least `repayUsdc(maxFee)`.
+
+The API adds the checks that need the chain. See [docs/architecture.md](../../../../docs/architecture.md#gas-sponsorship).
+
+## Authorization for Qrypt's APIs
+
+[`server.ts`](server.ts) decides whether a leanSPHINCS key controls an account. It makes no RPC calls. The caller passes `eth_getCode(account)` and, for a v2 account, the 64-byte return of `signer()`.
+
+| Export | What it does |
+| --- | --- |
+| `accountHoldsKey(state, pk)` | Returns `v2`, `v2-undeployed`, `v1` or `v1-undeployed`, or a reason. A deployed v2 account must report the `0x…81a3` verifier and `keccak256(pk)`. An account with no code must sit at the key's v2 or v1 address. A v2 account rotated to secp256k1 is refused. |
+| `needsSigner(code)` | True when the code is the v2 runtime, so the caller must also read `signer()`. |
+| `authorizeAccount({account, code, signerWord, pk, digest, signature})` | For recovery and push. `accountHoldsKey`, then a leanSPHINCS check of `signature` over `digest`. |
+| `authorizeSponsoredProofs(tx, state)` | For the sponsor. The transaction must carry a valid leanSPHINCS proof over its own signing hash, from a key that `accountHoldsKey` accepts. Other proofs, such as the sponsor's or a rotation's new key, are ignored. |
+| `serverVerifySignature(...)` | The signature check that `authorizeAccount` uses for v2 accounts. Described under [Account v2](#api-1). |
+
+Recovery and push requests carry `{pk, signature}`, where `signature` signs the EIP-191 digest of the request's message. `app/api/_account-auth.ts` reads the chain, calls `authorizeAccount`, and fails closed with HTTP 502 when a read fails. No transaction is sent. Only the account's current key passes, so a rotation also changes who can write the account's recovery record.

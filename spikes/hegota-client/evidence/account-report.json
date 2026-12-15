@@ -27,25 +27,35 @@
         "status": 1,
         "executionGasUsed": 21300,
         "stateGasUsed": 0,
-        "logs": 0
+        "logs": 0,
+        "logTopics": []
       },
       {
         "status": 1,
         "executionGasUsed": 15180,
         "stateGasUsed": 120870,
-        "logs": 0
+        "logs": 0,
+        "logTopics": []
       },
       {
         "status": 1,
         "executionGasUsed": 194,
         "stateGasUsed": 0,
-        "logs": 0
+        "logs": 0,
+        "logTopics": []
       },
       {
         "status": 1,
         "executionGasUsed": 3000,
         "stateGasUsed": 183600,
-        "logs": 1
+        "logs": 1,
+        "logTopics": [
+          [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            "0x000000000000000000000000f53b238977fe7396d4718540c9b0a499b36b3ab7",
+            "0x0000000000000000000000004523452345234523452345234523452345234523"
+          ]
+        ]
       }
     ],
     "repeat": [
@@ -53,19 +63,28 @@
         "status": 1,
         "executionGasUsed": 21300,
         "stateGasUsed": 0,
-        "logs": 0
+        "logs": 0,
+        "logTopics": []
       },
       {
         "status": 1,
         "executionGasUsed": 194,
         "stateGasUsed": 0,
-        "logs": 0
+        "logs": 0,
+        "logTopics": []
       },
       {
         "status": 1,
         "executionGasUsed": 3000,
         "stateGasUsed": 0,
-        "logs": 1
+        "logs": 1,
+        "logTopics": [
+          [
+            "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+            "0x000000000000000000000000f53b238977fe7396d4718540c9b0a499b36b3ab7",
+            "0x0000000000000000000000004523452345234523452345234523452345234523"
+          ]
+        ]
       }
     ],
     "firstSpendGas": "699894",

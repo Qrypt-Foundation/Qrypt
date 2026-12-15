@@ -49,6 +49,8 @@ from ethereum.forks.bogota.vm.protocol_verifiers import (
 from ethereum.forks.bogota.vm.protocol_verifiers.mapping import (
     PROTOCOL_VERIFIERS,
 )
+from ethereum.forks.bogota.vm.gas import StateGasCosts
+from ethereum.forks.bogota.vm.interpreter import process_top_level
 from ethereum.merkle_patricia_trie import trie_get, trie_set
 from ethereum_rlp import rlp
 from ethereum_spec_tools.forks import Hardfork
@@ -246,8 +248,16 @@ def execute(
     alloc_json: Dict[str, Any],
     env_json: Dict[str, Any],
     chain_id: int,
+    calls: Optional[List[Any]] = None,
+    results_calls: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Execute `txs` in order in one block, as t8n does, and report each."""
+    """
+    Execute `txs` in order in one block, as t8n does, and report each.
+    Then run each of `calls` (to, data) as a static call over the
+    resulting state, appending its report to `results_calls`.
+    """
+    calls = calls or []
+    results_calls = results_calls if results_calls is not None else []
     fork = ForkLoad(Hardfork.by_short_name("bogota"))
     pre = Alloc.model_validate(alloc_json)
     env = Environment.model_validate(env_json)
@@ -286,6 +296,7 @@ def execute(
                     "executionGasUsed": int(f.gas_used.execution),
                     "stateGasUsed": int(f.gas_used.state),
                     "logs": len(f.logs),
+                    "logTopics": [[hx(t) for t in log.topics] for log in f.logs],
                 }
                 for f in receipt.frame_receipts
             ],
@@ -303,7 +314,54 @@ def execute(
         if failed:
             result["error"] = "; ".join(f"frame {i} status 0" for i in failed)
         results.append(result)
+    for call in calls:
+        results_calls.append(static_call(block_env, *call))
     return results
+
+
+CALL_ORIGIN = bytes.fromhex("000000000000000000000000000000000000ca11")
+
+
+def static_call(block_env: Any, to: bytes, data: bytes) -> Dict[str, Any]:
+    """
+    An eth_call equivalent over the post-block state: a top-level call
+    from 0x…ca11 in an ordinary (non-frame) transaction context, whose
+    state changes are discarded.
+    """
+    from ethereum_types.numeric import U256
+    from ethereum.forks.bogota.fork_types import ExecutionGas, StateGas
+    from ethereum.state import Address
+
+    state = TransactionState(parent=block_env.state)
+    gas = ExecutionGas(Uint(30_000_000))
+    tx_env = vm.TransactionEnvironment(
+        origin=Address(CALL_ORIGIN),
+        gas_limit=gas,
+        effective_gas_price=block_env.base_fee_per_gas,
+        execution_gas_grant=gas,
+        state_gas_reservoir=StateGas(StateGasCosts.STORAGE_SET * Uint(16)),
+        calldata_floor=Uint(0),
+        access_list_addresses=set(),
+        access_list_storage_keys=set(),
+        accounts_with_paid_writes=set(),
+        state=state,
+        blob_versioned_hashes=(),
+        authorizations=(),
+        index_in_block=None,
+        tx_hash=None,
+        top_level_context=vm.TopLevelContext(
+            recipient=Address(to), is_create=False, data=data, value=U256(0)
+        ),
+        frame_context=None,
+    )
+    output = process_top_level(block_env, tx_env)
+    return {
+        "to": hx(to),
+        "data": hx(data),
+        "success": output.error is None,
+        "error": None if output.error is None else type(output.error).__name__,
+        "returnData": hx(output.return_data),
+    }
 
 
 def main() -> int:
@@ -321,6 +379,12 @@ def main() -> int:
     parser.add_argument("--account-key", help="harness: claim key (hex32) the account accepts")
     parser.add_argument("--account-nonce", type=int, help="harness: account nonce")
     parser.add_argument("--static-only", action="store_true", help="skip execution")
+    parser.add_argument(
+        "--call",
+        action="append",
+        default=[],
+        help="after execution, eth_call-equivalent TO:0xDATA from 0x..ca11 (repeatable)",
+    )
     args = parser.parse_args()
 
     try:
@@ -359,7 +423,16 @@ def main() -> int:
         chain_id = args.chain_id if args.chain_id is not None else int(txs[0].chain_id)
         output["prestate"] = {"file": args.alloc} if args.alloc else {"harness": alloc}
         output["chainId"] = chain_id
-        output["execution"] = execute(txs, alloc, env, chain_id)
+        call_specs = []
+        for spec in args.call:
+            to, _, data = spec.partition(":")
+            call_specs.append(
+                (bytes.fromhex(to.removeprefix("0x")), bytes.fromhex(data.removeprefix("0x")))
+            )
+        call_reports: List[Dict[str, Any]] = []
+        output["execution"] = execute(txs, alloc, env, chain_id, call_specs, call_reports)
+        if call_specs:
+            output["calls"] = call_reports
         ok = ok and all(
             r["included"] and r["allFramesSucceeded"] for r in output["execution"]
         )
