@@ -2,12 +2,14 @@
 //   nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 //
 // Every minute it reloads the push subscriptions that accounts registered through /api/push (private Vercel Blob).
-// Every few seconds it reads new ERC-20 `Transfer` logs to those accounts and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
+// Every few seconds it reads new `Transfer` logs to those accounts on Hegotá devnet-0 (USDC, tEUR, and ETH through the
+// EIP-7708 log from 0xff…fe) and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { del, get, list } from "@vercel/blob";
 import webpush, { WebPushError } from "web-push";
-import { createPublicClient, erc20Abi, formatUnits, getAddress, http, parseAbiItem, zeroAddress, type Address } from "viem";
+import { createPublicClient, formatUnits, getAddress, http, parseAbiItem, zeroAddress, type Address } from "viem";
+import deployment from "../deployments/705632405.json" with { type: "json" };
 import { isPushEndpoint, PUSH_PREFIX, type PushRecord } from "../app/src/lib/push-format.ts";
 import { ROOT, STATE_DIR } from "./lib/config.ts";
 
@@ -18,7 +20,7 @@ for (const name of ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "BLOB_READ_WRITE_TO
 }
 webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "https://qrypt.money", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
 
-const RPC = process.env.QPAY_NODE_RPC ?? "https://rpc.daisugi-devnet-0.ethpandaops.io";
+const RPC = process.env.QPAY_NODE_RPC ?? deployment.rpc;
 const STATE_FILE = process.env.QRYPT_PUSH_STATE ?? resolve(STATE_DIR, "push-watcher.json");
 const POLL_MS = 4_000;
 const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 60_000);
@@ -66,25 +68,18 @@ async function refreshSubscriptions() {
   if (after !== before) log(`${after} subscription(s) for ${next.size} account(s)`);
 }
 
-// --- token metadata --------------------------------------------------------------------------------------------
+// --- tokens ----------------------------------------------------------------------------------------------------
 
-const tokens = new Map<string, { symbol: string; decimals: number } | null>();
+/** The only contracts whose transfers notify anyone: ETH, the deployment's USDC and its other tokens. Lowercase address -> display. */
+const WATCHED = new Map<string, { symbol: string; decimals: number }>([
+  [ETH_LOG_ADDRESS, { symbol: "ETH", decimals: 18 }],
+  [deployment.usdc.toLowerCase(), { symbol: "USDC", decimals: 6 }],
+  ...deployment.tokens.map((t) => [t.address.toLowerCase(), { symbol: t.symbol, decimals: t.decimals }] as const),
+]);
 
-async function tokenInfo(address: Address) {
-  const key = address.toLowerCase();
-  if (key === ETH_LOG_ADDRESS) return { symbol: "ETH", decimals: 18 };
-  if (!tokens.has(key)) {
-    const [symbol, decimals] = await Promise.all([
-      client.readContract({ address, abi: erc20Abi, functionName: "symbol" }),
-      client.readContract({ address, abi: erc20Abi, functionName: "decimals" }),
-    ]).catch(() => [null, null]);
-    tokens.set(key, symbol === null || decimals === null ? null : { symbol, decimals });
-  }
-  return tokens.get(key)!;
-}
-
+/** Two decimals at least, then as many as the amount needs: 5.00 USDC, 0.000001 USDC, 0.0015 ETH (up to nine decimals for ETH). */
 const amount = (value: bigint, decimals: number) =>
-  Number(formatUnits(value, decimals)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  Number(formatUnits(value, decimals)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: Math.min(decimals, 9) });
 
 // --- delivery --------------------------------------------------------------------------------------------------
 
@@ -125,6 +120,7 @@ async function poll(last: bigint): Promise<bigint> {
   const to = head - from >= MAX_RANGE ? from + MAX_RANGE - 1n : head;
   const logs = await client.getLogs({
     event: transfer,
+    address: [...WATCHED.keys()].map((a) => getAddress(a)),
     args: { to: [...byAccount.keys()].map((a) => getAddress(a)) },
     fromBlock: from,
     toBlock: to,
@@ -133,14 +129,14 @@ async function poll(last: bigint): Promise<bigint> {
     // ERC-721 Transfers share the topic but index the token id: four topics, no value.
     if (l.topics.length !== 3 || l.args.value === undefined || !l.args.to || !l.args.from) continue;
     if (l.args.value === 0n || l.args.from.toLowerCase() === l.args.to.toLowerCase()) continue;
-    const token = await tokenInfo(l.address);
+    const token = WATCHED.get(l.address.toLowerCase());
     if (!token) continue;
     const from = l.args.from === zeroAddress ? "a mint" : short(l.args.from);
     await notify(l.args.to.toLowerCase(), {
       title: `Received ${amount(l.args.value, token.decimals)} ${token.symbol}`,
       body: `From ${from} · block ${l.blockNumber}`,
       tag: `${l.transactionHash}-${l.logIndex}`,
-      url: "/app?profile=falcon#activity",
+      url: "/app#activity",
     });
   }
   return to;

@@ -1,4 +1,103 @@
-/** Daisugi retired. Hegotá accounts deploy on first spend and pay their own fees. */
-export async function POST() {
-  return Response.json({error:"Daisugi retired. Hegotá uses self-paid test ETH."},{status:410})
+import { concat, createWalletClient, defineChain, encodeFunctionData, http, isHex, parseAbi, size, type Address, type Hex } from "viem"
+import { privateKeyToAccount } from "viem/accounts"
+import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
+import { CREATE2_DEPLOYER, SALT } from "../../packages/protocol/src/hegota-account/index.js"
+import { identityV2 } from "../../packages/protocol/src/hegota-account/v2.js"
+import { json } from "./_account-auth.js"
+import { chain, client } from "./_chain.js"
+
+const STARTER_USDC = 100_000_000n
+/** The tip for the onboarding EOA's own transactions. The devnet's base fee is a few wei, so this is nearly all of the price. */
+const TIP_WEI = 50_000_000n
+/** `eth_estimateGas` of a v2 deploy is about 880,000 (code deposit and two fresh slots are state gas); this is the floor. */
+const DEPLOY_GAS_FLOOR = 1_200_000n
+const MINT_GAS_FLOOR = 300_000n
+const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
+
+const devnet = defineChain({
+  id: Number(chain.chainId),
+  name: "Hegotá devnet-0",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: [chain.rpc] } },
+})
+
+/** One onboarding at a time per instance: they share the EOA's nonce. */
+let queue: Promise<unknown> = Promise.resolve()
+const serially = <T>(job: () => Promise<T>): Promise<T> => {
+  const run = queue.then(job, job)
+  queue = run.catch(() => undefined)
+  return run
+}
+
+async function deployAndMint(operatorKey: Hex, account: Address, initcode: Hex): Promise<{ created: boolean }> {
+  const operator = privateKeyToAccount(operatorKey)
+  const wallet = createWalletClient({ account: operator, chain: devnet, transport: http(chain.rpc) })
+  const data = concat([SALT, initcode])
+  const mintData = encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] })
+  const gasFor = async (to: Address, input: Hex, floor: bigint) => {
+    const estimate = await client.estimateGas({ account: operator.address, to, data: input }).catch(() => 0n)
+    return estimate * 3n / 2n > floor ? estimate * 3n / 2n : floor
+  }
+  const [deployGas, mintGas] = await Promise.all([gasFor(CREATE2_DEPLOYER, data, DEPLOY_GAS_FLOOR), gasFor(chain.usdc, mintData, MINT_GAS_FLOOR)])
+
+  for (let attempt = 0; ; attempt++) {
+    const [block, nonce] = await Promise.all([client.getBlock(), client.getTransactionCount({ address: operator.address, blockTag: "pending" })])
+    const maxFeePerGas = (block.baseFeePerGas ?? 0n) * 2n + TIP_WEI
+    const fees = { maxFeePerGas, maxPriorityFeePerGas: TIP_WEI, type: "eip1559" as const }
+    try {
+      // Both go out together and usually share a block; the mint is harmless if the deploy loses a race (open test token).
+      const deployHash = await wallet.sendTransaction({ to: CREATE2_DEPLOYER, data, gas: deployGas, nonce, ...fees })
+      const mintHash = await wallet.sendTransaction({ to: chain.usdc, data: mintData, gas: mintGas, nonce: nonce + 1, ...fees })
+      const [deployed, minted] = await Promise.all([
+        client.waitForTransactionReceipt({ hash: deployHash, pollingInterval: 2_000, timeout: 180_000 }),
+        client.waitForTransactionReceipt({ hash: mintHash, pollingInterval: 2_000, timeout: 180_000 }),
+      ])
+      if (deployed.status !== "success") {
+        // Someone deployed this account between our check and our transaction.
+        if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
+        throw Error(`account deployment reverted (${deployHash})`)
+      }
+      if (minted.status !== "success") throw Error(`minting the starter USDC reverted (${mintHash})`)
+      return { created: true }
+    } catch (err) {
+      // A nonce taken by another instance's onboarding: read it again and retry.
+      if (attempt < 2 && /nonce|already known|underpriced/i.test((err as Error).message)) continue
+      throw err
+    }
+  }
+}
+
+/**
+ * POST { pk: 0x<36-byte leanSPHINCS public key> } -> { account, created }.
+ * The v2 account's address is fixed by the key (CREATE2 through the Arachnid deployer), so the wallet already knows it. This
+ * deploys it and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the
+ * account pays its gas in USDC through /api/sponsor. Idempotent: an address that already has code returns `created: false`
+ * and mints nothing.
+ */
+export async function POST(request: Request): Promise<Response> {
+  const operatorKey = process.env.ONBOARD_KEY as Hex | undefined
+  if (!operatorKey) return json({ error: "onboarding is not configured (ONBOARD_KEY)" }, 500)
+  if (privateKeyToAccount(operatorKey).address.toLowerCase() !== chain.onboard.toLowerCase()) {
+    return json({ error: "the onboarding key does not match the deployment" }, 500)
+  }
+  let pk: unknown
+  try {
+    pk = ((await request.json()) as { pk?: unknown }).pk
+  } catch {
+    return json({ error: "expected a JSON body" }, 400)
+  }
+  if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
+
+  const { address: account, initcode } = identityV2(pk)
+  try {
+    if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return json({ account, created: false })
+    const { created } = await serially(async () => {
+      // Another request for this key may have finished while this one waited its turn.
+      if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
+      return deployAndMint(operatorKey, account, initcode)
+    })
+    return json({ account, created })
+  } catch (err) {
+    return json({ error: `account creation failed: ${(err as Error).message.split("\n")[0]}` }, 502)
+  }
 }

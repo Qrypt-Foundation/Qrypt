@@ -1,23 +1,49 @@
-import { createPublicClient, hashMessage, http, isHex, parseAbi, type Address } from "viem"
-import { chain } from "./_chain.js"
+import { hashMessage, isHex, size, type Address, type Hex } from "viem"
+import { PK_LEN, SIG_LEN } from "../../packages/lean/hegota/protocol.js"
+import { authorizeAccount, needsSigner } from "../../packages/protocol/src/hegota-account/server.js"
+import { SELECTOR } from "../../packages/protocol/src/hegota-account/v2.js"
+import { client } from "./_chain.js"
 
-/** Shared by the API routes that let an account write to our store: no passwords, the account's own signing key signs. */
+/**
+ * Shared by the API routes that let an account write to our store: no passwords, the account's own leanSPHINCS key signs
+ * the EIP-191 digest of the request's message, and the server checks that key against what the account holds onchain.
+ */
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
 
-const ERC1271_MAGIC = "0x1626ba7e"
 const MAX_SKEW_MS = 5 * 60 * 1000
-const erc1271 = parseAbi(["function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)"])
 
 export const freshTimestamp = (ts: unknown): ts is number => typeof ts === "number" && Math.abs(Date.now() - ts) <= MAX_SKEW_MS
 
-/** True if `account`'s current key signed EIP-191(message), checked by the account contract itself (ERC-1271). */
-export async function accountSigned(account: Address, message: string, signature: unknown): Promise<boolean> {
-  if (!isHex(signature)) return false
-  const client = createPublicClient({ transport: http(chain.rpc) })
-  const magic = await client
-    .readContract({ address: account, abi: erc1271, functionName: "isValidSignature", args: [hashMessage(message), signature] })
-    .catch(() => null)
-  return magic === ERC1271_MAGIC
+/** What a request carries to prove the account's key signed it: `signDigest(signer, hashMessage(message))`. */
+export interface AccountAuth {
+  /** 36-byte leanSPHINCS public key. */
+  pk: Hex
+  /** 5,646-byte signature. */
+  signature: Hex
+}
+
+const wellFormed = (auth: unknown): auth is AccountAuth => {
+  const a = auth as Partial<AccountAuth> | null | undefined
+  return !!a && isHex(a.pk) && size(a.pk) === PK_LEN && isHex(a.signature) && size(a.signature) === SIG_LEN
+}
+
+export type AuthResult = { ok: true } | { ok: false; status: number; error: string }
+
+/** Reads the account's code (and signer, for a v2 account) and decides. Reads fail closed with a 502. */
+export async function accountSigned(account: Address, message: string, auth: unknown): Promise<AuthResult> {
+  if (!wellFormed(auth)) return { ok: false, status: 400, error: "auth must be { pk: 36-byte hex, signature: 5,646-byte hex }" }
+  let code: Hex
+  let signerWord: Hex | null = null
+  try {
+    code = ((await client.getCode({ address: account })) ?? "0x") as Hex
+    if (needsSigner(code)) {
+      signerWord = (await client.call({ to: account, data: SELECTOR.signer })).data ?? null
+    }
+  } catch {
+    return { ok: false, status: 502, error: "could not read the account from the chain" }
+  }
+  const decision = authorizeAccount({ account, code, signerWord, pk: auth.pk, digest: hashMessage(message), signature: auth.signature })
+  return decision.ok ? { ok: true } : { ok: false, status: 401, error: decision.reason }
 }
