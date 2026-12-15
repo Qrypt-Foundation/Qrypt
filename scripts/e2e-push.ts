@@ -11,7 +11,7 @@ import { chromium, devices } from "playwright";
 import type { Address } from "viem";
 import { pushPath } from "../app/src/lib/push-format.ts";
 import { ROOT } from "./lib/config.ts";
-import { SHOTS, WALLET, create, evidence, shot, step, watch } from "./lib/hegota-wallet-e2e.ts";
+import { SHOTS, WALLET, create, evidence, expectStatus, shot, step, watch } from "./lib/hegota-wallet-e2e.ts";
 
 process.loadEnvFile(resolve(ROOT, ".env.local"));
 const { defaultBrowserType: _ignored, ...android } = devices["Pixel 7"];
@@ -30,7 +30,7 @@ try {
   await p.getByRole("switch", { name: "Payment received" }).click();
   const res = await posted;
   const body = res.request().postDataJSON();
-  assert.equal(res.status(), 200, await res.text());
+  await expectStatus(res, 200);
   assert(body.auth?.pk && body.auth?.signature && !("signature" in body), "signed with auth {pk, signature}");
   const endpoint = await p.evaluate(async () => (await (await navigator.serviceWorker.ready).pushManager.getSubscription())?.endpoint);
   stored = pushPath(address as Address, endpoint!);

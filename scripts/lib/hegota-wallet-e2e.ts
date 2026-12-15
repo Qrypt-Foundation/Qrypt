@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Page, Response } from "playwright";
 import { erc20Abi, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import deployment from "../../deployments/705632405.json" with { type: "json" };
 import { RUNTIME_V2 } from "../../packages/protocol/src/hegota-account/v2.ts";
@@ -26,6 +26,17 @@ export const shot = async (page: Page, name: string) => {
   await page.screenshot({ path, fullPage: true });
   return path;
 };
+
+/**
+ * A response body, or a note after 10 s: Playwright never settles body reads for responses that pass through a service
+ * worker, which the production site registers and the dev server doesn't.
+ */
+export const bodyOf = (r: Response) =>
+  Promise.race([r.text(), new Promise<string>((res) => setTimeout(() => res("(body unavailable through the service worker)"), 10_000))]);
+/** Fails with the body only when the status is wrong, so a passing check never waits on the body. */
+export async function expectStatus(r: Response, status: number) {
+  if (r.status() !== status) assert.fail(`${r.url()} answered ${r.status()}: ${await bodyOf(r)}`);
+}
 
 export const button = (p: Page, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 export const click = (p: Page, name: string | RegExp) => button(p, name).first().click();
@@ -81,7 +92,7 @@ export async function create(page: Page, opts: { passkey?: boolean; url?: string
   }
   const pk = (await onboard).postDataJSON().pk as Hex;
   const response = await onboarded;
-  const body = await response.json().catch(() => ({}));
+  const body = await bodyOf(response).then((t) => JSON.parse(t)).catch(() => ({}));
   const address = getAddress(await button(page, "Copy wallet address").getAttribute("title", { timeout: 180_000 }) ?? "");
   return { pk, address, onboard: { status: response.status(), ...body } };
 }

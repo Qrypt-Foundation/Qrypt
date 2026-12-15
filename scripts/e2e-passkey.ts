@@ -27,6 +27,7 @@ import {
   summary,
   until,
   watch,
+  expectStatus,
 } from "./lib/hegota-wallet-e2e.ts";
 
 async function saveRecovery(p: Page) {
@@ -34,7 +35,7 @@ async function saveRecovery(p: Page) {
   const put = p.waitForResponse((r) => r.url().endsWith("/api/recovery") && r.request().method() === "PUT", { timeout: 120_000 });
   await click(p, "Save passkey recovery");
   const res = await put;
-  assert.equal(res.status(), 200, await res.text());
+  await expectStatus(res, 200);
   await p.getByText("Passkey recovery saved.").waitFor();
   return res.request().postDataJSON() as { id: string; record: { account: string } };
 }
