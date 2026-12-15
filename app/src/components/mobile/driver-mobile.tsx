@@ -4,6 +4,7 @@ import {
   ArrowLeftRightIcon,
   ArrowUpFromLineIcon,
   CpuIcon,
+  DropletIcon,
   HistoryIcon,
   HouseIcon,
   KeyRoundIcon,
@@ -151,6 +152,20 @@ export function DriverMobile({
               </ItemContent>
             </Item>
           ))}
+          {!driver.archive && (
+            <Item
+              variant="outline"
+              render={<a href={driver.network.faucet} target="_blank" rel="noreferrer" />}
+            >
+              <ItemMedia variant="icon">
+                <DropletIcon />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>Get test ETH</ItemTitle>
+                <ItemDescription>Open the {driver.network.label} faucet</ItemDescription>
+              </ItemContent>
+            </Item>
+          )}
         </ItemGroup>
         {settings}
         <Button variant="outline" onClick={lock}>

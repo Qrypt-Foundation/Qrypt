@@ -1,9 +1,9 @@
 import type { CSSProperties } from "react"
-import { ArrowRightIcon, DownloadIcon } from "lucide-react"
+import { ArrowRightIcon, ArrowUpRightIcon, DownloadIcon } from "lucide-react"
 import { GatheringMark } from "@/components/brand/gathering-mark"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { HEGOTA_EXPLORER } from "@/lib/site"
+import { HEGOTA_EXPLORER, links } from "@/lib/site"
 
 /** The copy fades up in sequence once the mark has mostly gathered. */
 const rise = (step: number): CSSProperties => ({ animationDelay: `${900 + step * 150}ms` })
@@ -38,7 +38,16 @@ export function HeroCopy() {
         </Button>
       </div>
       <p className="text-sm text-muted-foreground motion-safe:animate-rise" style={rise(4)}>
-        Free · testnet for now
+        Free · testnet for now ·{" "}
+        <a
+          href={links.faucet}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-0.5 font-medium text-foreground underline-offset-4 hover:underline"
+        >
+          Get test ETH
+          <ArrowUpRightIcon aria-hidden className="size-3.5" />
+        </a>
       </p>
     </>
   )

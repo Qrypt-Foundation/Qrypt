@@ -4,6 +4,7 @@ import {
   ArrowLeftRightIcon,
   CpuIcon,
   DownloadIcon,
+  DropletIcon,
   KeyRoundIcon,
   ChevronsUpDownIcon,
   LockIcon,
@@ -173,6 +174,16 @@ export function DriverDashboard({
             <span className="font-mono text-muted-foreground tabular-nums">#{view.state.block}</span>
           </Badge>
           <span className="truncate text-xs text-muted-foreground">Signed with {driver.signature}</span>
+          {!driver.archive && (
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<a href={driver.network.faucet} target="_blank" rel="noreferrer" />}
+            >
+              <DropletIcon data-icon="inline-start" />
+              Get test ETH
+            </Button>
+          )}
           <Button variant="outline" onClick={lock} aria-label="Lock wallet">
             <LockIcon data-icon="inline-start" />
             Lock

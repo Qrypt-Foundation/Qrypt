@@ -13,6 +13,7 @@ export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ""
 export const links = {
   repo: "https://github.com/yashj09/Qrypt",
   telegram: "https://t.me/qryptdotmoney",
+  faucet: "https://faucet.hegota-devnet-0.ethpandaops.io/",
   contracts: "https://github.com/yashj09/Qrypt/tree/main/contracts",
   frametx: "https://github.com/yashj09/Qrypt/tree/main/packages/frametx",
   sponsor: "https://github.com/yashj09/Qrypt/blob/main/packages/frametx/src/sponsor.ts",
