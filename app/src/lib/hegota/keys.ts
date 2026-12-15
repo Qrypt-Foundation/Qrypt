@@ -1,3 +1,4 @@
+import type { SignerResult } from "./signer-core"
 import {
   concat,
   keccak256,
@@ -45,30 +46,53 @@ export type Key = {
 }
 
 type Signed = { pk: Hex; tx?: HegotaTx; signature?: Hex }
-function derive(seed: Hex, job: { tx?: HegotaTx; digest?: Hex } = {}) {
-  return new Promise<Signed>((resolve, reject) => {
-    const w = new Worker(new URL("./signer.worker.ts", import.meta.url), {
-      type: "module",
-    })
-    const close = () => {
-      clearTimeout(timer)
+type Job = { tx?: HegotaTx; digest?: Hex }
+/** Visible time a signer worker gets to answer. A key and a signature take a few seconds even on a phone. */
+const STALL_MS = 30000
+
+function inWorker(seed: Hex, job: Job) {
+  return new Promise<SignerResult | "stalled">((resolve) => {
+    let w: Worker
+    try {
+      w = new Worker(new URL("./signer.worker.ts", import.meta.url), {
+        type: "module",
+      })
+    } catch {
+      return resolve("stalled")
+    }
+    // Count only time the page is visible: a hidden page may pause its workers, and that is not a stall.
+    let visible = 0
+    let last = Date.now()
+    const tick = setInterval(() => {
+      const now = Date.now()
+      if (typeof document === "undefined" || document.visibilityState === "visible")
+        visible += now - last
+      last = now
+      if (visible >= STALL_MS) done("stalled")
+    }, 1000)
+    const done = (r: SignerResult | "stalled") => {
+      clearInterval(tick)
       w.terminate()
+      resolve(r)
     }
-    const timer = setTimeout(() => {
-      close()
-      reject(Error("Hegotá signer timed out."))
-    }, 120000)
-    w.onerror = () => {
-      close()
-      reject(Error("Hegotá signer unavailable."))
-    }
-    w.onmessage = ({ data }) => {
-      close()
-      if (data.error) reject(Error(data.error))
-      else resolve(data)
-    }
+    w.onerror = () => done("stalled")
+    w.onmessage = ({ data }) => done(data)
     w.postMessage({ seed, ...job })
   })
+}
+
+/**
+ * Signs in a short-lived worker. If the worker fails to start or never answers (seen on a phone right after the Face ID
+ * sheet), the same code runs on this thread, which already holds the seed.
+ */
+async function derive(seed: Hex, job: Job = {}): Promise<Signed> {
+  let r = await inWorker(seed, job)
+  if (r === "stalled") {
+    console.warn("Hegotá signer worker did not answer; signing on the main thread.")
+    r = (await import("./signer-core")).runSigner({ seed, ...job })
+  }
+  if ("error" in r) throw Error(r.error)
+  return r
 }
 
 function parse(record: Hex | null) {

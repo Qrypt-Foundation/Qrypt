@@ -27,6 +27,7 @@
     "test:passkey": "tsx scripts/e2e-passkey.ts",
     "test:pay-request": "tsx scripts/check-payment-request.ts",
     "test:mobile": "tsx scripts/e2e-mobile.ts",
+    "test:signer-fallback": "tsx scripts/e2e-signer-fallback.ts",
     "icons": "tsx scripts/make-icons.ts",
     "push-watcher": "tsx scripts/push-watcher.ts",
     "test:push": "tsx scripts/e2e-push.ts",
