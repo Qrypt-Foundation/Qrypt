@@ -8,6 +8,7 @@ const FOOTER_LINKS = [
   { href: "/inspect", label: "Inspector" },
   { href: "/app?profile=daisugi", label: "Daisugi backups" },
   { href: links.repo, label: "GitHub" },
+  { href: links.telegram, label: "Telegram", external: true },
   { href: "https://x.com/Qryptdotmoney", label: "Watch Before Q-Day", external: true },
 ]
 
