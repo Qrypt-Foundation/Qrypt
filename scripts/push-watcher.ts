@@ -106,11 +106,14 @@ async function notify(account: string, payload: { title: string; body: string; t
 
 // --- chain -----------------------------------------------------------------------------------------------------
 
+// The cursor names its chain: a cursor from another network, or past this chain's head, is not resumable.
+let chainId = 0;
 function loadCursor(): bigint | null {
   if (!existsSync(STATE_FILE)) return null;
-  return BigInt((JSON.parse(readFileSync(STATE_FILE, "utf8")) as { lastBlock: string }).lastBlock);
+  const saved = JSON.parse(readFileSync(STATE_FILE, "utf8")) as { chainId?: number; lastBlock: string };
+  return saved.chainId === chainId ? BigInt(saved.lastBlock) : null;
 }
-const saveCursor = (block: bigint) => writeFileSync(STATE_FILE, JSON.stringify({ lastBlock: block.toString() }));
+const saveCursor = (block: bigint) => writeFileSync(STATE_FILE, JSON.stringify({ chainId, lastBlock: block.toString() }));
 
 async function poll(last: bigint): Promise<bigint> {
   const head = await client.getBlockNumber();
@@ -143,9 +146,10 @@ async function poll(last: bigint): Promise<bigint> {
 }
 
 async function main() {
+  chainId = await client.getChainId();
   const head = await client.getBlockNumber();
   const saved = loadCursor();
-  let last = saved === null || head - saved > MAX_CATCH_UP ? head : saved;
+  let last = saved === null || saved > head || head - saved > MAX_CATCH_UP ? head : saved;
   log(`watching ${RPC} from block ${last + 1n}`);
   await refreshSubscriptions();
   let refreshedAt = Date.now();
