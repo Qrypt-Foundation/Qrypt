@@ -35,7 +35,8 @@
     "test:swap-encoding": "tsx scripts/check-swap.ts",
     "swap": "tsx scripts/swap.ts",
     "test:swap": "tsx scripts/e2e-swap.ts",
-    "check:api": "tsx scripts/check-api.ts"
+    "check:api": "tsx scripts/check-api.ts",
+    "check:deployed": "tsx scripts/check-deployed-api.ts"
   },
   "dependencies": {
     "@qpay/falcon": "workspace:*",
