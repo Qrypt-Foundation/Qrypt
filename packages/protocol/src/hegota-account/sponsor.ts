@@ -1,9 +1,9 @@
 // Gas sponsorship paid in test USDC: the wallet builds the transaction with `buildSponsored`, the sponsor API checks it with
 // `checkSponsored` before co-signing. Both sides import this file so they agree on the repay amount and the frame layout.
 import { decodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
-import type { HegotaTx } from "../hegota.ts";
-import { CREATE2_DEPLOYER as CREATE2_DEPLOYER_ADDRESS, LEANSPHINCS_VERIFIER, SALT } from "./index.ts";
-import { buildV2, erc20TransferCall, identityFor, initCodeV2, sponsorOf, validationPrefix, MEMPOOL_PREFIX_CAP, SECP256K1_VERIFIER, type BuildV2Params } from "./v2.ts";
+import type { HegotaTx } from "../hegota.js";
+import { CREATE2_DEPLOYER as CREATE2_DEPLOYER_ADDRESS, LEANSPHINCS_VERIFIER, SALT } from "./index.js";
+import { buildV2, erc20TransferCall, identityFor, initCodeV2, sponsorOf, validationPrefix, MEMPOOL_PREFIX_CAP, SECP256K1_VERIFIER, type BuildV2Params } from "./v2.js";
 
 export interface SponsorTerms {
   sponsor: Address;

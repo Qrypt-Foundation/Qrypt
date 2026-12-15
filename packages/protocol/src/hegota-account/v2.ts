@@ -17,9 +17,9 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { hegotaHashes, leanProofFrame, type HegotaTx, type ProofFrame } from "../hegota.ts";
-import { hegotaFixture } from "../profiles.ts";
-import { CREATE2_DEPLOYER, LEANSPHINCS_VERIFIER, SALT, maxGas } from "./index.ts";
+import { hegotaHashes, leanProofFrame, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { hegotaFixture } from "../profiles.js";
+import { CREATE2_DEPLOYER, LEANSPHINCS_VERIFIER, SALT, maxGas } from "./index.js";
 
 export const SECP256K1_VERIFIER: Address = "0x00000000000000000000000000000000000081a1";
 

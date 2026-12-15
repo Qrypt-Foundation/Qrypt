@@ -4,9 +4,9 @@
  * the frame transaction's signing hash. Offline only: no RPC, no key storage, no submission.
  */
 import { bytesToHex, hexToBytes, keccak256, size, type Address, type Hex } from "viem";
-import { hegotaHashes, leanProofFrame, type HegotaTx } from "../../protocol/src/hegota.ts";
-import { hegotaFixture } from "../../protocol/src/profiles.ts";
-import { LeanSphincs, MSG_LEN, PK_LEN, SIG_LEN, verify } from "./scheme.ts";
+import { hegotaHashes, leanProofFrame, type HegotaTx } from "../../protocol/src/hegota.js";
+import { hegotaFixture } from "../../protocol/src/profiles.js";
+import { LeanSphincs, MSG_LEN, PK_LEN, SIG_LEN, verify } from "./scheme.js";
 
 /** Provisional devnet address of the verifier (protocol_verifiers/__init__.py). */
 export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
@@ -68,4 +68,4 @@ export function verifyHegota(tx: HegotaTx): boolean[] {
   );
 }
 
-export { LeanSphincs, verify, PROFILES, SIG_LAYOUT, MSG_LEN, PK_LEN, SIG_LEN, SEED_LEN } from "./scheme.ts";
+export { LeanSphincs, verify, PROFILES, SIG_LAYOUT, MSG_LEN, PK_LEN, SIG_LEN, SEED_LEN } from "./scheme.js";

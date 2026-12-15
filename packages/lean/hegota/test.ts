@@ -220,7 +220,7 @@ test("signer and verifier import graph uses no Node built-ins", () => {
         continue;
       }
       const next = new URL(spec, url);
-      visit(next.pathname.endsWith(".ts") ? next : new URL(`${spec}.ts`, url));
+      visit(next.pathname.endsWith(".ts") ? next : new URL(next.pathname.endsWith(".js") ? spec.replace(/\.js$/, ".ts") : `${spec}.ts`, url));
     }
   };
   visit(new URL("./protocol.ts", import.meta.url));

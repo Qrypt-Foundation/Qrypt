@@ -2,8 +2,8 @@
 // Browser-safe: viem and the offline Hegotá codec only. No RPC, keys, signing or broadcast.
 // Rules follow ethereum/execution-specs 58942c65b3 (Bogotá, EIP-8141 proof frames).
 import { concat, fromRlp, getContractAddress, isAddress, isHex, keccak256, size, slice, toHex, toRlp, type Address, type Hex } from "viem";
-import { encodeHegota, leanProofFrame, type HegotaTx, type ProofFrame } from "../hegota.ts";
-import { hegotaFixture } from "../profiles.ts";
+import { encodeHegota, leanProofFrame, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { hegotaFixture } from "../profiles.js";
 
 /** What the live devnet served on 15 December 2026 (read-only RPC). Check `chainId` and `genesis` before signing. */
 export const hegotaDevnet0 = {

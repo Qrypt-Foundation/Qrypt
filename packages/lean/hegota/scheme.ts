@@ -9,8 +9,8 @@
  * signature counting, no key storage. Runs in Node and in browsers or Web Workers: SHAKE256 comes from ./shake.ts and
  * Keccak-256 from viem, with no Node built-ins.
  */
-import { concatBytes, equalBytes, keccak } from "../bytes.ts";
-import { shake256 } from "./shake.ts";
+import { concatBytes, equalBytes, keccak } from "../bytes.js";
+import { shake256 } from "./shake.js";
 
 // Parameters
 export const N = 18;

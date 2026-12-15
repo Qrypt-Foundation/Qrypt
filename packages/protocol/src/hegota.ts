@@ -1,6 +1,6 @@
 // Offline only, execution-specs 58942c65b3. No signer, RPC or admission policy.
 import { concat, fromRlp, keccak256, size, slice, toHex, toRlp, type Address, type Hex } from "viem";
-import { hegotaFixture } from "./profiles.ts";
+import { hegotaFixture } from "./profiles.js";
 
 export interface ProofFrame {
   mode: 0 | 1 | 2 | 3;
