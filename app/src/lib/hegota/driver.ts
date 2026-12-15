@@ -117,11 +117,13 @@ async function settle(address: Address, at: number): Promise<Attempt | null> {
     r.payer.toLowerCase() !== attempt.payer.toLowerCase()
   )
     throw Error("Unexpected fee payer in the receipt.")
+  // A frame receipt has no transaction-level status (EIP-8141), and the devnet's upstreams disagree on the one the RPC
+  // adds, so the outcome is the frames' outcome.
   const frames = r.frameReceipts
   attempt.status =
     frames?.length !== attempt.frames
       ? "unconfirmed"
-      : Number(r.status) === 1 && frames.every((f) => Number(f.status) === 1)
+      : frames.every((f) => Number(f.status) === 1)
         ? "included"
         : "failed"
   attempt.block = Number(r.blockNumber)

@@ -202,10 +202,11 @@ export default function DappPage() {
         const receipt = (await w.provider.request({
           method: "eth_getTransactionReceipt",
           params: [hash],
-        })) as { status: Hex; blockNumber: Hex } | null
+        })) as { status: Hex; blockNumber: Hex; frameReceipts?: { status: Hex }[] } | null
         if (receipt) {
+          const frames = receipt.frameReceipts
           setTipped(
-            receipt.status === "0x1"
+            (frames?.length ? frames.every((f) => f.status === "0x1") : receipt.status === "0x1")
               ? `Tip included in block ${BigInt(receipt.blockNumber)}.`
               : "The tip transaction failed."
           )

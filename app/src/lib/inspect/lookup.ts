@@ -222,8 +222,10 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
     if (!block || block.hash !== rpcReceipt.blockHash) throw Error("The receipt's block is no longer canonical. Try again.")
     const gasUsed = BigInt(rpcReceipt.gasUsed)
     const price = rpcReceipt.effectiveGasPrice ? BigInt(rpcReceipt.effectiveGasPrice) : undefined
+    const frames = rpcReceipt.frameReceipts
     live.receipt = {
-      status: bit(rpcReceipt.status),
+      // Frame receipts carry no transaction-level status (EIP-8141); the RPC's is unreliable, so judge by the frames.
+      status: frames?.length ? (frames.every((f) => bit(f.status) === 1) ? 1 : 0) : bit(rpcReceipt.status),
       gasUsed,
       effectiveGasPrice: price,
       fee: price === undefined ? undefined : gasUsed * price,

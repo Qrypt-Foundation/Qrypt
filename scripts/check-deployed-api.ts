@@ -69,7 +69,7 @@ for (let i = 0; i < 140 && !receipt; i++) {
   if (!receipt) await new Promise((r) => setTimeout(r, 3000));
 }
 assert(receipt, "no receipt within 7 minutes");
-ok(receipt.status === "0x1" && receipt.frameReceipts!.every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
+ok(receipt.frameReceipts!.length > 0 && receipt.frameReceipts!.every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
 ok(receipt.payer?.toLowerCase() === deployment.sponsor.toLowerCase(), `the sponsor paid the gas; the account repaid ${Number(repay) / 1e6} test USDC`);
 
 const rid = sha256(toHex("qrypt-deployed-check/" + toHex(randomBytes(16))));

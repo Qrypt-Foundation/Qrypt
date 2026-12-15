@@ -102,7 +102,6 @@ async function check(file: string, frames: number, label: string) {
   assert.equal(receipt.transactionHash, txHash);
   assert.equal((await block(receipt.blockNumber)).hash, receipt.blockHash);
   assert.equal(receipt.payer.toLowerCase(), sender.address.toLowerCase());
-  assert.equal(Number(receipt.status), 1);
   assert.equal(receipt.frameReceipts.length, frames);
   assert(receipt.frameReceipts.every((f) => Number(f.status) === 1));
   assert.equal(
