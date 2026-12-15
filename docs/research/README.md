@@ -1,5 +1,7 @@
 # Qrypt research index
 
+**15 December 2026 · [Hegotá full port](hegota-transition.md#full-port).** Every Daisugi wallet feature except the Falcon profile now runs on Hegotá devnet-0. A new account holds no ETH and repays a sponsor in test USDC. Account v2 adds key rotation and ERC-1271 approvals. Every shape landed live in blocks 3339 to 3348. The live mempool caps PROOF + VERIFY at 100,000 gas, so the Falcon profile stays a Daisugi archive.
+
 **15 December 2026 · [Hegotá devnet-0 transition](hegota-transition.md).** The default wallet now targets Hegotá. Qrypt's own first payment landed in block 3124 and a repeat payment in block 3129. Daisugi instructions below are historical. Its services have retired.
 
 **14 December 2026 · Research and local experiments · Ethereum core developers first · 90-day horizon**
@@ -40,6 +42,7 @@ Each report links its primary evidence next to the relevant claim. The table ide
 
 | Research | Decision it supports | Main sources and status |
 |---|---|---|
+| [27 · Hegotá full port](hegota-transition.md#full-port) | Can every wallet feature run on Hegotá devnet-0 with a zero-ETH account? | [Live shapes](../../spikes/hegota-live/p6-v2-shapes.json), blocks 3339–3348. [Account v2 cases](../../spikes/hegota-client/evidence/account-v2-report.json), offline. [Decision log](../../.audit/hegota-port.tsv). Live and offline. |
 | [19 · Payments, swaps and app approvals](phase-2.md) | Which features work with leanSPHINCS? | [Browser suite](../../scripts/e2e-lean.ts), [policy tests](../../scripts/check-lean-payments.ts) and read-only Daisugi checks. |
 | [20 · Phase 2 public checks](phase-2-live.md) | Can the integrated wallet activate and trade with operator requests blocked? | [Receipt verifier](../../scripts/verify-lean-receipts.ts), blocks 180302–180321. Faucet, two payments and two swaps. |
 | [21 · Key rotation](rotation.md) | Does an old signature stop working at the same address? | [Historical verification](../../scripts/verify-lean-receipts.ts), blocks 180339–180340. |
@@ -69,9 +72,9 @@ Each report links its primary evidence next to the relevant claim. The table ide
 
 ## Earlier sequence retained for comparison
 
-- **First month** — Get another developer to reproduce the two surviving states. Add one real app's login and permission checks. Publish only after review and authorization.
-- **Second month** — Rehearse a lost device, an unavailable sponsor and an undeployed account. Compare a second execution environment only after confirming its exact profile.
-- **Third month** — Aim for two independent reproductions, one externally retained test or integration and one end-to-end app journey. If maintainers need only fixtures, let those be the product.
+- **First month.** Get another developer to reproduce the two surviving states. Add one real app's login and permission checks. Publish only after review and authorization.
+- **Second month.** Rehearse a lost device, an unavailable sponsor and an undeployed account. Compare a second execution environment only after confirming its exact profile.
+- **Third month.** Aim for two independent reproductions, one externally retained test or integration and one end-to-end app journey. If maintainers need only fixtures, let those be the product.
 
 A “first” claim would be premature. [Adjacent projects](landscape.md) already cover PQ accounts, third-party gas, permits and wallet extensions. The time-sensitive opportunity is to give implementers cases they can keep while the interfaces are changing. A general consumer launch or claims of production security would require separate evidence and review.
 

@@ -1,16 +1,119 @@
 # Qrypt
 
-**Experimental EIP-8141 wallet for Hegotá devnet-0.** Daisugi retired on 14 December 2026. [Open the wallet](https://www.qrypt.money/app) or [access Daisugi backups](https://www.qrypt.money/app?profile=daisugi).
+**Experimental post-quantum wallet for Hegotá devnet-0.** [Open the wallet](https://www.qrypt.money/app) or [access Daisugi backups](https://www.qrypt.money/app?profile=daisugi).
 
-Create a fresh leanSPHINCS account, verify its encrypted backup and use only Hegotá test ETH. Existing keys and balances stay on their original network. The first release targets native transfers. The signer and contracts are unaudited.
+Your key signs every account transaction with leanSPHINCS, a hash-based signature that Hegotá checks with a native verifier. Accounts are EIP-8141 frame-transaction accounts. Everything runs on a devnet with test ETH and test tokens. The signer, the account and the sponsor are unaudited.
 
-Read the [transition guide](docs/research/hegota-transition.md) for the RPC, faucet, limitations and reproducible checks. Run `pnpm app` for local development, `pnpm test:hegota:wallet` for the simulated browser flow, `pnpm test:hegota:live` for a public proof and `pnpm test:daisugi:archive` for historical evidence. The [inspector](https://www.qrypt.money/inspect) supports both envelope revisions.
+A new account needs no ETH. Onboarding deploys it and gives it 100 test USDC, and every transaction can repay its gas in test USDC. Read the [transition guide](docs/research/hegota-transition.md) for the live evidence and the [architecture](docs/architecture.md) for how it fits together.
 
-## Historical Daisugi documentation
+## What the wallet does
 
-The following deployment, feature and operational notes describe the retired network. Its onboarding and sponsorship endpoints are disabled.
+| Feature | How |
+| --- | --- |
+| Send and receive | Test ETH, test USDC, tEUR and any ERC-20 you add. Activity is read from chain logs, including ETH through EIP-7708 transfer logs. |
+| Gas in test USDC | A sponsor pays the gas in test ETH. The transaction's first call repays it the maximum fee in test USDC at 3,000 USDC per ETH. |
+| Self-paid gas | An account that holds test ETH can pay for itself without the sponsor |
+| Swap | Uniswap v4, deployed by Qrypt on Hegotá. USDC, tEUR and ETH. Approvals and the swap run as one atomic batch, so a price move past your minimum undoes all of it. |
+| Test-token mint | Claim test USDC or tEUR from the wallet |
+| Rotate the key | `rotate` needs a proof by the new key in the same transaction. The address stays the same, and the old key stops working. |
+| Passkey recovery | The key is encrypted under a passkey's WebAuthn PRF output and stored on our server. A new device recovers it with one prompt. |
+| Sign in to dapps | The wallet records the message hash onchain with `approveHash`. Dapps check it with the account's ERC-1271 `isValidSignature`. |
+| Notifications and pay links | Push notifications for incoming payments, payment-request QR codes and `/pay` links |
+| Legacy accounts | If your key's first-release v1 address holds ETH, the wallet moves it to your current account in one transaction |
+| Desktop, phone, extension | The same driver runs the desktop dashboard and the phone layout. The extension (0.5.0) and the `/connect` popup for dapps use it too, with ERC-1271 message signing. |
 
-## Falcon demo and public transaction evidence
+## How a payment works
+
+A sponsored payment is one EIP-8141 frame transaction:
+
+| Mode | Runs as | What it does |
+| --- | --- | --- |
+| PROOF | leanSPHINCS verifier `0x…81a3` | Your key's signature of the signing hash |
+| PROOF | secp256k1 verifier `0x…81a1` | The sponsor's signature of the same hash |
+| DEFAULT | CREATE2 deployer | Deploys your account. Only on the first spend. |
+| VERIFY | your account | Checks that your current key signed, then approves execution |
+| VERIFY | the sponsor | Approves payment |
+| SENDER | your account | `usdc.transfer(sponsor, fee)` |
+| SENDER | your account | The payment, swap or other call |
+
+1. The browser builds the frames and signs with leanSPHINCS.
+2. The wallet sends the transaction to `/api/sponsor`. The sponsor checks the frame layout, the repay, your key and your USDC balance, then returns its secp256k1 signature.
+3. The wallet adds that signature and submits the transaction to the public mempool through the `/api/hegota` relay.
+
+The first sponsored payment from a fresh account deployed it and paid in block 3339, using 1,440,384 gas and repaying 0.216 test USDC ([evidence](spikes/hegota-live/p6-v2-shapes.json)).
+
+## Open risks
+
+- **Open mint, free onboarding.** Sponsored gas costs an attacker nothing. The only limit is a cap of 0.01 test ETH per transaction.
+- **Permanent approvals.** A hash approved for a dapp with `approveHash` stays approved. There is no revoke, and a key rotation does not clear it.
+- **The sponsor is a server we run.** It cannot move funds, because only your key approves execution. If it is down, you can send only by paying gas in test ETH.
+- **The sponsor charges the maximum fee.** Unused gas is not refunded in USDC.
+- **The format may change.** Devnet-1 and larger leanSPHINCS parameters discussed for Hegotá may change the signature format, which would need new accounts.
+- **No Falcon on Hegotá.** The live mempool caps PROOF and VERIFY at 100,000 gas. A Falcon-512 proof checked by a contract costs about 295,000, so the Falcon profile stays a Daisugi archive.
+
+## Run it locally
+
+Requirements: Node 24, pnpm, Foundry.
+
+```sh
+pnpm install
+pnpm build:contracts
+npx tsx scripts/deploy-hegota.ts --verify   # read-only if everything is deployed
+SPONSOR_KEY="$(cat .qpay/hegota-sponsor.key)" ONBOARD_KEY="$(cat .qpay/hegota-onboard.key)" \
+  pnpm --filter app exec vite --port 5180    # the site on http://localhost:5180, with /api served by Vite
+```
+
+The dev server also reads `.env.local`. Keys live in `.qpay/`, which is never committed. They are disposable devnet keys. See the [runbook](docs/runbook.md) to deploy contracts, set the Vercel keys and run the push watcher.
+
+| Variable | Where | What |
+| --- | --- | --- |
+| `SPONSOR_KEY` | server | The gas sponsor's EOA. Its address must equal `sponsor` in `deployments/705632405.json`. |
+| `ONBOARD_KEY` | server | The EOA that deploys new accounts and mints their test USDC. Its address must equal `onboard`. |
+| `BLOB_READ_WRITE_TOKEN` | server | Vercel Blob store for passkey recovery and push subscriptions |
+| `QPAY_NODE_RPC` | server and scripts, optional | Node RPC. Defaults to `rpc` in the manifest. |
+
+## Tests
+
+```sh
+pnpm test:hegota          # signer and encoding vectors
+pnpm test:hegota:client   # the pinned reference client, including 19 account v2 cases
+pnpm test:hegota:live     # read-only check of the live devnet
+pnpm check:api            # sponsor, onboarding, relay, recovery and push handlers against the live devnet
+```
+
+The browser suites need the dev server above and send live devnet transactions:
+
+```sh
+npx tsx scripts/e2e-hegota.ts   # onboard, sponsored payment, mint, rotation, dapp signature, legacy move
+pnpm test:web
+pnpm test:mobile
+pnpm test:swap
+pnpm test:passkey
+pnpm test:push
+```
+
+## Repo map
+
+| Path | What |
+| --- | --- |
+| `app/` | The site: landing page, `/app` wallet, `/connect`, `/dapp`, `/pay`, `/inspect` |
+| `app/api/` | Vercel functions: `hegota` (RPC relay), `onboard`, `sponsor`, `recovery`, `push` |
+| `app/src/lib/hegota/` | The Hegotá wallet driver, keys, RPC client and signing worker |
+| `packages/protocol/src/hegota-account/` | Account v1 and v2, the sponsor policy and the API authorization. See its [README](packages/protocol/src/hegota-account/README.md). |
+| `packages/lean/hegota/` | The leanSPHINCS signer |
+| `extension/` | MV3 extension shell. Its pages are built from `app/src` into `extension/dist`. |
+| `scripts/deploy-hegota.ts` | Deploys test tokens and Uniswap v4 and writes the manifest |
+| `deployments/705632405.json` | Live Hegotá devnet-0 addresses, bundled into the app and the API |
+| `spikes/hegota-client/` | Reference-client checks, with evidence in `evidence/` |
+| `spikes/hegota-live/` | Live probes: the mempool cap, Falcon, sponsorship and every account v2 shape |
+| `.audit/hegota-port.tsv` | Decision log of the Hegotá port, with evidence |
+| `deployments/701563864.json`, `packages/frametx/`, `packages/falcon/`, `contracts/falcon/` | The Daisugi Falcon build, kept as an archive |
+
+## Daisugi and Falcon archive
+
+Daisugi retired on 14 December 2026. The sections below describe the Falcon build that ran there. Its onboarding and sponsorship endpoints are disabled.
+
+### Falcon demo and public transaction evidence
 
 The following sections describe the sponsored [Falcon demo](http://localhost:5180/app?profile=falcon). Its receipts cover a different account implementation.
 
@@ -34,7 +137,7 @@ curl -s -X POST -H 'content-type: application/json' https://rpc.daisugi-devnet-0
   --data '{"jsonrpc":"2.0","id":1,"method":"eth_getTransactionReceipt","params":["0xb9b798075bb0f521d3dcf9e0acb58f3feaeb57c0b4e82f72b583f323b3b7492e"]}'
 ```
 
-## How a payment works
+### How a payment works
 
 Every wallet transaction is one EIP-8141 frame transaction. A payment has four frames:
 
@@ -55,7 +158,7 @@ The fee is `ceil(maxFee * usdcPerEth / 1e18)`, where `maxFee` is the most the tr
 
 See [docs/architecture.md](docs/architecture.md) for the wire format, the contracts and the sponsor policy.
 
-## Trade-offs
+### Trade-offs
 
 - **Not NIST Falcon signatures.** The lattice math is Falcon-512 (ZKNOX's NTT code), but hash-to-point uses keccak256 in counter mode instead of SHAKE256. SHAKE256 alone costs about 478k gas in the EVM, and Daisugi's mempool caps VERIFY gas at 500k. With keccak a verify costs about 297k gas. Signatures from a standard Falcon library won't verify. The wallet signs with `@noble/post-quantum`, patched to the same hash (`patches/`).
 - **The gas sponsor is a server we run.** It holds an ETH float and co-signs transactions that repay it. It can't move your funds: its signature only approves payment, and only your Falcon key approves execution. But if it's down, the app can't send, and it could refuse to sign. If a repayment fails anyway, the sponsor loses that transaction's gas.
@@ -64,7 +167,7 @@ See [docs/architecture.md](docs/architecture.md) for the wire format, the contra
 - **Onboarding is open.** Each new key gets a deployed account and 100 test USDC from our float, with no sybil check. That's fine for test funds.
 - **Daisugi is a devnet.** It can be reset. Upstream EIP-8141 has already moved on (PROOF frames), so a later devnet will need another port.
 
-## The wallet
+### The wallet
 
 | Feature | How |
 |---|---|
@@ -83,7 +186,7 @@ See [docs/architecture.md](docs/architecture.md) for the wire format, the contra
 
 **Install the extension:** download [qrypt-extension.zip](https://qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. Select **Open leanSPHINCS wallet** to create a wallet or restore an encrypted backup in a tab. The toolbar opens the leanSPHINCS wallet by default. The website and extension store separate vaults. Use one signing device at a time. The Falcon demo and optional sponsorship need the hosted API. This build is distributed as a ZIP outside the Chrome Web Store.
 
-## Run it locally
+### Run it locally
 
 Requirements: Node 24, pnpm, Foundry.
 
@@ -104,7 +207,7 @@ All of these talk to Daisugi. `pnpm setup` and `pnpm deploy:uniswap` are idempot
 
 Keys live in `.qpay/`, which is never committed. They are disposable testnet keys: the deployer, the sponsor, the onboard operator and the demo account's Falcon seed.
 
-### Environment
+#### Environment
 
 | Variable | Where | What |
 |---|---|---|
@@ -119,7 +222,7 @@ In dev, `vite.config.ts` loads `ONBOARD_KEY` and `SPONSOR_KEY` from `.qpay/daisu
 
 The browser and the server use different RPCs on purpose. The ethpandaops endpoint returns the node's own rejection reasons but sends no CORS headers, so the browser uses `daisugi.fyi/rpc`, which allows any origin.
 
-## Tests
+### Tests
 
 ```sh
 pnpm build:contracts && (cd contracts/falcon && forge test)   # 6 tests: wallet signatures verify, tampering is
@@ -147,32 +250,15 @@ pnpm test:extension  # loads extension/dist (build it first): onboard, lock and 
 
 All of these passed on Daisugi after the port.
 
-## Repo map
-
-| Path | What |
-|---|---|
-| `app/` | The site: landing page, `/app` wallet, `/connect`, `/dapp`, `/pay` |
-| `app/api/` | Vercel functions: `onboard`, `sponsor`, `recovery`, `push` |
-| `extension/` | MV3 extension shell. Its pages are built from `app/src` into `extension/dist` |
-| `packages/frametx/` | Frame transaction encoding, the wallet transaction builder, the sponsor policy, EOA transactions, CREATE2 accounts |
-| `packages/falcon/` | Falcon-512 signer on `@noble/post-quantum` |
-| `contracts/src/` | `QryptAccount.yul`, `MockUSDC`, `MockToken` (tEUR) |
-| `contracts/falcon/` | `QryptFalconVerifier`, `FalconKeyConverter`, forge tests |
-| `patches/` | The keccak hash-to-point patch for `@noble/post-quantum` |
-| `scripts/` | Deploy, CLI send and swap, API and atomic-batch checks, Playwright suites, push watcher |
-| `deployments/701563864.json` | Live Daisugi addresses, bundled into the app and the API |
-| `spikes/daisugi/` | The throwaway spike that proved Falcon fits Daisugi's mempool |
-| `.audit/daisugi-port.tsv` | Decision trail of the Daisugi port, with evidence |
-
 ## History
 
 Qrypt started at ETHGlobal Mumbai 2026 on an ethrex EIP-8141 devnet (chain 1337), with a USDC paymaster contract, a staking registry, an account factory and an ERC-8421 alt-mempool sidecar rule. It targeted the EF alt-mempool prize and Uniswap's "Build with Uniswap" prize. The hackathon demo video (3:53) is [qrypt-demo-final.mp4](https://github.com/yashj09/Qrypt/releases/download/demo-video/qrypt-demo-final.mp4).
 
-That devnet is gone, and the stack now runs on Daisugi. These are kept as history and describe the old design: `devnet/`, `sidecar/`, [docs/mempool-safety.md](docs/mempool-safety.md), [docs/submission.md](docs/submission.md), [docs/hackathon-checklist.md](docs/hackathon-checklist.md), [docs/plan.md](docs/plan.md), [docs/progress.md](docs/progress.md), [docs/demo.md](docs/demo.md), [docs/video.md](docs/video.md) and [FEEDBACK.md](FEEDBACK.md). Why each piece changed is in [docs/decisions.md](docs/decisions.md).
+That devnet is gone. The stack moved to Daisugi and then, on 15 December 2026, to Hegotá devnet-0. These are kept as history and describe the old design: `devnet/`, `sidecar/`, [docs/mempool-safety.md](docs/mempool-safety.md), [docs/submission.md](docs/submission.md), [docs/hackathon-checklist.md](docs/hackathon-checklist.md), [docs/plan.md](docs/plan.md), [docs/progress.md](docs/progress.md), [docs/demo.md](docs/demo.md), [docs/video.md](docs/video.md) and [FEEDBACK.md](FEEDBACK.md). Why each piece changed is in [docs/decisions.md](docs/decisions.md).
 
 ## Built on
 
-Nethermind's EIP-8141 build (Daisugi), ZKNoxHQ/ETHFALCON (Falcon NTT verifier), `@noble/post-quantum` (Falcon signer, patched), Uniswap v4 (`@uniswap/v4-core`, `v4-periphery`, `universal-router` artifacts), viem, Foundry, Vite, React, shadcn/ui.
+Ethereum execution-specs (the Hegotá reference client), lean-sphincs (leanSPHINCS signer), Nethermind's EIP-8141 build (Daisugi), ZKNoxHQ/ETHFALCON (Falcon NTT verifier), `@noble/post-quantum` (Falcon signer, patched), Uniswap v4 (`@uniswap/v4-core`, `v4-periphery`, `universal-router` artifacts), viem, Foundry, Vite, React, shadcn/ui.
 
 ## AI usage
 

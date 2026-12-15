@@ -1,5 +1,7 @@
 # USDC-sponsored payment · Daisugi block 180372
 
+> **Hegotá update, 15 December 2026.** Hegotá devnet-0 now runs sponsorship with a different frame layout and policy, in [`sponsor.ts`](../../packages/protocol/src/hegota-account/sponsor.ts). The sponsor's secp256k1 signature is a PROOF frame, and the repay is the account's first call. A fresh account that held no ETH made a sponsored first spend in Hegotá block 3339 ([evidence](../../spikes/hegota-live/p6-v2-shapes.json)). See [the full port](hegota-transition.md#full-port). This page describes Daisugi only, and `app/api/sponsor.ts` now holds the Hegotá handler.
+
 The restored web wallet [sent 0.1 test USDC](https://explorer.daisugi.fyi/tx/0x50e49a2bf7cf6239019ae90f5f40836774add21ae95277d82fd09492b467ac16) to the earlier disposable account. The browser called a local instance of the [sponsor handler](../../app/api/sponsor.ts) using the configured Daisugi test sponsor. The wallet submitted the resulting transaction to the public RPC. No production API was deployed or exercised.
 
 All four frames succeeded. The wallet approved execution, the sponsor approved payment, and the wallet transferred the repayment followed by the requested amount. Nonce advanced from 8 to 9. The wallet held test ETH throughout, so this run does not establish admission with a zero ETH balance.

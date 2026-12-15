@@ -1,24 +1,151 @@
 # Architecture
 
-**15 December 2026 · [Hegotá devnet-0 transition](research/hegota-transition.md).** The default wallet now targets Hegotá. Daisugi instructions below are historical. Its services have retired.
+**15 December 2026.** Qrypt runs on Hegotá devnet-0, chain ID 705632405. Every section before [Daisugi Falcon archive](#daisugi-falcon-archive) describes it. The [transition guide](research/hegota-transition.md) has the live evidence. Everything after that heading describes the retired Daisugi build.
 
-The default web wallet at `/app` uses [versioned network and signer rules](research/ethereum-upgrades.md). Its [wallet driver](../app/src/lib/lean/driver.ts) prepares a self-paid test ETH transaction and submits it directly to Daisugi. The [first payment](research/wallet-integration.md) deploys the account. The sponsored implementation below remains available at `/app?profile=falcon` and in the extension.
+Everything here uses test ETH and test tokens on a devnet. Nothing is audited.
 
 ## Wallet presentation
 
-[WalletPage](../app/src/routes/wallet.tsx) owns the unlocked session, transaction reviews and navigation. [DriverDashboard](../app/src/components/dashboard/driver-dashboard.tsx) and [DriverMobile](../app/src/components/mobile/driver-mobile.tsx) render the same [sections](../app/src/lib/wallet/shell.ts) and use the original balance, assets and receive components. Screens below 768 px use bottom tabs. The inspector can stay pinned from 1280 px. Changing sections clears unfinished reviews. The driver supplies the signing operations and network metadata. Only the [registry](../app/src/lib/wallet/registry.ts) can select an enabled profile. Hegotá stays offline.
+[WalletPage](../app/src/routes/wallet.tsx) owns the unlocked session, transaction reviews and navigation. [DriverDashboard](../app/src/components/dashboard/driver-dashboard.tsx) and [DriverMobile](../app/src/components/mobile/driver-mobile.tsx) render the same [sections](../app/src/lib/wallet/shell.ts) and use the original balance, assets and receive components. Screens below 768 px use bottom tabs. The inspector can stay pinned from 1280 px. Changing sections clears unfinished reviews. The [Hegotá driver](../app/src/lib/hegota/driver.ts) supplies the signing operations and network metadata. The [registry](../app/src/lib/wallet/registry.ts) opens the Hegotá driver by default and the Daisugi archive for `?profile=daisugi`. The archive can restore and back up a key, but it cannot sign.
 
-The extension toolbar and wallet tab use the extension origin's leanSPHINCS vault. Each has its own unlock session. The separate Falcon implementation below still uses Chrome storage and its own dashboard. A profile switch never moves keys or funds.
+The extension toolbar and wallet tab use the extension origin's leanSPHINCS vault. Each has its own unlock session. The separate Falcon implementation in the archive still uses Chrome storage and its own dashboard. A profile switch never moves keys or funds.
 
-## Phase 2
+## What happens when you press Send
 
-The [wallet driver](../app/src/lib/lean/driver.ts) prepares ETH and token payments, Uniswap swaps, app proofs and opt-in recovery. Its self-paid path uses direct RPC. Optional sponsorship adds a second signature and a USDC repayment to activated accounts. See [the phase guide](research/phase-2.md) for storage boundaries, tests and limitations.
+```
+browser (app/)                          Qrypt API (Vercel)                        Hegotá devnet-0
+──────────────                          ──────────────────                        ───────────────
+buildSponsored: frames + USDC repay
+sign the signing hash with leanSPHINCS
+  ── POST /api/sponsor { tx } ────────▶ checkSponsored (frame layout, caps, repay)
+                                        chain checks: nonce, key, USDC, sponsor ETH
+  ◀── { signature } ─────────────────── secp256k1 signature of the signing hash
+fillSponsorProof
+  ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: PROOF and
+                                                                                  VERIFY frames under 100,000
+                                                                                  gas, then included
+```
 
-## Falcon demo architecture
+The sponsor only returns a signature. The wallet submits the transaction itself. A self-paid transaction skips `/api/sponsor`, and the account's VERIFY approves both execution and payment.
+
+## The frames
+
+A sponsored transaction from account v2 has these frames, in order. [`buildV2`](../packages/protocol/src/hegota-account/v2.ts) builds them and [`buildSponsored`](../packages/protocol/src/hegota-account/sponsor.ts) adds the sponsor and the repay.
+
+| Mode | Target | Execution budget | What it does |
+| --- | --- | ---: | --- |
+| PROOF | `0x…81a3` | 21,300 | The account key's leanSPHINCS signature of the signing hash. A rotation adds a second one for the new key. |
+| PROOF | `0x…81a1` | 3,100 | The sponsor's secp256k1 signature of the same hash |
+| DEFAULT | CREATE2 deployer | 46,000 | Deploys the account. Only on the first spend. |
+| VERIFY | account | 6,000 | HASCLAIM for the stored signer, then APPROVE execution (flags 2) |
+| VERIFY | sponsor | 5,000 | The sponsor approves payment (flags 1) |
+| SENDER | test USDC | 45,000 | `transfer(sponsor, repay)`. Outside any atomic batch. |
+| SENDER | anything | per call | One frame per call. An atomic batch marks every call but the last. |
+
+The signing hash commits only to proof lengths, so the account and the sponsor can sign in either order. The live mempool caps the PROOF and VERIFY budgets at 100,000 gas in total ([probe](../spikes/hegota-live/p5-prefix-cap.ts)). A sponsored payment declares 35,400, and a sponsored rotation 56,700. `buildV2` refuses anything at or over the cap. Live gas for every shape is in the [account README](../packages/protocol/src/hegota-account/README.md#live-gas).
+
+## Account v2
+
+Each user's account is a 280-byte, hand-assembled runtime. It has no factory and no Solidity. Slot 0 holds the verifier and slot 1 the key hash. A mapping at slot 2 holds approved hashes.
+
+- VERIFY checks HASCLAIM for `(verifier, keyHash)` over the signing hash, then APPROVEs the scope the frame allows.
+- `rotate(verifier, keyHash)` can only be called by the account, through its own SENDER frame. The same transaction must carry a proof by the new key.
+- `approveHash(hash)` can only be called by the account. `isValidSignature(hash, sig)` then returns the ERC-1271 magic value for that hash and ignores `sig`.
+- `signer()` returns `(verifier, keyHash)`.
+- Empty calldata accepts ETH from anyone.
+
+The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, over the initial signer. The browser knows the address before the account exists, and a rotation keeps it. The [account README](../packages/protocol/src/hegota-account/README.md#account-v2) has the bytecode, the API and the gas.
+
+## Gas sponsorship
+
+[`checkSponsored`](../packages/protocol/src/hegota-account/sponsor.ts) is the pure policy. The wallet's builder imports the same file. [`app/api/sponsor.ts`](../app/api/sponsor.ts) runs it, then adds the checks that need the chain:
+
+- the relay would forward the raw transaction,
+- the nonce is the sender's current one (HTTP 409 if stale),
+- the transaction carries a valid leanSPHINCS proof from the key that controls the sender, per `authorizeSponsoredProofs`,
+- the transaction deploys the account exactly when the account has no code,
+- the account holds the repay in test USDC,
+- the sponsor holds `maxFee` in ETH (HTTP 503 if not).
+
+The API caps `maxFee` at 0.01 test ETH and the tip at 1 gwei. `GET /api/sponsor` returns `{sponsor, usdc, usdcPerEth}`. `POST { tx }` returns `{ signature }`, 65 bytes over `sponsorDigest(tx)`, or an HTTP 422 with the reason.
+
+The repay is the whole maximum fee at 3,000 USDC per ETH, rounded up. Unused gas is not refunded in USDC. The policy also refuses any DEFAULT frame other than the account's own deploy, because a DEFAULT frame runs before the repay and could spend the account's USDC.
+
+The sponsor cannot move a user's funds. Its signature only satisfies its own PROOF and VERIFY frames. Only the account's key approves execution. If the sponsor is down, an account that holds test ETH can still pay for itself.
+
+## Onboarding
+
+`POST /api/onboard { pk }` takes a 36-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v2 address, returns `created: false` if it already has code, and otherwise sends two type-2 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce.
+
+## Recovery and push authorization
+
+Recovery and push requests carry `{ pk, signature }`. The signature is the account key's leanSPHINCS signature over the EIP-191 digest of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v2, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
+
+Passkey recovery stores the encrypted key in a private Vercel Blob store. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
+
+## RPC relay
+
+The public RPC sends no CORS headers, so the website reaches it through [`/api/hegota`](../app/api/hegota.ts). The relay holds no key and has one fixed upstream. It forwards only allowlisted methods, checks every parameter's shape, caps `eth_getLogs` at 1,000 blocks, and forwards `eth_sendRawTransaction` only for a type-6 transaction on this chain of at most 32 kB. The extension calls the upstream directly with host permission.
+
+## Swaps
+
+[`scripts/deploy-hegota.ts`](../scripts/deploy-hegota.ts) deployed test USDC, tEUR, canonical Permit2 and the Uniswap v4 stack on Hegotá. It seeded a USDC/tEUR pool at 0.05% and an ETH/USDC pool at 0.30%. The wallet builds the approve, Permit2 and Universal Router calls with `lib/swap.ts`, as on Daisugi, and sends them as one atomic batch after the USDC repay. If the price moves past the minimum, the batch rolls back and only the repay lands. Block 3343 shows that case live.
+
+## Dapp connection and message signing
+
+Live on Hegotá. The extension e2e (`scripts/e2e-extension.ts`) and the popup dapp e2e (`scripts/e2e-dapp.ts`) connect, sign and pay against the live network: a sponsored tip from a dapp landed in block 3699, and both `personal_sign` and `eth_signTypedData_v4` signatures return the ERC-1271 magic value.
+
+- Dapps reach Qrypt through the extension (EIP-6963) or through the web wallet's `/connect` popup. Both share one review screen.
+- `eth_sendTransaction` becomes a SENDER call. It is sponsored when the account lacks ETH for the fee, and the review shows the exact test USDC repay.
+- `personal_sign` and `eth_signTypedData_v4` become an `approveHash` transaction for the EIP-191 or EIP-712 digest. After it lands, the dapp checks the account's `isValidSignature`. The protocol's leanSPHINCS verifier answers only HASCLAIM inside a frame transaction, so a contract cannot check the signature during a dapp's `eth_call`. The approval has to live onchain.
+
+## Legacy v1 accounts
+
+The first Hegotá release created v1 accounts. Those have a 79-byte runtime with the key inlined, so they cannot rotate, sign for dapps or use a sponsor. When the key's v1 address holds ETH, the wallet offers one self-paid transaction that moves it to the key's v2 address.
+
+## Payment notifications
+
+[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob every minute. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
+
+## Contracts
+
+Addresses are in [`deployments/705632405.json`](../deployments/705632405.json), which the app and the API bundle.
+
+| Contract | Address | Notes |
+| --- | --- | --- |
+| Account v2 | per user | CREATE2 over the initial key. No factory. |
+| leanSPHINCS verifier | `0x…81a3` | Native to the protocol. No code. |
+| secp256k1 verifier | `0x…81a1` | Native to the protocol. Checks the sponsor's proof. |
+| `MockUSDC` | `0x6892e6c72ac3F56655631ba2e50FD42325f0808B` | Test USDC, 6 decimals, open `mint` |
+| `MockToken` (tEUR) | `0x7be2b4B4B1deA01f7543a65aB01795E1c0824931` | Test euro, open `mint` |
+| Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | Canonical address |
+| Uniswap v4 | under `uniswap` | PoolManager, PositionManager, Universal Router, V4Quoter, StateView |
+| Sponsor | `0x0EC79739d89762E4A07843805580dBD5c28A1651` | EOA. Pays gas in test ETH, repaid in test USDC. |
+| Onboarding | `0x8Ad64056b1bA7fA663E4BFB28C76A3698AD2123A` | EOA. Deploys accounts and mints their test USDC. |
+
+## Why the Falcon profile stays on Daisugi
+
+A Falcon-512 proof checked by a contract verifier costs about 295,000 gas. That is nearly three times the 100,000 cap, and the live mempool refused it ([probe](../spikes/hegota-live/p4-falcon-proof.ts)). Hegotá devnet-0 has no native Falcon verifier. The Falcon profile is therefore a Daisugi archive.
+
+## Trust and limits
+
+- The signer, the account runtime and the sponsor are experimental and unaudited.
+- Minting is open and onboarding is free, so sponsored gas costs an attacker nothing. The only limit is the 0.01 test ETH cap per transaction.
+- An `approveHash` approval is permanent. There is no revoke, and it survives a key rotation.
+- The sponsor charges the maximum fee. Unused gas is not refunded in USDC.
+- The Uniswap pools are test liquidity we seeded. Their prices are what we set.
+- Recovery and notifications use our private Blob store. Notifications also need the push watcher running.
+- Devnet-1 and larger leanSPHINCS parameters may change the signature format, which would need new accounts.
+
+## Daisugi Falcon archive
+
+Everything below describes the retired Daisugi build and its Falcon profile.
+
+### Falcon demo architecture
 
 Qrypt runs on Daisugi, a public EIP-8141 devnet on Nethermind (chain id 701563864). Addresses are in `deployments/701563864.json`, which the app and the API both bundle.
 
-## What happens when you press Send
+### What happens when you press Send
 
 ```
 browser (app/)                         Qrypt API (Vercel)                     Daisugi (Nethermind)
@@ -37,7 +164,7 @@ add signature 1
 
 The wallet submits the transaction itself. The sponsor only returns a signature.
 
-## Wire format
+### Wire format
 
 Daisugi runs Nethermind at `af50ed1917`. Its frame transaction is:
 
@@ -55,13 +182,13 @@ signature = [scheme, signer, msg, signature]
 
 The encoder and decoder are `packages/frametx/src/tx.ts`. `decodeTx` is the exact inverse of `encodeTx`, which is what lets the sponsor take the raw transaction.
 
-### Signature hash elision
+#### Signature hash elision
 
 The signature hash is keccak256 of the encoded transaction, except that every signature entry with an empty `msg` has its bytes replaced by their length. So the hash commits to how long each signature is, but not to its bytes.
 
 A wallet transaction has two such entries: the Falcon signature at index 0 and the sponsor's secp256k1 signature at index 1. Both sign the same digest. The account signs first, the sponsor signs after, and neither signature changes what the other signed. The placeholders the builder puts in are zero bytes of the right length (1,064 and 65).
 
-## The frames
+### The frames
 
 | # | Mode, flags | Target | Execution limit | What it does |
 |---|---|---|---|---|
@@ -76,7 +203,7 @@ The fee is `ceil(maxFee * usdcPerEth / 1e18)` USDC base units, with `usdcPerEth`
 
 With `atomic: true`, every call frame but the last gets ATOMIC_BATCH, so a revert in any call undoes all of them. The repayment frame stays outside the batch, so the sponsor is repaid either way. `pnpm check:atomic` proves the flag works on Daisugi.
 
-### The mempool budget
+#### The mempool budget
 
 Daisugi nodes run `--TxPool.FrameTxMaxVerifyGas=500000`. The cap counts the declared VERIFY execution limits plus each signature's verification cost (100 for ARBITRARY, 2,800 for secp256k1). A wallet transaction declares 420,000 + 10,000 + 100 + 2,800 = 432,900.
 
@@ -84,7 +211,7 @@ Nethermind's validation tracer also limits what VERIFY frames can touch. The acc
 
 There is no alt mempool and no sidecar. The transaction goes to Daisugi's own public mempool.
 
-## Contracts
+### Contracts
 
 | Contract | Path | Address | Notes |
 |---|---|---|---|
@@ -97,7 +224,7 @@ There is no alt mempool and no sidecar. The transaction goes to Daisugi's own pu
 
 Every contract is CREATE2-deployed through `0x4e59b44847b379578588920cA78FbF26c0B4956C` with the salt `keccak256("qrypt/daisugi/v1")`, so `pnpm setup` is idempotent.
 
-### The account
+#### The account
 
 `QryptAccount.yul` is raw Yul. Solidity can't emit the frame opcodes, so they go through `verbatim`.
 
@@ -127,13 +254,13 @@ Anything else reverts. There is no `execute`: a SENDER frame already calls its t
 
 The Falcon VERIFY frame used 367,038 gas in the proof transaction: about 295k for the verifier and about 67k to read the key from storage.
 
-### CREATE2 accounts, no factory
+#### CREATE2 accounts, no factory
 
 An account's address is the CREATE2 address of its initcode through `0x4e59…956C`, with salt `keccak256(nttKey)` (`packages/frametx/src/account.ts`). The browser computes the address before the account exists, and onboarding checks the server deployed exactly that address.
 
 The address depends on the account code, the verifier and the key the account was created with. Rotating the key keeps the address. A new account code or a new verifier means new addresses for new accounts.
 
-### The verifier
+#### The verifier
 
 `QryptFalconVerifier` is Falcon-512 verification on ZKNOX's eight-lane `falcon_core8` NTT (ETHFALCON `012e080`, experimental, unaudited). The difference from NIST Falcon is hash-to-point:
 
@@ -149,7 +276,7 @@ Why: the NIST verifier costs 590k to 640k gas, and SHAKE256 hash-to-point plus t
 
 The forge suite (`contracts/falcon/test/QryptFalcon.t.sol`, 6 tests) checks wallet signatures verify, tampering is rejected, the gas bound, the account's storage and ERC-1271, that `rotateKey` and `setVerifier` are self only, and that the account accepts ETH.
 
-## The sponsor
+### The sponsor
 
 `app/api/sponsor.ts` takes `POST { tx: 0x06… }`, decodes the raw transaction, and runs `checkSponsorable` from `packages/frametx/src/sponsor.ts`. It co-signs only if:
 
@@ -176,7 +303,7 @@ What the sponsor can and can't do:
 
 Nethermind caps every code paymaster at one pending transaction and bans SLOAD outside `tx.sender` during validation. An EOA payer uses default code and has neither limit, which is why the sponsor is an EOA and not a contract.
 
-## Onboarding
+### Onboarding
 
 `app/api/onboard.ts` takes `POST { pubkey: 0x<1024-byte NTT key> }`:
 
@@ -189,7 +316,7 @@ The browser converts its coefficient-domain key to NTT form with a free `eth_cal
 
 EOA transactions (onboarding, deploy scripts) use `sendEoaTx` in `packages/frametx/src/eoa.ts`: one VERIFY frame on the EOA with scope EXECUTION_AND_PAYMENT, checked by default code against a secp256k1 signature at index 0, then the calls as SENDER frames.
 
-## RPCs
+### RPCs
 
 | Who | RPC | Why |
 |---|---|---|
@@ -200,7 +327,7 @@ Explorer: `https://explorer.daisugi.fyi`.
 
 The node serves at most 10,000 blocks per `eth_getLogs`. Activity scans from the deployment's `startBlock` in 9,999-block windows and caches what it has read in `localStorage`, so later loads only scan new blocks. ETH activity comes from EIP-7708 transfer logs.
 
-## Swaps (Uniswap v4)
+### Swaps (Uniswap v4)
 
 Daisugi had no DEX and no Permit2, so `scripts/deploy-uniswap.ts` deploys them from the deployer's own frame transactions:
 
@@ -215,7 +342,7 @@ In the app:
 - The swap runs as an atomic batch. If the output is below the minimum, the approvals are undone too, and only the gas fee is paid.
 - `useWallet().actions.swap` re-quotes before signing and stops if the market moved past the reviewed minimum.
 
-## Connecting dapps
+### Connecting dapps
 
 ```
 dapp page                 web wallet (no install)                       Qrypt extension
@@ -234,7 +361,7 @@ EIP-1193 request ──▶ createQryptPopupProvider               inpage.js (EIP
 - Signatures are Falcon-512 over the EIP-191 or EIP-712 hash. Dapps check them with the account's ERC-1271 `isValidSignature`.
 - The extension's pages (popup, dashboard, onboarding, approve) are built from the same `app/src` by `app/vite.extension.config.ts` into `extension/dist`. They call `/api/onboard` and `/api/sponsor` on `VITE_API_BASE`, which defaults to `https://www.qrypt.money`.
 
-## The vault (extension and web wallet)
+### The vault (extension and web wallet)
 
 `lib/vault/core.ts` is one implementation with two storage backends: `chrome.storage` in the extension, and `localStorage` and `sessionStorage` on the website.
 
@@ -243,27 +370,27 @@ EIP-1193 request ──▶ createQryptPopupProvider               inpage.js (EIP
 - Signing reads the seed through the `KeyStore` interface (`lib/keystore.ts`). The website plugs in localStorage, the extension plugs in the vault. Everything above it (`useWallet`, the components) is shared.
 - Touch ID and Face ID are offered only when `getClientExtensionResults().prf` comes back enabled. Without PRF there's no secret to wrap the key with.
 
-## Face ID recovery
+### Face ID recovery
 
 - Creating with Face ID makes a discoverable passkey for `qrypt.money` with PRF. Its PRF output, through HKDF, gives a key-encryption key.
 - The client seals the Falcon seed under that key and `PUT`s `/api/recovery` with `{id: sha256(credentialId), record, ts, signature}`. The signature is the account's current Falcon key over `Qrypt recovery v1 / id / account / sha256(record) / ts`. The server checks it by calling the account's ERC-1271 `isValidSignature`, accepts a timestamp within 5 minutes, and refuses to point an existing id at a different account. Records go to a private Vercel Blob store.
 - On a new device, "recover with Face ID" asks for any Qrypt passkey, fetches the record by the credential's hash, decrypts it, and checks onchain that the key still controls the account.
 - Rotating the key re-uploads the record, signed by the new key.
 
-## One dashboard, three hosts
+### One dashboard, three hosts
 
 `components/dashboard/wallet-dashboard.tsx` is the wallet on wide screens: a sidebar (Portfolio, Send, Activity, Under the hood, Settings) with the open section in the URL hash. The website's `/app?profile=falcon` and the extension's Falcon dashboard both render it on the same `useWallet()`. "Keep open beside wallet" pins the inspector as a right panel on screens 1280 px and wider. Phones get `components/mobile/`. The popup has its own compact layout.
 
 The inspector ("Under the hood") shows the frames with their gas, and the two gates a transaction passes: the sponsor's co-signature, then the public mempool. Its stress tests send a tampered signature (the mempool refuses it) and an underpaid fee (the sponsor refuses it).
 
-## Phone app and push
+### Phone app and push
 
 - `/app` below 768 px renders `components/mobile/`: home, number-pad send, receive (QR of a pay link), scan, activity, settings. Pay links, EIP-681 URIs and plain addresses all parse through `lib/payment-request.ts`.
 - `manifest.webmanifest`, the icons and the Apple meta tags make it installable. `public/sw.js` has no fetch handler and no cache, so the code that runs is always the deployed code. It only shows push notifications.
 - Turning notifications on subscribes the browser (VAPID) and `POST`s `/api/push` with the subscription, signed by the Falcon key and checked through ERC-1271 like recovery. Only known push-service hosts are accepted.
 - `scripts/push-watcher.ts` runs on a machine we operate. It reloads subscriptions from Blob every minute, reads `Transfer` logs to those accounts every few seconds (ERC-20s, and ETH through EIP-7708), and sends Web Push.
 
-## Trust and limits
+### Trust and limits
 
 - The Falcon verifier is experimental, unaudited ZKNOX code, with our keccak hash-to-point. It is not NIST FN-DSA.
 - The sponsor is a server we run. It can't move funds, but if it's down the app can't send.

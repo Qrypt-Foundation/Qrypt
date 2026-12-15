@@ -25,7 +25,7 @@ export function HeroCopy() {
         The Ethereum wallet for the quantum era.
       </h1>
       <p className="max-w-xl text-lg text-pretty text-muted-foreground motion-safe:animate-rise" style={rise(2)}>
-        Send and get paid in ETH. Every payment is signed with post-quantum cryptography.
+        Send, swap and get paid. Every payment is signed with post-quantum cryptography.
       </p>
       <div className="flex flex-wrap justify-center gap-3 motion-safe:animate-rise" style={rise(3)}>
         <Button size="lg" className="h-11 px-5 text-base" nativeButton={false} render={<a href="/app" />}>
@@ -38,7 +38,7 @@ export function HeroCopy() {
         </Button>
       </div>
       <p className="text-sm text-muted-foreground motion-safe:animate-rise" style={rise(4)}>
-        Free · test ETH for now
+        Free · testnet for now
       </p>
     </>
   )

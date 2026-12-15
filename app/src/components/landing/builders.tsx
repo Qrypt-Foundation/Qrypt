@@ -7,8 +7,10 @@ import { links } from "@/lib/site"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
 const HEGOTA_FIRST = "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3"
-const HEGOTA_REPEAT = "0x58b791ba74e7135cd36259ce9f7b20fc3c30b68df5e038534e48954a583f561b"
-const EXPIRED_SWAP = "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050"
+const HEGOTA_SPONSORED = "0x65970072eec57e54725e533bcbf1517cdaf0714cd29492673d8133c105f019dd"
+const HEGOTA_LATER = "0xe54b3f4bdb931e4e5dc7258897db023cb633c0f423c8ea987fcca89f0bff4e7b"
+const HEGOTA_ROLLBACK = "0x31ea15778617ae9c68b65172b2b2fa018ca01e3876f9d9f5627ed6ace2741859"
+const HEGOTA_ROTATE = "0xcfda18ddca854fb1f28cb13b0170eaa7a27517098d29756532a2b8ce5acfccde"
 const blob = (path: string) => `${links.repo}/blob/main/${path}`
 
 type Panel = {
@@ -43,24 +45,24 @@ const PANELS = [
   {
     id: "transaction",
     label: "Transaction",
-    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then the payment runs. The first payment also deploys the account. You pay the fee in test ETH.",
+    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. A sponsor can pay the gas and take test USDC back in the same transaction, so a new account needs no ETH. Swaps run as one atomic batch.",
     rows: [
-      { k: "Frames in a payment", v: "3 (4 the first time)" },
-      { k: "First payment", v: <>699,766 gas, <Block hash={HEGOTA_FIRST} n={3124} network="hegota" /></> },
-      { k: "Later payments", v: <>385,184 gas, <Block hash={HEGOTA_REPEAT} n={3129} network="hegota" /></> },
+      { k: "Sponsored first payment", v: <>1,440,384 gas, <Block hash={HEGOTA_SPONSORED} n={3339} network="hegota" /></> },
+      { k: "Later payments", v: <>408,352 gas, <Block hash={HEGOTA_LATER} n={3346} network="hegota" /></> },
+      { k: "Swap past its limit", v: <>Undone whole, <Block hash={HEGOTA_ROLLBACK} n={3343} network="hegota" /></> },
       { k: "Chain ID", v: "705632405" },
     ],
-    link: { href: `/inspect?network=hegota&tx=${HEGOTA_FIRST}`, label: "Inspect our first payment" },
+    link: { href: `/inspect?network=hegota&tx=${HEGOTA_SPONSORED}`, label: "Inspect a sponsored payment" },
   },
   {
     id: "recovery",
     label: "Recovery",
-    body: "Your key is encrypted on your device and unlocks with a password or passkey. Verify an encrypted backup before funding. Use one signing device.",
+    body: "Your key is encrypted on your device and unlocks with a password or passkey. You can also keep a copy encrypted under your passkey, or rotate to a new key without changing your address.",
     rows: [
       { k: "Unlock", v: "Password or passkey" },
       { k: "Backup", v: "Encrypted file" },
-      { k: "Cloud recovery", v: "Unavailable" },
-      { k: "Key rotation", v: "Unavailable" },
+      { k: "Cloud recovery", v: "Passkey encrypted" },
+      { k: "Key rotation", v: <>Same address, <Block hash={HEGOTA_ROTATE} n={3345} network="hegota" /></> },
     ],
     link: { href: blob("docs/research/hegota-transition.md#wallet-and-trust-boundaries"), label: "Wallet notes" },
   },
@@ -70,9 +72,9 @@ const PANELS = [
     body: "Hegotá devnet-1 is planned next, and core devs are weighing larger leanSPHINCS parameters. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh profile. Daisugi retired on 14 December 2026, and its results are archived.",
     rows: [
       { k: "Native verification", v: "21,300 gas incl. access" },
+      { k: "First Hegotá payment", v: <>699,766 gas, <Block hash={HEGOTA_FIRST} n={3124} network="hegota" /></> },
       { k: "Proposed parameters", v: "160-bit, ~6.7 KB signatures" },
       { k: "Daisugi first payment", v: <>371,698 gas, <Block hash={FIRST_PAYMENT} n={180308} /></> },
-      { k: "Daisugi expired swap", v: <>Reverted whole, <Block hash={EXPIRED_SWAP} n={180370} /></> },
     ],
     link: { href: blob("docs/research/hegota-transition.md"), label: "Transition notes" },
   },

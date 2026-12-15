@@ -1,6 +1,6 @@
 # Why a 700k-gas VERIFY frame is a reasonable public-mempool citizen
 
-> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on the Daisugi devnet with a different design (no alt mempool, no staking, a gas sponsor instead of the paymaster contract, keccak hash-to-point). See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
+> **Historical.** This describes the ETHGlobal Mumbai 2026 build on the ethrex EIP-8141 devnet (chain 1337), which is gone. Qrypt now runs on Hegotá devnet-0 with a different design: leanSPHINCS accounts checked by a protocol verifier, no alt mempool, no staking, and a gas sponsor EOA instead of the paymaster contract. Hegotá's public mempool caps PROOF and VERIFY execution at 100,000 gas, so a Falcon check like the one below does not fit there. See the [README](../README.md) and [docs/architecture.md](architecture.md) for how it works today.
 
 The alt-mempool team asked every project, after they lifted the devnet's validation gas limits, to:
 
