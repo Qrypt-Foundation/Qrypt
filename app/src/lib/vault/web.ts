@@ -33,6 +33,26 @@ const webBackend: VaultBackend = {
 
 export const webVault = makeVault(webBackend)
 
+/**
+ * In the extension the sealed vault stays in the extension origin's localStorage (every extension page sees it), but
+ * the unlocked key moves to chrome.storage.session: memory only, shared by the popup, the wallet tab and the dapp
+ * approval window, so unlocking once covers all of them, and gone when the browser closes.
+ */
+const extensionBackend: VaultBackend = {
+  read: async <T,>(a: "local" | "session", key: string) =>
+    a === "local" ? webBackend.read<T>(a, key) : ((await chrome.storage.session.get(key))[key] as T | undefined),
+  write: (a, key, value) => (a === "local" ? webBackend.write(a, key, value) : chrome.storage.session.set({ [key]: value })),
+  remove: (a, key) => (a === "local" ? webBackend.remove(a, key) : chrome.storage.session.remove(key)),
+  subscribe(listener) {
+    const stopLocal = webBackend.subscribe(listener)
+    chrome.storage.onChanged.addListener(listener)
+    return () => {
+      stopLocal()
+      chrome.storage.onChanged.removeListener(listener)
+    }
+  },
+}
+
 export function accountVault(namespace: string) {
-  return makeVault(webBackend, namespace)
+  return makeVault(location.protocol === "chrome-extension:" ? extensionBackend : webBackend, namespace)
 }

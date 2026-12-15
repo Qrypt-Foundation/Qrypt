@@ -1,25 +1,47 @@
+import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig } from "vite"
+import { defineConfig, type Plugin } from "vite"
 
 /**
  * Builds the extension's pages (popup, fullscreen dashboard, onboarding, dapp approval) from the same `src` as the
  * website into extension/dist, next to the static files (manifest, background worker, content scripts).
  */
 const PAGES = resolve(import.meta.dirname, "src/extension")
+const OUT = resolve(import.meta.dirname, "../extension/dist")
+
+/**
+ * The extension reaches Qrypt's API at VITE_API_BASE, www.qrypt.money unless set. A build pointed anywhere else is a test
+ * build (for example a local dev server), so its manifest also lists that host; the shipped manifest does not.
+ */
+function testHost(): Plugin {
+  return {
+    name: "qrypt-extension-test-host",
+    closeBundle() {
+      const base = process.env.VITE_API_BASE
+      if (!base) return
+      const file = resolve(OUT, "manifest.json")
+      const manifest = JSON.parse(readFileSync(file, "utf8"))
+      const url = new URL(base)
+      manifest.host_permissions.push(`${url.protocol}//${url.hostname}/*`) // match patterns ignore the port
+      manifest.name += " (test build)"
+      writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n")
+    },
+  }
+}
 
 export default defineConfig({
   root: PAGES,
   base: "",
   publicDir: resolve(import.meta.dirname, "../extension/static"),
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), testHost()],
   resolve: { alias: { "@": resolve(import.meta.dirname, "./src") } },
   define: {
     "import.meta.env.VITE_API_BASE": JSON.stringify(process.env.VITE_API_BASE ?? "https://www.qrypt.money"),
   },
   build: {
-    outDir: resolve(import.meta.dirname, "../extension/dist"),
+    outDir: OUT,
     emptyOutDir: true,
     // MV3 pages forbid inline scripts; keep everything in files.
     modulePreload: { polyfill: false },

@@ -46,7 +46,7 @@ async function handle(origin, method, params) {
       : { error: { code: 4902, message: "Qrypt only runs on the Hegotá EIP-8141 devnet (chain 705632405)." } }
   }
   if (APPROVAL.has(method)) return approve(origin, method, params)
-  if (["eth_blockNumber", "eth_getBalance", "eth_getCode", "eth_getTransactionCount", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_gasPrice", "eth_call"].includes(method)) return read(method, params)
+  if (["eth_blockNumber", "eth_getBalance", "eth_getCode", "eth_getTransactionCount", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_estimateGas", "eth_getStorageAt", "eth_call"].includes(method)) return read(method, params)
   return { error: { code: 4200, message: "Unsupported Hegotá RPC method." } }
 }
 
@@ -92,8 +92,8 @@ chrome.windows.onRemoved.addListener((windowId) => {
   }
 })
 
-// Session and timing must match app/src/extension/vault.ts.
-const SESSION = "eyrie.session"
+// Session and timing must match app/src/lib/vault/core.ts. Every vault (one per account, plus the older ones) keeps its
+// unlocked key in chrome.storage.session under a key ending in ".session"; stale ones are dropped here.
 const AUTO_LOCK_MS = 15 * 60 * 1000
 
 chrome.runtime.onInstalled.addListener(({ reason }) => {
@@ -103,6 +103,9 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 chrome.alarms.create("autolock", { periodInMinutes: 1 })
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== "autolock") return
-  const { [SESSION]: session } = await chrome.storage.session.get(SESSION)
-  if (session && Date.now() - session.lastActive >= AUTO_LOCK_MS) await chrome.storage.session.remove(SESSION)
+  const all = await chrome.storage.session.get(null)
+  const stale = Object.keys(all).filter(
+    (key) => key.endsWith(".session") && Date.now() - (all[key]?.lastActive ?? 0) >= AUTO_LOCK_MS,
+  )
+  if (stale.length) await chrome.storage.session.remove(stale)
 })

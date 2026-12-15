@@ -45,5 +45,3 @@ export function extensionChannel(rid: string): Channel {
     respond: (response) => void chrome.runtime.sendMessage({ type: "qrypt:respond", rid, response }),
   }
 }
-
-export const channelFromLocation = (): Channel | null => popupChannel()

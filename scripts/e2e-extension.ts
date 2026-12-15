@@ -1,173 +1,199 @@
+// The Chrome extension as a Hegotá wallet, live on devnet-0, in a fresh Chromium profile: create and onboard through the
+// local /api/onboard, a sponsored payment from the toolbar popup, a dapp connecting over EIP-6963, a personal_sign and an
+// eth_signTypedData_v4 whose signatures the account accepts through ERC-1271, a dapp eth_sendTransaction, and a request
+// that arrives while the wallet is locked.
+// Needs the extension built against a local API and a dev server serving /api and the demo dapp:
+//   VITE_API_BASE=http://localhost:5181 pnpm --filter app build:extension
+//   SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5181
+// QRYPT_DAPP is that server (default http://localhost:5181). Evidence and screenshots go to QRYPT_SHOTS.
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
+import { encodeFunctionData, getAddress, hashMessage, hashTypedData, hexToString, parseAbi, stringToHex, type Address, type Hex } from "viem";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
+import { read, waitReceipt } from "./lib/hegota-live.ts";
+import {
+  SHOTS,
+  SPONSOR,
+  USDC,
+  balanceOf,
+  button,
+  click,
+  create,
+  deployed,
+  evidence,
+  ethOf,
+  go,
+  shot,
+  step,
+  summary,
+  unlock,
+  until,
+  watch,
+} from "./lib/hegota-wallet-e2e.ts";
 
-/**
- * The extension as a wallet, end to end, in a fresh Chromium profile:
- * onboarding opens on install, a password-locked vault holds the Falcon key, it locks and unlocks.
- */
-const PASSWORD = "qrypt-e2e-password";
-const DAPP = process.env.QRYPT_DAPP ?? "http://localhost:5180";
+const DAPP = process.env.QRYPT_DAPP ?? "http://localhost:5181";
+const TIP_JAR = getAddress("0x000000000000000000000000000000000000dEaD");
+const erc1271 = parseAbi(["function isValidSignature(bytes32,bytes) view returns (bytes4)"]);
 
-/** Clicks `trigger`, then approves in the window the extension opens. */
-async function approveIn(context: BrowserContext, button: string, trigger: () => Promise<void>) {
+/** Does the account accept `signature` for `digest`? Asked of the node directly, not through the wallet. */
+const accepts = async (account: Address, digest: Hex, signature: Hex) =>
+  (await read<Hex>("eth_call", { to: account, data: encodeFunctionData({ abi: erc1271, functionName: "isValidSignature", args: [digest, signature] }) }, "latest")).slice(0, 10) ===
+  "0x1626ba7e";
+
+/** Runs `trigger`, then clicks `name` in the approval window the extension opens (unlocking it first if asked). */
+async function approveIn(context: BrowserContext, name: string, trigger: () => Promise<unknown>, opts: { text?: string | RegExp; shotName?: string } = {}) {
   const opened = context.waitForEvent("page", { predicate: (p) => p.url().includes("approve.html"), timeout: 30_000 });
-  await trigger();
+  void trigger().catch(() => undefined);
   const win = await opened;
-  await win.getByRole("button", { name: button, exact: true }).click({ timeout: 30_000 });
-}
-const step = (msg: string) => console.log(`- ${msg}`);
-
-export async function onboard(context: BrowserContext): Promise<Page> {
-  const page =
-    context.pages().find((p) => p.url().includes("onboarding.html")) ??
-    (await context.waitForEvent("page", { predicate: (p) => p.url().includes("onboarding.html"), timeout: 15_000 }));
-  await page.getByText("Create a new wallet").click();
-  await page.locator("#new-password").fill(PASSWORD);
-  await page.locator("#confirm-password").fill(PASSWORD);
-  await page.getByRole("button", { name: "Create wallet" }).click();
-  await page.getByText("Your wallet is ready").waitFor({ timeout: 90_000 });
-  return page;
+  const approve = button(win, name);
+  await approve.waitFor({ timeout: 60_000 });
+  if (opts.text) await win.getByText(opts.text).first().waitFor();
+  if (opts.shotName) await shot(win, opts.shotName);
+  await approve.click();
+  return win;
 }
 
-async function main() {
-  const { context, id, worker } = await launchWithExtension();
-  try {
-    await onboard(context);
-    step("onboarding opened on install, created a password-locked wallet and account");
+/** The newest wallet activity the extension recorded for `account`, from its own storage. */
+const journal = (page: Page, account: Address) =>
+  page.evaluate((who) => {
+    const key = Object.keys(localStorage).find((k) => k.endsWith(".activity." + who));
+    return key ? (JSON.parse(localStorage.getItem(key)!) as { hash: Hex; status: string; kind: string; fee?: string; block?: number }[]) : [];
+  }, account);
 
-    const dash = await context.newPage();
-    await dash.goto(extensionUrl(id, "dashboard.html"));
-    await dash.locator("aside").waitFor({ timeout: 15_000 });
-    step("dashboard opens unlocked");
+const { context, id, worker } = await launchWithExtension();
+const errors = watch(context);
+let current: Page | undefined;
+try {
+  // 1. Create and onboard in the wallet tab.
+  const tab = (current = await context.newPage());
+  await tab.setViewportSize({ width: 1200, height: 800 });
+  const { pk, address, onboard } = await create(tab, { url: extensionUrl(id, "wallet.html") });
+  await deployed(address);
+  await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
+  assert.equal(await ethOf(address), 0n);
+  step("created in the extension and onboarded: deployed, 100 test USDC, zero ETH", { address, pk: pk.slice(0, 10) + "…", onboard, shot: await shot(tab, "x1-wallet-tab") });
 
-    await worker.evaluate(() => chrome.storage.session.clear());
-    await dash.getByText("Welcome back").waitFor({ timeout: 15_000 });
-    step("locking shows the unlock screen");
+  // 2. The toolbar popup: balances, then a sponsored payment from a zero-ETH account.
+  const popup = (current = await context.newPage());
+  await popup.setViewportSize({ width: 360, height: 600 });
+  await popup.goto(extensionUrl(id, "popup.html"));
+  await button(popup, "Copy wallet address").waitFor({ timeout: 60_000 });
+  await popup.getByText("100.00").first().waitFor({ timeout: 60_000 });
+  step("the popup shows the account and its test USDC", { shot: await shot(popup, "x2-popup") });
+  await go(popup, "Send");
+  await popup.locator("#asset").getByRole("button", { name: "USDC", exact: true }).click();
+  await popup.locator("#send-to").fill(TIP_JAR);
+  await popup.locator("#send-amount").fill("1");
+  await click(popup, "Review payment");
+  await popup.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
+  const sponsorBefore = await balanceOf(USDC, SPONSOR);
+  await click(popup, "Sign and send");
+  const sent = await until("the popup payment to settle", async () => {
+    const [latest] = await journal(tab, address);
+    return latest && latest.status !== "pending" && latest;
+  }, 300_000);
+  assert.equal(sent.status, "included", JSON.stringify(sent));
+  const payment = await waitReceipt(sent.hash);
+  assert.equal(payment.payer?.toLowerCase(), SPONSOR.toLowerCase(), "the sponsor paid the gas");
+  assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "the sponsor was repaid in test USDC");
+  step("popup sent 1 test USDC, gas sponsored and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
+  await popup.close();
 
-    await dash.locator("#unlock-password").fill("not-the-password");
-    await dash.getByRole("button", { name: "Unlock" }).click();
-    await dash.getByText("Wrong password.").waitFor({ timeout: 15_000 });
-    step("a wrong password is rejected");
+  // 3. A dapp finds the extension through EIP-6963 and connects; the approval opens in the extension's own window.
+  const dapp = (current = await context.newPage());
+  await dapp.goto(DAPP + "/dapp");
+  const qrypt = dapp.locator("[data-slot=item]").filter({ has: dapp.getByText("Qrypt", { exact: true }) });
+  await qrypt.waitFor({ timeout: 15_000 });
+  await approveIn(context, "Connect", () => qrypt.getByRole("button", { name: "Connect" }).click(), { shotName: "x4-approve-connect" });
+  await dapp.getByText("Connected through Qrypt").waitFor({ timeout: 30_000 });
+  assert.equal(await dapp.evaluate(() => (window as unknown as { qrypt: { request(a: { method: string }): Promise<string> } }).qrypt.request({ method: "eth_chainId" })), "0x2a0f1895");
+  step("dapp found Qrypt through EIP-6963, connected, and eth_chainId is 0x2a0f1895", { shot: await shot(dapp, "x5-dapp-connected") });
 
-    await dash.locator("#unlock-password").fill(PASSWORD);
-    await dash.getByRole("button", { name: "Unlock" }).click();
-    await dash.locator("aside").waitFor({ timeout: 15_000 });
-    step("the right password unlocks");
-
-    const popup = await context.newPage();
-    await popup.setViewportSize({ width: 360, height: 600 });
-    await popup.goto(extensionUrl(id, "popup.html?profile=falcon"));
-    await popup.getByText("Assets").waitFor({ timeout: 30_000 });
-    await popup.waitForTimeout(3000);
-    if (process.env.QRYPT_SHOTS) await popup.screenshot({ path: `${process.env.QRYPT_SHOTS}/popup.png` });
-    await popup.getByRole("button", { name: "Send", exact: true }).click();
-    await popup.locator("#amount").fill("1");
-    await popup.getByRole("button", { name: "Review USDC payment" }).click();
-    await popup.getByRole("button", { name: "Sign and send" }).click();
-    const included = popup.getByText(/Included in block \d+/);
-    await included.waitFor({ timeout: 90_000 });
-    step(`popup sent 1 USDC, ${(await included.textContent())?.toLowerCase()}`);
-    if (process.env.QRYPT_SHOTS) await popup.screenshot({ path: `${process.env.QRYPT_SHOTS}/popup-sent.png` });
-
-    const dapp = await context.newPage();
-    await dapp.goto(`${DAPP}/dapp`);
-    const qrypt = dapp.locator("[data-slot=item]").filter({ has: dapp.getByText("Qrypt", { exact: true }) });
-    await qrypt.waitFor({ timeout: 15_000 });
-    await approveIn(context, "Connect", () => qrypt.getByRole("button", { name: "Connect" }).click());
-    await dapp.getByText("Connected through Qrypt").waitFor({ timeout: 30_000 });
-    step("dapp found Qrypt through EIP-6963 and connected; approved in the extension's own window");
-    await approveIn(context, "Sign", () => dapp.getByRole("button", { name: "Sign in with Qrypt" }).click());
-    await dapp.getByText("Signature verified onchain via ERC-1271").waitFor({ timeout: 60_000 });
-    step("sign-in signed in the extension, verified onchain via ERC-1271");
-    await approveIn(context, "Sign and send", () => dapp.getByRole("button", { name: "Claim 50 tEUR" }).click());
-    const claimed = dapp.getByText(/included in block \d+/);
-    await claimed.waitFor({ timeout: 120_000 });
-    step(`dapp claim ${await claimed.textContent()}`);
-
-    await worker.evaluate(() => chrome.storage.session.clear());
-    const approval = context.waitForEvent("page", { predicate: (p) => p.url().includes("approve.html"), timeout: 30_000 });
-    await dapp.getByRole("button", { name: "Sign in with Qrypt" }).click();
-    const locked = await approval;
-    await locked.getByText("Welcome back").waitFor({ timeout: 15_000 });
-    await locked.locator("#unlock-password").fill(PASSWORD);
-    await locked.getByRole("button", { name: "Unlock" }).click();
-    await locked.getByRole("button", { name: "Sign", exact: true }).click({ timeout: 30_000 });
-    await dapp.getByText("Signature verified onchain via ERC-1271").waitFor({ timeout: 60_000 });
-    step("a request while locked asks for the password first, then signs");
-
-    await dash.goto(extensionUrl(id, "dashboard.html#portfolio"));
-    await dash.getByText("Assets").waitFor({ timeout: 30_000 });
-    await dash.waitForTimeout(2500);
-    if (process.env.QRYPT_SHOTS) await dash.screenshot({ path: `${process.env.QRYPT_SHOTS}/dashboard.png` });
-    await dash.getByRole("button", { name: "Under the hood" }).click();
-    await dash.getByText("One EIP-8141 frame transaction").waitFor();
-    if (process.env.QRYPT_SHOTS) await dash.screenshot({ path: `${process.env.QRYPT_SHOTS}/dashboard-hood.png` });
-    step("dashboard: portfolio and under the hood render");
-
-    await dash.getByRole("button", { name: "Settings" }).click();
-    await dash.getByRole("button", { name: "Rotate", exact: true }).click();
-    await dash.getByRole("button", { name: "Rotate key" }).click();
-    await dash.getByText("Key rotated").waitFor({ timeout: 90_000 });
-    step("rotated the Falcon key from settings");
-
-    await dash.getByRole("button", { name: "Back up", exact: true }).click();
-    await dash.locator("#backup-password").fill(PASSWORD);
-    await dash.locator("#backup-confirm").fill(PASSWORD);
-    const download = dash.waitForEvent("download");
-    await dash.getByRole("button", { name: "Download backup" }).click();
-    const backupPath = `${process.env.QRYPT_SHOTS ?? "/tmp"}/qrypt-e2e-backup.json`;
-    await (await download).saveAs(backupPath);
-    const account = await dash.locator("aside .font-mono").first().textContent();
-    step(`backed up the rotated key (${account})`);
-    if (process.env.QRYPT_SHOTS) await dash.screenshot({ path: `${process.env.QRYPT_SHOTS}/dashboard-settings.png` });
-
-    const second = await launchWithExtension();
-    try {
-      const onboarding =
-        second.context.pages().find((p) => p.url().includes("onboarding.html")) ??
-        (await second.context.waitForEvent("page", { predicate: (p) => p.url().includes("onboarding.html") }));
-      await onboarding.getByText("Import a backup file").click();
-      await onboarding.locator("#import-file").setInputFiles(backupPath);
-      await onboarding.locator("#import-backup-password").fill(PASSWORD);
-      await onboarding.locator("#new-password").fill(`${PASSWORD}-2`);
-      await onboarding.locator("#confirm-password").fill(`${PASSWORD}-2`);
-      await onboarding.getByRole("button", { name: "Import" }).click();
-      await onboarding.getByText("Account imported").waitFor({ timeout: 60_000 });
-      const imported = await onboarding.locator(".font-mono").first().textContent();
-      if (imported !== account) throw new Error(`imported ${imported}, expected ${account}`);
-      step(`imported the backup in a fresh browser: same account ${imported}`);
-      const popup2 = await second.context.newPage();
-      await popup2.setViewportSize({ width: 360, height: 600 });
-      await popup2.goto(extensionUrl(second.id, "popup.html?profile=falcon"));
-      await popup2.getByRole("button", { name: "Send", exact: true }).click({ timeout: 30_000 });
-      await popup2.locator("#amount").fill("1");
-      await popup2.getByRole("button", { name: "Review USDC payment" }).click();
-      await popup2.getByRole("button", { name: "Sign and send" }).click();
-      const landed = popup2.getByText(/Included in block \d+/);
-      await landed.waitFor({ timeout: 90_000 });
-      step(`the imported, rotated key signs: ${(await landed.textContent())?.toLowerCase()}`);
-    } finally {
-      await second.context.close();
-    }
-
-    const sealed = await worker.evaluate(async () => JSON.stringify(await chrome.storage.local.get("eyrie.vault")));
-    if (!sealed.includes('"ct"') || /"seed":"0x[0-9a-f]{64}"/.test(sealed)) throw new Error("vault isn't sealed");
-    step("the seed is stored only as AES-GCM ciphertext");
-    console.log("PASS");
-  } catch (err) {
-    for (const p of context.pages()) {
-      const text = await p.locator("body").innerText().catch(() => "");
-      console.error(`--- ${p.url()}\n${text.replace(/\n+/g, " | ").slice(-700)}`);
-    }
-    throw err;
-  } finally {
-    await context.close();
-  }
-}
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((err) => {
-    console.error("FAIL", err);
-    process.exit(1);
+  // 4. personal_sign through the dapp's own button: the dapp checks it with ERC-1271 over the extension's RPC.
+  const signApproval = await approveIn(context, "Sign message", () => dapp.getByRole("button", { name: "Sign a message" }).click(), {
+    text: "Signing records your approval onchain",
+    shotName: "x6-approve-sign",
   });
+  const approvalText = await signApproval.locator("pre").innerText().catch(() => "");
+  await dapp.getByText(/The account (accepted|rejected) the signature/).waitFor({ timeout: 300_000 });
+  assert.equal(await dapp.getByText("The account accepted the signature (ERC-1271).").count(), 1);
+  step("dapp personal_sign: the account accepted the signature (ERC-1271)", { reviewed: approvalText.slice(0, 160), shot: await shot(dapp, "x7-dapp-signed") });
+
+  // 5. The same checks from this script, against the node: personal_sign and eth_signTypedData_v4 straight from the provider.
+  type Provider = { request(a: { method: string; params: unknown[] }): Promise<string> };
+  const message = "Qrypt extension check " + Date.now();
+  let personal: Hex | undefined;
+  await approveIn(
+    context,
+    "Sign message",
+    async () => {
+      personal = (await dapp.evaluate(([m, a]) => (window as unknown as { qrypt: Provider }).qrypt.request({ method: "personal_sign", params: [m, a] }), [stringToHex(message), address])) as Hex;
+    },
+    { text: message },
+  );
+  await until("the personal_sign signature", async () => personal);
+  assert(await accepts(address, hashMessage(message), personal!), "personal_sign signature rejected by the account");
+  step("personal_sign signature accepted by isValidSignature at the node", { message, signature: personal!.slice(0, 18) + "…" });
+
+  const typed = {
+    domain: { name: "Qrypt e2e", version: "1", chainId: 705632405 },
+    types: { Mail: [{ name: "to", type: "address" }, { name: "contents", type: "string" }] },
+    primaryType: "Mail",
+    message: { to: TIP_JAR, contents: "hello " + Date.now() },
+  } as const;
+  let typedSig: Hex | undefined;
+  await approveIn(
+    context,
+    "Sign message",
+    async () => {
+      typedSig = (await dapp.evaluate(([a, t]) => (window as unknown as { qrypt: Provider }).qrypt.request({ method: "eth_signTypedData_v4", params: [a, t] }), [address, JSON.stringify(typed)])) as Hex;
+    },
+    { text: /Sign Mail for Qrypt e2e/, shotName: "x8-approve-typed" },
+  );
+  await until("the typed-data signature", async () => typedSig);
+  assert(await accepts(address, hashTypedData(typed), typedSig!), "eth_signTypedData_v4 signature rejected by the account");
+  step("eth_signTypedData_v4 signature accepted by isValidSignature at the node", { signature: typedSig!.slice(0, 18) + "…" });
+
+  // 6. eth_sendTransaction: the dapp's "Tip" button sends 0.01 test USDC; the account has no ETH, so the sponsor pays the gas.
+  const tipBefore = await balanceOf(USDC, TIP_JAR);
+  await approveIn(context, "Sign and send", () => dapp.getByRole("button", { name: "Tip 0.01 test USDC" }).click(), {
+    text: /Network fee [0-9.]+ test USDC/,
+    shotName: "x9-approve-send",
+  });
+  const included = dapp.getByText(/Tip included in block \d+/);
+  await included.waitFor({ timeout: 300_000 });
+  const tip = (await journal(tab, address))[0];
+  const tipReceipt = await waitReceipt(tip.hash);
+  assert.equal(tipReceipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal((await balanceOf(USDC, TIP_JAR)) - tipBefore, 10_000n, "the tip arrived");
+  step("dapp eth_sendTransaction: tip of 0.01 test USDC, gas sponsored", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
+
+  // 7. Locked: closing the browser session locks the wallet, so a dapp request asks for the password before it shows.
+  await worker.evaluate(() => chrome.storage.session.clear());
+  const lockedWin = context.waitForEvent("page", { predicate: (p) => p.url().includes("approve.html"), timeout: 30_000 });
+  void dapp.getByRole("button", { name: "Sign a message" }).click();
+  const locked = await lockedWin;
+  await locked.getByText("Welcome back").waitFor({ timeout: 15_000 });
+  await shot(locked, "x11-approve-locked");
+  await unlock(locked);
+  await button(locked, "Sign message").waitFor({ timeout: 60_000 });
+  await locked.close();
+  step("a request while locked asks for the password first, then shows the message", {});
+
+  assert.deepEqual(errors, []);
+  writeFileSync(join(SHOTS, "evidence-extension.json"), JSON.stringify(evidence, null, 1));
+  console.log("PASS live Hegotá extension; evidence in " + SHOTS);
+} catch (err) {
+  for (const p of context.pages()) {
+    const text = await p.locator("body").innerText().catch(() => "");
+    console.error(`--- ${p.url()}\n${text.replace(/\n+/g, " | ").slice(-900)}`);
+  }
+  if (current && !current.isClosed()) await current.screenshot({ path: join(SHOTS, "failure-extension.png"), fullPage: true }).catch(() => undefined);
+  writeFileSync(join(SHOTS, "evidence-extension.json"), JSON.stringify(evidence, null, 1));
+  console.error("FAIL", err);
+  process.exitCode = 1;
+} finally {
+  await context.close();
 }

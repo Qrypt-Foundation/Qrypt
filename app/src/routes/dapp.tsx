@@ -1,15 +1,51 @@
 import { useEffect, useMemo, useState } from "react"
-import { DropletIcon, PlugIcon, WalletIcon } from "lucide-react"
-import { formatEther, type Address } from "viem"
+import { DropletIcon, PenLineIcon, PlugIcon, SendIcon, WalletIcon } from "lucide-react"
+import {
+  encodeFunctionData,
+  formatEther,
+  erc20Abi,
+  hashMessage,
+  parseAbi,
+  stringToHex,
+  type Address,
+  type Hex,
+} from "viem"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
-import { createQryptPopupProvider, type Eip1193Provider } from "@/lib/connect/popup-provider"
+import {
+  createQryptPopupProvider,
+  type Eip1193Provider,
+} from "@/lib/connect/popup-provider"
 import { CHAIN_ID_HEX } from "@/lib/connect/protocol"
+import { usdc } from "@/lib/hegota/assets"
 import { endpoint as NODE_RPC } from "@/lib/hegota/rpc"
+
+/** The demo dapp's tip jar: nobody holds this address's key, so the test USDC is simply spent. */
+const TIP_JAR: Address = "0x000000000000000000000000000000000000dEaD"
+const TIP = 10_000n // 0.01 test USDC
 interface Wallet {
   id: string
   name: string
@@ -31,12 +67,16 @@ function useAnnouncedWallets(): Wallet[] {
       setWallets((prev) =>
         prev.some((w) => w.id === info.uuid)
           ? prev
-          : [...prev, { id: info.uuid, name: info.name, icon: info.icon, provider }]
+          : [
+              ...prev,
+              { id: info.uuid, name: info.name, icon: info.icon, provider },
+            ]
       )
     }
     window.addEventListener("eip6963:announceProvider", onAnnounce)
     window.dispatchEvent(new Event("eip6963:requestProvider"))
-    return () => window.removeEventListener("eip6963:announceProvider", onAnnounce)
+    return () =>
+      window.removeEventListener("eip6963:announceProvider", onAnnounce)
   }, [])
   return wallets
 }
@@ -53,26 +93,37 @@ export default function DappPage() {
     () => ({
       id: "qrypt-popup",
       name: "Qrypt (popup, nothing to install)",
-      provider: createQryptPopupProvider({ walletUrl: window.location.origin, rpcUrl: NODE_RPC }),
+      provider: createQryptPopupProvider({
+        walletUrl: window.location.origin,
+        rpcUrl: NODE_RPC,
+      }),
     }),
     []
   )
   const wallets = [...announced, popup]
   const [wallet, setWallet] = useState<Wallet | null>(null)
   const [address, setAddress] = useState<Address | null>(null)
-  const [busy, setBusy] = useState<"connect" | "sign" | "claim" | null>(null)
+  const [busy, setBusy] = useState<"connect" | "sign" | "tip" | null>(null)
   const [balance, setBalance] = useState<bigint | null>(null)
   const [log, setLog] = useState<LogLine[]>([])
+  const [verdict, setVerdict] = useState<string | null>(null)
+  const [tipped, setTipped] = useState<string | null>(null)
 
   const call = async (w: Wallet, method: string, params: unknown[] = []) => {
     try {
       const result = await w.provider.request({ method, params })
-      const shown = typeof result === "string" && result.length > 26 ? `${result.slice(0, 26)}…` : JSON.stringify(result)
+      const shown =
+        typeof result === "string" && result.length > 26
+          ? `${result.slice(0, 26)}…`
+          : JSON.stringify(result)
       setLog((l) => [{ method, outcome: shown, ok: true }, ...l])
       return result
     } catch (e) {
       const err = e as { code?: number; message?: string }
-      setLog((l) => [{ method, outcome: `${err.code ?? ""} ${err.message ?? e}`, ok: false }, ...l])
+      setLog((l) => [
+        { method, outcome: `${err.code ?? ""} ${err.message ?? e}`, ok: false },
+        ...l,
+      ])
       throw e
     }
   }
@@ -88,7 +139,83 @@ export default function DappPage() {
       setWallet(w)
       setAddress(a)
     } catch (e) {
-      setLog((l) => [{ method: "Connect", outcome: String(e), ok: false }, ...l])
+      setLog((l) => [
+        { method: "Connect", outcome: String(e), ok: false },
+        ...l,
+      ])
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** personal_sign, then the dapp's own ERC-1271 check against the account contract. */
+  const sign = async (w: Wallet, a: Address) => {
+    setBusy("sign")
+    setVerdict(null)
+    try {
+      const message =
+        "Sign in to the Hegotá balance reader at " + new Date().toISOString()
+      const signature = (await call(w, "personal_sign", [
+        stringToHex(message),
+        a,
+      ])) as Hex
+      const data = encodeFunctionData({
+        abi: parseAbi([
+          "function isValidSignature(bytes32,bytes) view returns (bytes4)",
+        ]),
+        functionName: "isValidSignature",
+        args: [hashMessage(message), signature],
+      })
+      const result = (await call(w, "eth_call", [
+        { to: a, data },
+        "latest",
+      ])) as Hex
+      setVerdict(
+        result.slice(0, 10) === "0x1626ba7e"
+          ? "The account accepted the signature (ERC-1271)."
+          : "The account rejected the signature."
+      )
+    } catch (e) {
+      setVerdict("Signing failed. " + ((e as Error).message ?? ""))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** eth_sendTransaction: a small test USDC transfer, then the dapp waits for its receipt like any dapp would. */
+  const tip = async (w: Wallet, a: Address) => {
+    setBusy("tip")
+    setTipped(null)
+    try {
+      const hash = (await call(w, "eth_sendTransaction", [
+        {
+          from: a,
+          to: usdc.address,
+          data: encodeFunctionData({
+            abi: erc20Abi,
+            functionName: "transfer",
+            args: [TIP_JAR, TIP],
+          }),
+        },
+      ])) as Hex
+      for (let i = 0; i < 90; i++) {
+        const receipt = (await w.provider.request({
+          method: "eth_getTransactionReceipt",
+          params: [hash],
+        })) as { status: Hex; blockNumber: Hex } | null
+        if (receipt) {
+          setTipped(
+            receipt.status === "0x1"
+              ? `Tip included in block ${BigInt(receipt.blockNumber)}.`
+              : "The tip transaction failed."
+          )
+          return
+        }
+        await new Promise((r) => setTimeout(r, 2000))
+      }
+      setTipped("Still waiting for the tip to be included.")
+    } catch (e) {
+      setTipped("Tip failed. " + ((e as Error).message ?? ""))
     } finally {
       setBusy(null)
     }
@@ -121,20 +248,73 @@ export default function DappPage() {
                 <div className="flex flex-col gap-1">
                   <span className="font-mono text-sm">{address}</span>
                   <span className="text-sm text-muted-foreground">
-                    Hegotá test ETH · {balance !== null ? formatEther(balance) : "…"}
+                    Hegotá test ETH ·{" "}
+                    {balance !== null ? formatEther(balance) : "…"}
                   </span>
+                  <Button
+                    className="mt-3 self-start"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy !== null || !wallet}
+                    onClick={() => wallet && void sign(wallet, address)}
+                  >
+                    {busy === "sign" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <PenLineIcon data-icon="inline-start" />
+                    )}
+                    Sign a message
+                  </Button>
+                  {verdict && (
+                    <p role="status" className="text-sm">
+                      {verdict}
+                    </p>
+                  )}
+                  <Button
+                    className="self-start"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy !== null || !wallet}
+                    onClick={() => wallet && void tip(wallet, address)}
+                  >
+                    {busy === "tip" ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : (
+                      <SendIcon data-icon="inline-start" />
+                    )}
+                    Tip 0.01 test USDC
+                  </Button>
+                  {tipped && (
+                    <p role="status" className="text-sm">
+                      {tipped}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <ItemGroup>
                   {wallets.map((w) => (
                     <Item key={w.id} variant="outline" size="sm">
-                      <ItemMedia>{w.icon ? <img src={w.icon} alt="" className="size-6" /> : <WalletIcon />}</ItemMedia>
+                      <ItemMedia>
+                        {w.icon ? (
+                          <img src={w.icon} alt="" className="size-6" />
+                        ) : (
+                          <WalletIcon />
+                        )}
+                      </ItemMedia>
                       <ItemContent>
                         <ItemTitle>{w.name}</ItemTitle>
                       </ItemContent>
                       <ItemActions>
-                        <Button size="sm" disabled={busy !== null} onClick={() => connect(w)}>
-                          {busy === "connect" ? <Spinner data-icon="inline-start" /> : <PlugIcon data-icon="inline-start" />}
+                        <Button
+                          size="sm"
+                          disabled={busy !== null}
+                          onClick={() => connect(w)}
+                        >
+                          {busy === "connect" ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <PlugIcon data-icon="inline-start" />
+                          )}
                           Connect
                         </Button>
                       </ItemActions>
@@ -148,14 +328,18 @@ export default function DappPage() {
         <Card>
           <CardHeader>
             <CardTitle>EIP-1193 calls</CardTitle>
-            <CardDescription>Everything this dapp asked the wallet, newest first.</CardDescription>
+            <CardDescription>
+              Everything this dapp asked the wallet, newest first.
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {log.length === 0 ? (
               <Empty className="border border-dashed">
                 <EmptyHeader>
                   <EmptyTitle>No calls yet</EmptyTitle>
-                  <EmptyDescription>Connect a wallet to start.</EmptyDescription>
+                  <EmptyDescription>
+                    Connect a wallet to start.
+                  </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (
@@ -164,10 +348,14 @@ export default function DappPage() {
                   <Item key={i} size="xs" variant="muted">
                     <ItemContent>
                       <ItemTitle className="font-mono">{l.method}</ItemTitle>
-                      <ItemDescription className="font-mono text-xs break-all">{l.outcome}</ItemDescription>
+                      <ItemDescription className="font-mono text-xs break-all">
+                        {l.outcome}
+                      </ItemDescription>
                     </ItemContent>
                     <ItemActions>
-                      <Badge variant={l.ok ? "success" : "destructive"}>{l.ok ? "ok" : "error"}</Badge>
+                      <Badge variant={l.ok ? "success" : "destructive"}>
+                        {l.ok ? "ok" : "error"}
+                      </Badge>
                     </ItemActions>
                   </Item>
                 ))}

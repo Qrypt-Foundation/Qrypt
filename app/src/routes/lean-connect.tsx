@@ -1,10 +1,23 @@
 import { useEffect, useState } from "react"
+import { LogoMark } from "@/components/brand/logo"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { reviewLean } from "@/lib/connect/lean"
+import { reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
@@ -16,44 +29,85 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
     channel?.request.then(setRequest, (e) => setError(String(e)))
   }, [channel])
   if (!channel || error || !request)
-    return <p className="p-6">{error || (!channel ? "No request." : "Waiting for request…")}</p>
+    return (
+      <main className="mx-auto flex max-w-md flex-col gap-4 p-5">
+        {error || !channel ? (
+          <Alert variant="destructive">
+            <AlertTitle>No request</AlertTitle>
+            <AlertDescription>
+              {error || "Open this page from an app that asks to connect."}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Skeleton className="h-48 w-full" />
+        )}
+      </main>
+    )
   function finish(response: Parameters<Channel["respond"]>[0]) {
     setBusy(true)
     channel!.respond(response)
     window.setTimeout(() => window.close(), 300)
   }
+  const accounts = slots()
   return (
-    <main className="mx-auto grid max-w-md gap-4 p-5">
-      <h1 className="text-lg font-semibold">Qrypt · Hegotá devnet-0</h1>
-      <p className="break-all">{request.origin}</p>
-      <div className="flex flex-wrap gap-2">
-        {slots().map((n) => (
-          <Button key={n} variant={number === n ? "default" : "outline"} disabled={busy} onClick={() => setNumber(n)}>
-            Account {n}
-          </Button>
-        ))}
-      </div>
-      <Button disabled={busy} variant="outline" onClick={() => finish({ id: request.id, error: USER_REJECTED })}>
-        Reject
-      </Button>
-      {!number ? (
-        <p>Create a Hegotá wallet before connecting.</p>
-      ) : (
-        <Approval
-          key={number}
-          number={number}
-          request={request}
-          busy={busy}
-          submit={async (approve) => {
-            setBusy(true)
-            try {
-              finish({ id: request.id, result: await approve() })
-            } catch (e) {
-              finish({ id: request.id, error: { code: -32603, message: (e as Error).message } })
-            }
-          }}
-        />
-      )}
+    <main className="mx-auto flex max-w-md flex-col gap-4 p-5">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <LogoMark className="size-5" />
+            Qrypt
+            <Badge variant="outline">Hegotá devnet-0</Badge>
+          </CardTitle>
+          <CardDescription>
+            <span className="break-all">{request.origin}</span> is asking your
+            wallet.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {accounts.length > 1 && (
+            <ToggleGroup
+              variant="outline"
+              className="flex-wrap"
+              value={[String(number)]}
+              disabled={busy}
+              onValueChange={(v) => v[0] && setNumber(Number(v[0]))}
+            >
+              {accounts.map((n) => (
+                <ToggleGroupItem key={n} value={String(n)}>
+                  Account {n}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
+          {!number ? (
+            <Alert>
+              <AlertTitle>No wallet yet</AlertTitle>
+              <AlertDescription>
+                Create a Hegotá wallet before connecting.
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <Approval
+              key={number}
+              number={number}
+              request={request}
+              busy={busy}
+              reject={() => finish({ id: request.id, error: USER_REJECTED })}
+              submit={async (approve) => {
+                setBusy(true)
+                try {
+                  finish({ id: request.id, result: await approve() })
+                } catch (e) {
+                  finish({
+                    id: request.id,
+                    error: { code: -32603, message: (e as Error).message },
+                  })
+                }
+              }}
+            />
+          )}
+        </CardContent>
+      </Card>
     </main>
   )
 }
@@ -62,23 +116,31 @@ function Approval({
   request,
   busy,
   submit,
+  reject,
 }: {
   number: number
   request: QryptRequest
   busy: boolean
   submit: (approve: () => Promise<unknown>) => void
+  reject: () => void
 }) {
-  const [driver] = useState(() => openWallet(new URLSearchParams({ account: String(number) }))!.driver)
+  const [driver] = useState(
+    () => openWallet(new URLSearchParams({ account: String(number) }))!.driver
+  )
   const state = useVaultState(driver.vault)
-  const [review, setReview] = useState<ReturnType<typeof reviewLean> & { address: string }>()
+  const [review, setReview] = useState<Reviewed & { address: string }>()
   const [error, setError] = useState("")
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
     driver
       .refresh(() => {})
-      .then((view) => {
-        if (active) setReview({ ...reviewLean(request, view), address: view.account.address })
+      .then(async (view) => ({
+        ...(await reviewLean(request, view)),
+        address: view.account.address,
+      }))
+      .then((next) => {
+        if (active) setReview(next)
       })
       .catch((e) => {
         if (active) setError(e.message)
@@ -87,15 +149,50 @@ function Approval({
       active = false
     }
   }, [state, driver, request])
-  if (state === "locked") return <UnlockScreen vault={driver.vault} />
-  if (state !== "unlocked" || error || !review) return <p>{error || "Checking account…"}</p>
+  const decline = (
+    <Button variant="outline" disabled={busy} onClick={reject}>
+      Reject
+    </Button>
+  )
+  if (state === "locked")
+    return (
+      <>
+        <UnlockScreen vault={driver.vault} />
+        {decline}
+      </>
+    )
+  if (error)
+    return (
+      <>
+        <Alert variant="destructive">
+          <AlertTitle>This request can't be approved</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+        {decline}
+      </>
+    )
+  if (state !== "unlocked" || !review)
+    return (
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Spinner />
+        Checking account…
+      </div>
+    )
   return (
     <>
-      <p className="font-mono text-xs break-all">{review.address}</p>
-      <pre className="text-sm break-all whitespace-pre-wrap">{review.text}</pre>
-      <Button disabled={busy} onClick={() => submit(review.approve)}>
-        {review.title}
-      </Button>
+      <p className="font-mono text-xs break-all text-muted-foreground">
+        {review.address}
+      </p>
+      <pre className="max-h-72 overflow-auto font-sans text-sm wrap-break-word whitespace-pre-wrap">
+        {review.text}
+      </pre>
+      <div className="grid grid-cols-2 gap-2">
+        {decline}
+        <Button disabled={busy} onClick={() => submit(review.approve)}>
+          {busy && <Spinner data-icon="inline-start" />}
+          {review.title}
+        </Button>
+      </div>
     </>
   )
 }
