@@ -137,7 +137,9 @@ export function DriverDashboard({
                   Account {accounts.current}
                   <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
                 </span>
-                {view.state.active ? (
+                {view.legacy ? (
+                  <Badge variant="outline">earlier</Badge>
+                ) : view.state.active ? (
                   <Badge variant="success">
                     <ShieldCheckIcon data-icon="inline-start" />
                     active
@@ -148,16 +150,20 @@ export function DriverDashboard({
               </span>
               <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
               <span className="text-sm tabular-nums">
-                {driver.nativeProof?units(view.state.funds,18)+" ETH":lead && lead.balance !== null ? `${units(lead.balance, lead.decimals)} ${lead.symbol}` : "…"}
+                {view.legacy || !lead
+                  ? `${units(view.state.funds, 18)} ETH`
+                  : lead.balance !== null
+                    ? `${units(lead.balance, lead.decimals)} ${lead.symbol}`
+                    : "…"}
               </span>
             </button>
           }
         />
 
         <nav aria-label="Wallet" className="flex flex-col gap-1">
-          <NavList busy={busy} items={WALLET_NAV.filter(s=>!driver.nativeProof||s.id!=="swap")} section={section} go={go} />
+          <NavList busy={busy} items={WALLET_NAV.filter((s) => !view.legacy || s.id !== "swap")} section={section} go={go} />
           <Separator className="my-2" />
-          <NavList busy={busy} items={KEY_NAV.filter(s=>!driver.nativeProof||s.id!=="rotate")} section={section} go={go} />
+          <NavList busy={busy} items={KEY_NAV.filter((s) => !view.legacy || s.id !== "rotate")} section={section} go={go} />
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">

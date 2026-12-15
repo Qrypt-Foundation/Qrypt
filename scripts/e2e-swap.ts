@@ -1,115 +1,117 @@
-import { chromium, devices, type Page } from "playwright";
+// Uniswap v4 swaps in the Hegotá wallet, live on devnet-0 through the real UI, from a zero-ETH account:
+// USDC -> tEUR as one atomic batch with the fee repaid in USDC, then a swap whose quote is inflated tenfold so the swap
+// frame fails: the approvals roll back with it, and only the sponsor repay (outside the batch) lands.
+// Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { encodeFunctionData, erc20Abi, getAddress, toHex, type Address } from "viem";
+import deployment from "../deployments/705632405.json" with { type: "json" };
+import { read } from "./lib/hegota-live.ts";
+import {
+  SHOTS,
+  SPONSOR,
+  TEUR,
+  USDC,
+  balanceOf,
+  click,
+  create,
+  deployed,
+  evidence,
+  go,
+  shot,
+  signAndSettle,
+  step,
+  summary,
+  until,
+  watch,
+} from "./lib/hegota-wallet-e2e.ts";
 
-/**
- * Uniswap v4 swaps in the wallet, end to end on the devnet:
- * desktop — onboard, USDC -> tEUR through the review dialog (receipt shows what arrived), then tEUR -> ETH (two hops);
- * phone — the Swap tile quotes live and reviews in a bottom sheet.
- * QRYPT_SHOTS=/tmp/qrypt-shots saves screenshots of each screen.
- */
-const WALLET = process.env.QRYPT_WALLET ?? "http://localhost:5180";
-const SHOTS = process.env.QRYPT_SHOTS;
-const step = (msg: string) => console.log(`- ${msg}`);
-const shot = (page: Page, name: string) => (SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : Promise.resolve());
+const quoter = deployment.uniswap.quoter.toLowerCase();
+const permit2 = getAddress(deployment.uniswap.permit2);
+const allowance = async (owner: Address) =>
+  BigInt(
+    await read(
+      "eth_call",
+      { to: USDC, data: encodeFunctionData({ abi: erc20Abi, functionName: "allowance", args: [owner, permit2] }) },
+      "latest"
+    )
+  );
 
-async function onboard(page: Page) {
-  if (process.env.QRYPT_SHARE) await page.goto(process.env.QRYPT_SHARE);
-  await page.goto(`${WALLET}/app?profile=falcon`);
-  await page.locator("#vault-password").fill("swap-e2e-password", { timeout: 30_000 });
-  await page.locator("#vault-confirm").fill("swap-e2e-password");
-  await page.getByRole("button", { name: "Create with a password" }).click();
+async function quote(p: Page, amount: string) {
+  await go(p, "Swap");
+  await p.locator("#asset").getByRole("button", { name: "USDC", exact: true }).click();
+  await p.locator("#receive-asset").getByRole("button", { name: "tEUR", exact: true }).click();
+  await p.locator("#send-amount").fill(amount);
+  await click(p, "Get swap quote");
+  await p.getByText("Review swap").waitFor({ timeout: 60_000 });
 }
 
-/** Picks an asset in one of the panel's token menus ("Pay with" / "Receive"). */
-async function pickToken(page: Page, menu: "Pay with" | "Receive", symbol: string) {
-  await page.getByRole("combobox", { name: menu }).click();
-  await page.getByRole("option", { name: symbol, exact: true }).click();
-}
+const browser = await chromium.launch({ channel: "chromium", headless: true });
+let page: Page | undefined;
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const errors = watch(context);
+  page = await context.newPage();
+  const p = page;
+  const { address } = await create(p);
+  await deployed(address);
+  await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
+  await p.reload();
+  await p.getByText("100.00").first().waitFor();
+  step("onboarded a zero-ETH account", { address });
 
-/** Waits for a non-zero quote in the "You receive" box and returns it. */
-async function quoted(page: Page) {
-  const out = page.getByTestId("swap-out");
-  await page.waitForFunction(() => {
-    const t = document.querySelector('[data-testid="swap-out"]')?.textContent ?? "0";
-    return Number(t.replace(/,/g, "")) > 0;
-  }, null, { timeout: 60_000 });
-  return (await out.textContent())!;
-}
+  const eur0 = await balanceOf(TEUR, address);
+  await quote(p, "5");
+  await shot(p, "swap-review");
+  const ok = await signAndSettle(p, address);
+  const gained = (await balanceOf(TEUR, address)) - eur0;
+  assert(gained > 4_000_000n, "received tEUR");
+  assert.equal(ok.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal(await allowance(address), 0n);
+  step("swapped 5 test USDC for test tEUR in one atomic batch, fee in USDC", {
+    ...summary(ok.receipt),
+    tEUR: Number(gained) / 1e6,
+    fee: ok.attempt.fee,
+  });
 
-/** Reviews and signs, then reads the status card of this swap (its title is "Swap <amount> <from> for <to>"). */
-async function swapAndWait(page: Page, label: string, title: RegExp) {
-  await page.getByRole("button", { name: "Review swap" }).click();
-  await page.getByText("Minimum received").waitFor();
-  await page.getByRole("button", { name: label }).click();
-  const card = page.locator("[data-slot=card]", { has: page.getByText(title) });
-  const included = card.getByText(/Included in block \d+/);
-  await included.waitFor({ timeout: 240_000 });
-  const received = await card.getByText("Received", { exact: true }).locator("..").locator("dd").textContent();
-  return { block: (await included.textContent())?.match(/\d+/)?.[0], received };
-}
-
-async function main() {
-  const browser = await chromium.launch({ channel: "chromium", headless: true });
-  try {
-    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
-    const nav = (name: string) => page.locator("aside nav").getByRole("button", { name, exact: true }).click();
-    await onboard(page);
-    await page.getByText("Add token").waitFor({ timeout: 90_000 });
-    step("onboarded; Portfolio shows the Swap shortcut");
-
-    await nav("Swap");
-    await page.locator("#swap-amount").fill("10");
-    const out = await quoted(page);
-    await page.getByText(/^1 USDC = [\d.]+ tEUR$/).waitFor();
-    await shot(page, "swap-desktop");
-    step(`quoted 10 USDC -> ${out} tEUR live from the v4 quoter, with the rate line and countdown`);
-
-    await page.getByRole("button", { name: "Review swap" }).click();
-    await page.getByText("Route").waitFor();
-    await page.getByText(/USDC → tEUR · 0\.05%/).waitFor();
-    await shot(page, "swap-review");
-    await page.getByRole("button", { name: "Cancel" }).click();
-    const first = await swapAndWait(page, "Swap USDC for tEUR", /^Swap 10\.00 USDC for tEUR$/);
-    if (!first.received?.includes("tEUR") || Number(first.received.replace(/[^\d.]/g, "")) < 9) throw new Error(`received ${first.received}`);
-    await shot(page, "swap-done");
-    step(`swapped 10 USDC for ${first.received} in block ${first.block}: approve + Permit2 + Universal Router, one atomic batch`);
-
-    await pickToken(page, "Pay with", "tEUR");
-    await pickToken(page, "Receive", "ETH");
-    await page.locator("#swap-amount").fill("5");
-    await quoted(page);
-    await page.getByRole("button", { name: "Review swap" }).click();
-    await page.getByText(/tEUR → USDC → ETH/).waitFor();
-    await page.getByRole("button", { name: "Cancel" }).click();
-    const second = await swapAndWait(page, "Swap tEUR for ETH", /^Swap 5\.00 tEUR for ETH$/);
-    if (!second.received?.includes("ETH")) throw new Error(`received ${second.received}`);
-    step(`two-hop tEUR -> USDC -> ETH: received ${second.received} in block ${second.block}`);
-
-    await nav("Under the hood");
-    await page.getByRole("tab", { name: "Frames and gas" }).click();
-    await page.getByText("Uniswap v4: swap tEUR for ETH").first().waitFor({ timeout: 15_000 });
-    step("under the hood lists the swap's frames by name");
-
-    const { defaultBrowserType: _ignored, ...iphone } = devices["iPhone 15"];
-    const phone = await (await browser.newContext(iphone)).newPage();
-    await onboard(phone);
-    await phone.getByRole("button", { name: "Swap", exact: true }).click({ timeout: 90_000 });
-    await phone.locator("#swap-amount").fill("25");
-    await quoted(phone);
-    await phone.getByRole("button", { name: "Review swap" }).click();
-    await phone.getByText("Minimum received").waitFor();
-    await shot(phone, "swap-phone-review");
-    step("phone: the Swap tile quotes live and reviews in a bottom sheet");
-    console.log("PASS");
-  } catch (err) {
-    for (const ctx of browser.contexts())
-      for (const p of ctx.pages()) console.error(`--- ${p.url()}\n${(await p.locator("body").innerText().catch(() => "")).replace(/\n+/g, " | ").slice(0, 700)}`);
-    throw err;
-  } finally {
-    await browser.close();
+  // Inflate the quote tenfold, so the swap's minimum output cannot be met onchain.
+  await p.route("**/api/hegota", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body?.method !== "eth_call" || body.params?.[0]?.to?.toLowerCase() !== quoter) return route.continue();
+    const res = await route.fetch();
+    const json = await res.json();
+    const out = BigInt("0x" + json.result.slice(2, 66)) * 10n;
+    json.result = toHex(out, { size: 32 }) + json.result.slice(66);
+    return route.fulfill({ json });
+  });
+  const usdc1 = await balanceOf(USDC, address);
+  const sponsor1 = await balanceOf(USDC, SPONSOR);
+  await quote(p, "5");
+  const bad = await signAndSettle(p, address, "failed");
+  await p.unroute("**/api/hegota");
+  const statuses = bad.receipt.frameReceipts!.map((f) => Number(f.status));
+  assert.equal(statuses.at(-1), 0, "the swap frame failed");
+  assert.equal(await allowance(address), 0n, "the Permit2 approval rolled back");
+  const repaid = (await balanceOf(USDC, SPONSOR)) - sponsor1;
+  assert(repaid > 0n, "the repay outside the batch landed");
+  assert.equal(usdc1 - (await balanceOf(USDC, address)), repaid, "the account lost only the fee");
+  await p.getByText(/Swap · failed/).first().waitFor();
+  step("a swap that cannot meet its minimum rolled back; only the USDC fee was charged", {
+    ...summary(bad.receipt),
+    repaidUsdc: Number(repaid) / 1e6,
+    shot: await shot(p, "swap-rolled-back"),
+  });
+  assert.deepEqual(errors, []);
+  writeFileSync(join(SHOTS, "evidence-swap.json"), JSON.stringify(evidence, null, 1));
+  console.log("PASS live swaps; evidence in " + SHOTS);
+} catch (e) {
+  if (page && !page.isClosed()) {
+    await page.screenshot({ path: join(SHOTS, "failure-swap.png"), fullPage: true }).catch(() => undefined);
+    console.error((await page.locator("body").innerText().catch(() => "")).slice(0, 1500));
   }
+  throw e;
+} finally {
+  await browser.close();
 }
-
-main().catch((err) => {
-  console.error("FAIL", err);
-  process.exit(1);
-});

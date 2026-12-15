@@ -23,9 +23,16 @@ import {
   pushAvailability,
   type PushAvailability,
 } from "@/lib/push"
+import type { Auth } from "@/lib/wallet/driver"
 
 /** Payment notifications, delivered by the push watcher (scripts/push-watcher.ts). */
-export function NotificationsCard({ account }: { account: Address }) {
+export function NotificationsCard({
+  account,
+  authorize,
+}: {
+  account: Address
+  authorize: (message: string) => Promise<Auth>
+}) {
   const [state, setState] = useState<PushAvailability | null>(null)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -39,7 +46,7 @@ export function NotificationsCard({ account }: { account: Address }) {
     setWorking(true)
     setError(null)
     try {
-      if (on) await enablePush(account)
+      if (on) await enablePush(account, authorize)
       else await disablePush()
     } catch (e) {
       setError((e as Error).message)
@@ -64,7 +71,7 @@ export function NotificationsCard({ account }: { account: Address }) {
             <FieldContent>
               <FieldLabel htmlFor="push-toggle">Payment received</FieldLabel>
               <FieldDescription>
-                USDC, tokens and ETH sent to this account.
+                Test USDC, tokens and ETH sent to this account.
               </FieldDescription>
               {error && <FieldError>{error}</FieldError>}
             </FieldContent>

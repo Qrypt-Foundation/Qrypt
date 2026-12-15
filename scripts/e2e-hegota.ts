@@ -1,240 +1,198 @@
-// Offline wallet exercise. Browser requests never reach the public network.
+// The Hegotá wallet, live on devnet-0, through the real UI on a desktop viewport:
+// create -> onboard (test USDC, no ETH) -> sponsored USDC payment -> mint -> fund ETH -> self-paid ETH payment ->
+// backup -> key rotation -> sponsored payment with the new key -> dapp signMessage (ERC-1271) -> a legacy v1 account
+// with ETH, moved to the upgraded account. Restoring a backup in a fresh browser is in e2e-web.ts.
+// Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180. QRYPT_ONLY=legacy runs one part.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { chromium, type Page, type BrowserContext } from "playwright";
-import { slice, toHex, type Hex } from "viem";
-import { hegota } from "../packages/protocol/src/hegota-network.ts";
-import { decodeHegota, hegotaHashes } from "../packages/protocol/src/hegota.ts";
-import { verifyHegota } from "../packages/lean/hegota/protocol.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium, type Page } from "playwright";
+import { encodeFunctionData, getAddress, keccak256, parseAbi, parseEther, type Address, type Hex } from "viem";
 import { identity } from "../packages/protocol/src/hegota-account/index.ts";
-import { allowed } from "../app/api/hegota.ts";
-const site = "https://localhost";
-const recipient = "0x4444444444444444444444444444444444444444";
-let nonce = 0n,
-  runtime = "0x",
-  wrong = false,
-  stale = false,
-  sent = 0;
-const receipts = new Map<string, unknown>();
-const deployerCode =
-  "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
-const errors: string[] = [];
-async function intercept(context: BrowserContext) {
-  context.setDefaultTimeout(35000);
-  context.on("page", (page) => page.on("pageerror", (e) => errors.push(e.message)));
-  await context.route("**/*", async (route) => {
-    const req = route.request(),
-      url = new URL(req.url());
-    if (url.protocol === "chrome-extension:") return route.continue();
-    if (url.href === site + "/api/hegota" || url.origin === hegota.rpc) {
-      if (req.method() === "OPTIONS")
-        return route.fulfill({
-          headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" },
-        });
-      const { method, params, id } = req.postDataJSON();
-      try {
-        assert(allowed(method, params), method);
-        let result: unknown;
-        switch (method) {
-          case "eth_chainId":
-            result = toHex(hegota.chainId);
-            break;
-          case "eth_getBlockByNumber":
-            result = {
-              hash: wrong ? toHex(1, { size: 32 }) : hegota.genesis,
-              number: "0x42",
-              timestamp: toHex(stale ? 1 : Math.floor(Date.now() / 1000)),
-              baseFeePerGas: "0x7",
-            };
-            break;
-          case "eth_getBalance":
-            result = toHex(10n ** 18n);
-            break;
-          case "eth_getCode":
-            result = params[0].toLowerCase() === hegota.deployer ? deployerCode : runtime;
-            break;
-          case "eth_getTransactionCount":
-            result = toHex(nonce);
-            break;
-          case "eth_getTransactionReceipt":
-            result = receipts.get(params[0]) ?? null;
-            break;
-          case "eth_sendRawTransaction": {
-            const tx = decodeHegota(params[0] as Hex);
-            assert.equal(tx.chainId, hegota.chainId);
-            assert.equal(tx.nonce, nonce);
-            assert.deepEqual(verifyHegota(tx), [true]);
-            const a = identity(slice(tx.frames[0].data, 64, 100));
-            assert.equal(a.address.toLowerCase(), tx.sender.toLowerCase());
-            assert.equal(tx.frames.at(-1)?.target, recipient);
-            assert.equal(tx.frames.at(-1)?.value, 10n ** 16n);
-            assert.equal(tx.frames.length, sent ? 3 : 4);
-            runtime = a.runtime;
-            nonce += sent ? 1n : 2n;
-            sent++;
-            const hash = hegotaHashes(tx).txHash;
-            receipts.set(hash, {
-              transactionHash: hash,
-              status: "0x1",
-              blockHash: hegota.genesis,
-              blockNumber: "0x42",
-              frameReceipts: tx.frames.map(() => ({ status: "0x1" })),
-            });
-            result = hash;
-            break;
-          }
-          default:
-            throw Error(method);
-        }
-        return route.fulfill({ json: { jsonrpc: "2.0", result, id }, headers: { "access-control-allow-origin": "*" } });
-      } catch (e) {
-        errors.push(String(e));
-        return route.abort();
-      }
-    }
-    if (url.origin === site && !url.pathname.startsWith("/api/"))
-      return route.fulfill({ path: "app/dist" + (["/app", "/connect", "/dapp", "/pay"].includes(url.pathname) ? "/app.html" : url.pathname) });
-    errors.push(url.origin + url.pathname);
-    return route.abort();
-  });
-}
-const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
-const click = (p: Page, name: string) => button(p, name).click();
-const password = "local-device-password";
-const filePassword = "local-backup-password";
-async function protect(p: Page, action: string) {
-  const root = action === "Restore" ? p.getByRole("dialog") : p.locator("main");
-  await root
-    .locator("#vault-password")
-    .or(root.locator("button:enabled").filter({ hasText: action + " with Face ID" }))
-    .first()
-    .waitFor();
-  if (await root.getByText("Use a password instead").isVisible())
-    await root.getByText("Use a password instead").click();
-  await root.locator("#vault-password").fill(password);
-  await root.locator("#vault-confirm").fill(password);
-  await click(p, action + " with a password");
+import { read } from "./lib/hegota-live.ts";
+import {
+  RECIPIENT,
+  SHOTS,
+  SPONSOR,
+  TEUR,
+  USDC,
+  WALLET,
+  FILE_PASSWORD,
+  balanceOf,
+  button,
+  click,
+  create,
+  deployed,
+  ethOf,
+  evidence,
+  fundEth,
+  go,
+  shot,
+  signAndSettle,
+  step,
+  summary,
+  until,
+  watch,
+} from "./lib/hegota-wallet-e2e.ts";
+
+const only = process.env.QRYPT_ONLY;
+const browser = await chromium.launch({ channel: "chromium", headless: true });
+let page: Page | undefined;
+
+async function pay(p: Page, address: Address, opts: { to?: Address; amount: string; asset: string; usdcFee?: boolean }) {
+  await go(p, "Send");
+  await p.locator("#asset").getByRole("button", { name: opts.asset, exact: true }).click();
+  await p.locator("#send-to").fill(opts.to ?? RECIPIENT);
+  await p.locator("#send-amount").fill(opts.amount);
+  if (opts.usdcFee) await p.getByRole("switch", { name: "Pay the network fee in test USDC" }).click();
+  await click(p, "Review payment");
+  await p.getByText(/Network fee [0-9.]+ test USDC|Maximum network fee/).waitFor();
+  return signAndSettle(p, address);
 }
 async function backup(p: Page) {
-  await p.getByLabel("Backup password").fill(filePassword);
+  await p.getByLabel("Backup password").fill(FILE_PASSWORD);
   const download = p.waitForEvent("download");
   await click(p, "Download backup");
-  const file = {
-    name: "backup.json",
-    mimeType: "application/json",
-    buffer: readFileSync(await (await download).path()),
-  };
+  const file = await (await download).path();
   await p.getByLabel("Reopen backup file").setInputFiles(file);
   await click(p, "Verify backup");
   return file;
 }
-async function restore(p: Page, file: Awaited<ReturnType<typeof backup>>) {
-  await click(p, "Restore from a backup");
-  await p.locator("#restore-file").setInputFiles(file);
-  await p.locator("#restore-password").fill(filePassword);
-  await click(p, "Continue");
-  await protect(p, "Restore");
-}
-async function fits(p: Page) {
-  assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "wallet overflows viewport");
-}
-async function mobileTab(p: Page, name: string) {
-  await p.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name, exact: true }).click();
-}
-async function pay(p: Page) {
-  await mobileTab(p, "Send");
-  await p.getByLabel("Recipient").fill(recipient);
-  await p.getByLabel("Amount in test ETH").fill("0.01");
-  await click(p, "Review payment");
-  await click(p, "Sign and send");
-  await p.getByText("Payment included").first().waitFor();
-}
-assert(!allowed("eth_sendRawTransaction", ["0x02"]));
-assert(!allowed("eth_getBlockByNumber", ["latest", true]));
-assert(!allowed("eth_call", [{}]));
-const browser = await chromium.launch();
-let p: Page | undefined;
+
 try {
-  const c = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 } });
-  await intercept(c);
-  p = await c.newPage();
-  await p.goto(site + "/app");
-  await protect(p, "Create");
-  const address = await button(p, "Copy address").innerText();
-  assert.equal(await button(p, "Swap").count(), 0);
-  await fits(p);
-  await click(p, "Verify a backup before funding");
-  const file = await backup(p);
-  await p.getByText("Open Hegotá devnet-0 faucet").waitFor();
-  await mobileTab(p, "Home");
-  wrong = true;
-  await click(p, "Refresh balance");
-  await p.getByText(/Wrong network/).waitFor();
-  wrong = false;
-  stale = true;
-  await click(p, "Refresh balance");
-  await p.getByText(/head is stale/).waitFor();
-  stale = false;
-  await click(p, "Refresh balance");
-  await p.getByText(/head is stale/).waitFor({ state: "hidden" });
-  await pay(p);
-  assert.equal(sent, 1);
-  await p.goto(site + "/app?profile=daisugi");
-  await p.getByText("Daisugi archive", { exact: true }).waitFor();
-  assert.equal(await p.locator("#vault-password").count(), 0);
-  await p.goto(site + "/app");
-  await button(p, "Copy wallet address").waitFor();
-  await p.setViewportSize({ width: 1366, height: 900 });
-  await button(p, "Portfolio").waitFor();
-  await fits(p);
-  assert.equal(await button(p, "Copy wallet address").getAttribute("title"), address);
-  await p.goto(site + "/pay?to=" + recipient);
-  await p.getByText(/This link is for a retired network/).waitFor();
-  await p.goto(site + "/dapp");
-  const opened = p.waitForEvent("popup");
-  await click(p, "Connect");
-  const approval = await opened;
-  await click(approval, "Connect");
-  await p.getByText("Hegotá test ETH · 1").waitFor();
-  assert.equal(sent, 1);
-  await c.close();
-  const dist = resolve("extension/dist");
-  const ext = await chromium.launchPersistentContext("", {
-    channel: "chromium",
-    headless: true,
-    args: ["--host-resolver-rules=MAP * ~NOTFOUND", "--disable-extensions-except=" + dist, "--load-extension=" + dist],
-  });
-  try {
-    await intercept(ext);
-    const sw = ext.serviceWorkers()[0] ?? (await ext.waitForEvent("serviceworker"));
-    const base = "chrome-extension://" + new URL(sw.url()).host;
-    p = await ext.newPage();
-    await p.goto(base + "/wallet.html");
-    await restore(p, file);
-    assert.equal(await button(p, "Copy wallet address").getAttribute("title"), address);
-    await p.setViewportSize({ width: 360, height: 600 });
-    await button(p, "Home").waitFor();
-    await fits(p);
-    await pay(p);
-    assert.equal(sent, 2);
-    const popup = await ext.newPage();
-    await popup.setViewportSize({ width: 360, height: 600 });
-    await popup.goto(base + "/popup.html");
-    await popup.locator("#unlock-password").fill(password);
-    await click(popup, "Unlock with password");
-    await button(popup, "Copy wallet address").waitFor();
-    await fits(popup);
-  } finally {
-    await ext.close();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+  const errors = watch(context);
+  page = await context.newPage();
+  const p = page;
+
+  if (!only || only === "main") {
+    // 1. Create and onboard: a deployed v2 account with 100 test USDC and no ETH.
+    const { pk, address, onboard } = await create(p);
+    step("created a wallet; onboarding answered", { address, onboard });
+    await deployed(address);
+    await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
+    assert.equal(await ethOf(address), 0n);
+    await p.getByText("100.00").first().waitFor({ timeout: 30_000 });
+    step("onboarded: deployed, 100 test USDC, zero ETH", { shot: await shot(p, "01-onboarded") });
+
+    // 2. Sponsored USDC payment from a zero-ETH account.
+    const sponsorBefore = await balanceOf(USDC, SPONSOR);
+    let r = await pay(p, address, { amount: "1", asset: "USDC" });
+    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+    assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "sponsor repaid in USDC");
+    step("sponsored 1 test USDC payment from a zero-ETH account", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-sponsored-payment") });
+
+    // 3. Mint test tEUR.
+    await go(p, "Portfolio");
+    await click(p, "Get 100 test tEUR");
+    await p.getByText("Review test tokens").waitFor();
+    const eurBefore = await balanceOf(TEUR, address);
+    r = await signAndSettle(p, address);
+    assert.equal((await balanceOf(TEUR, address)) - eurBefore, 100_000_000n);
+    step("minted 100 test tEUR (sponsored)", summary(r.receipt));
+
+    // 4. Fund test ETH, then a self-paid ETH payment.
+    const funded = await fundEth(address, parseEther("0.01"));
+    step("funded 0.01 test ETH from the devnet deployer", { tx: funded.transactionHash, block: Number(funded.blockNumber) });
+    await p.reload();
+    await button(p, "Copy wallet address").waitFor();
+    r = await pay(p, address, { amount: "0.001", asset: "ETH" });
+    assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");
+    step("self-paid 0.001 test ETH payment", { ...summary(r.receipt), fee: r.attempt.fee });
+
+    // 5. Rotation: back up the next key, sign with both keys, then pay with the new key at the same address.
+    await go(p, "Backup");
+    await backup(p);
+    await p.getByText("Backup verified").waitFor();
+    await go(p, "Rotate key");
+    await click(p, "Prepare new key");
+    await p.getByText("Back up your next key").waitFor();
+    await backup(p);
+    await p.getByText("Review key change").waitFor();
+    const [, before] = (await readSigner(address)) as [Address, Hex];
+    r = await signAndSettle(p, address);
+    const [, after] = (await readSigner(address)) as [Address, Hex];
+    assert.notEqual(after, before);
+    assert.equal(before, keccak256(pk));
+    step("rotated the signing key at the same address", { ...summary(r.receipt), keyHashBefore: before, keyHashAfter: after });
+    await until("the wallet to adopt the new key", async () => {
+      await p.reload();
+      await button(p, "Copy wallet address").waitFor();
+      return (await p.getByText("This key no longer controls").count()) === 0;
+    });
+    r = await pay(p, address, { amount: "0.5", asset: "USDC", usdcFee: true });
+    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+    step("paid 0.5 test USDC with the new key (fee in USDC by choice)", summary(r.receipt));
+
+    // 6. A dapp asks for personal_sign; the account approves the hash onchain and the dapp's ERC-1271 check passes.
+    await p.goto(WALLET + "/dapp");
+    let popup = p.waitForEvent("popup");
+    await p.getByRole("button", { name: "Connect" }).last().click();
+    let approval = await popup;
+    await click(approval, "Connect");
+    await p.getByText("Hegotá test ETH ·").waitFor();
+    popup = p.waitForEvent("popup");
+    await click(p, "Sign a message");
+    approval = await popup;
+    await approval.getByText("Signing records your approval onchain").waitFor();
+    await shot(approval, "06-dapp-sign-approval");
+    await click(approval, "Sign message");
+    await p.getByText(/The account (accepted|rejected) the signature/).waitFor({ timeout: 300_000 });
+    assert.equal(await p.getByText("The account accepted the signature (ERC-1271).").count(), 1);
+    const signLog = await p.locator("text=personal_sign").count();
+    step("dapp personal_sign: the account accepted the signature (ERC-1271)", { signLog, shot: await shot(p, "06-dapp-signed") });
+    await p.goto(WALLET + "/app");
+    await button(p, "Copy wallet address").waitFor();
+    await go(p, "Activity");
+    step("activity after the main run", { shot: await shot(p, "07-activity") });
+  }
+
+  if (!only || only === "legacy") {
+    // 7. A first-release (v1) account of a fresh key holds test ETH: the wallet shows it and moves it to v2.
+    const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const q = await fresh.newPage();
+    const { pk, address } = await create(q);
+    const v1 = getAddress(identity(pk).address);
+    const funded = await fundEth(v1, parseEther("0.005"));
+    step("funded the key's v1 address", { v1, upgraded: address, tx: funded.transactionHash });
+    await q.reload();
+    await q.getByText("Your account has an upgrade").waitFor({ timeout: 60_000 });
+    assert.equal(await button(q, "Copy wallet address").getAttribute("title"), v1);
+    step("the wallet shows the earlier account with a move action", { shot: await shot(q, "08-legacy") });
+    await click(q, "Move to your upgraded account");
+    await q.getByText("Everything except the network fee moves").waitFor();
+    const before = await ethOf(address);
+    const r = await signAndSettle(q, v1);
+    assert(r.receipt.frameReceipts?.every((f) => Number(f.status) === 1));
+    const moved = (await ethOf(address)) - before;
+    assert(moved > parseEther("0.0049"), "moved almost everything");
+    await until("the upgraded account view", async () => {
+      await q.reload();
+      return (await button(q, "Copy wallet address").getAttribute("title")) === address;
+    });
+    step("moved the v1 ETH to the upgraded account, which the wallet now shows", {
+      ...summary(r.receipt),
+      moved: moved.toString(),
+      dust: (await ethOf(v1)).toString(),
+      shot: await shot(q, "09-after-move"),
+    });
+    await fresh.close();
   }
   assert.deepEqual(errors, []);
-  console.log(
-    "PASS Hegotá web creation, funding gate, archive separation, retired links, dapp consent, wrong genesis, stale head, first spend, extension restore, repeat payment, popup",
-  );
+  writeFileSync(join(SHOTS, "evidence.json"), JSON.stringify(evidence, null, 1));
+  console.log("PASS live Hegotá wallet; evidence in " + SHOTS);
 } catch (e) {
-  console.error(errors, p && !p.isClosed() ? await p.locator("body").innerText() : "");
+  if (page && !page.isClosed()) {
+    await page.screenshot({ path: join(SHOTS, "failure.png"), fullPage: true }).catch(() => undefined);
+    console.error((await page.locator("body").innerText().catch(() => "")).slice(0, 1500));
+  }
+  writeFileSync(join(SHOTS, "evidence.json"), JSON.stringify(evidence, null, 1));
   throw e;
 } finally {
   await browser.close();
+}
+
+async function readSigner(account: Address) {
+  const out = await read<Hex>("eth_call", { to: account, data: encodeFunctionData({ abi: parseAbi(["function signer() view returns (address, bytes32)"]), functionName: "signer" }) }, "latest");
+  return [getAddress("0x" + out.slice(26, 66)), ("0x" + out.slice(66, 130)) as Hex];
 }

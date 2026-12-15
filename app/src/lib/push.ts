@@ -1,12 +1,10 @@
-import { hashMessage, type Address } from "viem"
-import { bytesToHex, hexToBytes } from "@qpay/frametx"
+import type { Address } from "viem"
 import { isIos, isStandalone } from "@/hooks/use-media-query"
-import { keyStore } from "@/lib/keystore"
 import { pushMessage, type PushRecord } from "@/lib/push-format"
-import { signerFromSeed } from "@/lib/qpay"
 import { API_BASE, VAPID_PUBLIC_KEY } from "@/lib/site"
+import type { Auth } from "@/lib/wallet/driver"
 
-/** Payment notifications: the browser's push subscription, registered with /api/push under the account's signature. */
+/** Payment notifications: the browser's push subscription, registered with /api/push under the account key's signature. */
 
 export type PushAvailability =
   | { kind: "ready"; subscribed: boolean }
@@ -37,7 +35,10 @@ const fromBase64Url = (s: string) =>
   )
 
 /** Must run from a tap: iOS only shows the permission prompt in response to one. */
-export async function enablePush(account: Address): Promise<void> {
+export async function enablePush(
+  account: Address,
+  authorize: (message: string) => Promise<Auth>
+): Promise<void> {
   const permission = await Notification.requestPermission()
   if (permission !== "granted")
     throw new Error("Notifications weren't allowed.")
@@ -52,23 +53,20 @@ export async function enablePush(account: Address): Promise<void> {
   if (!endpoint || !keys?.p256dh || !keys.auth)
     throw new Error("The browser returned an incomplete push subscription.")
 
-  const seed = await keyStore().seed()
-  if (!seed) throw new Error("Unlock Qrypt first.")
   const record: PushRecord = {
     v: 1,
     account,
     subscription: { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
   }
   const ts = Date.now()
-  const signature = bytesToHex(
-    await signerFromSeed(seed).sign(
-      hexToBytes(hashMessage(pushMessage(record, ts)))
-    )
-  )
+  const auth = await authorize(pushMessage(record, ts)).catch(async (e) => {
+    await subscription.unsubscribe()
+    throw e
+  })
   const res = await fetch(`${API_BASE}/api/push`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ record, ts, signature }),
+    body: JSON.stringify({ record, ts, auth }),
   })
   if (!res.ok) {
     await subscription.unsubscribe()

@@ -111,7 +111,9 @@ export function leanDriver(vault: VaultApi): WalletDriver {
           if (!res.ok) throw Error("Recovery upload failed. Keep your encrypted file.")
           if (!existing) await vault.addPasskey(passkey)
         },
+        approval: () => Promise.reject(Error("Daisugi retired on 14 December 2026.")),
         signMessage: (digest) => checkProof(keys.sign, account, digest),
+        authorize: () => Promise.reject(Error("Daisugi retired on 14 December 2026.")),
         async prepareRotation() {
           const next = await keys.replacement(account)
           return { account: display(next), review: () => review({ kind: "rotate", next: next.pk }, next) }

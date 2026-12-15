@@ -1,14 +1,55 @@
-import { concat, keccak256, toHex, slice, type Hex } from "viem"
-import { fromHex, passwordKey, random, type VaultApi } from "../vault/core"
+import {
+  concat,
+  keccak256,
+  toHex,
+  slice,
+  size,
+  isAddress,
+  type Address,
+  type Hex,
+} from "viem"
+import {
+  fromHex,
+  open,
+  passwordKey,
+  random,
+  seal,
+  type Sealed,
+  type VaultApi,
+} from "../vault/core"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
 import { identity } from "../../../../packages/protocol/src/hegota-account"
+import { identityV2 } from "../../../../packages/protocol/src/hegota-account/v2"
+
+/** Storage prefix, Web Lock and first backup format. Vaults since launch keep reading under it. */
 export const profile = "qrypt-hegota-0-58942c65b3-5646-v1"
-const binding = keccak256(toHex([profile, hegota.chainId, hegota.genesis].join("/")))
-export const exclusive = <T>(fn: () => Promise<T>) => navigator.locks.request(profile, fn)
-function derive(seed: Hex, tx?: HegotaTx) {
-  return new Promise<{ pk: Hex; tx?: HegotaTx }>((resolve, reject) => {
-    const w = new Worker(new URL("./signer.worker.ts", import.meta.url), { type: "module" })
+const profileV2 = "qrypt-hegota-0-58942c65b3-5646-v2"
+const bind = (p: string) =>
+  keccak256(toHex([p, hegota.chainId, hegota.genesis].join("/")))
+/** v1 record: binding ‖ seed. The account is the key's v2 address, its v1 address is the legacy one. */
+const binding = bind(profile)
+/** v2 record: binding ‖ seed ‖ account. After a rotation the key no longer derives the address. */
+const bindingV2 = bind(profileV2)
+export const exclusive = <T>(fn: () => Promise<T>) =>
+  navigator.locks.request(profile, fn)
+
+const lower = (a: string) => a.toLowerCase() as Address
+export type Key = {
+  pk: Hex
+  /** The v2 account this key signs for. */
+  account: Address
+  /** The key's v1 account, set only while the key is the account's initial key. */
+  legacy?: { address: Address; runtime: Hex }
+  id: Hex
+}
+
+type Signed = { pk: Hex; tx?: HegotaTx; signature?: Hex }
+function derive(seed: Hex, job: { tx?: HegotaTx; digest?: Hex } = {}) {
+  return new Promise<Signed>((resolve, reject) => {
+    const w = new Worker(new URL("./signer.worker.ts", import.meta.url), {
+      type: "module",
+    })
     const close = () => {
       clearTimeout(timer)
       w.terminate()
@@ -26,49 +67,102 @@ function derive(seed: Hex, tx?: HegotaTx) {
       if (data.error) reject(Error(data.error))
       else resolve(data)
     }
-    w.postMessage({ seed, tx })
+    w.postMessage({ seed, ...job })
   })
 }
+
+function parse(record: Hex | null) {
+  if (record && size(record) === 64 && slice(record, 0, 32) === binding)
+    return { seed: slice(record, 32) }
+  if (record && size(record) === 84 && slice(record, 0, 32) === bindingV2)
+    return { seed: slice(record, 32, 64), account: lower(slice(record, 64)) }
+  throw Error("Unlock the correct Hegotá wallet first.")
+}
+const encode = (seed: Hex, account: Address) =>
+  concat([bindingV2, seed, account])
+
 export function keys(vault: VaultApi) {
-  let cached: { pk: Hex; address: Hex; runtime: Hex; id: Hex } | undefined
-  async function describe(seed: Hex) {
+  const cache = new Map<Hex, Hex>()
+  async function describe(seed: Hex, account?: Address): Promise<Key> {
     const id = keccak256(seed)
-    if (cached?.id === id) return cached
-    const { pk } = await derive(seed)
-    const account = { pk, ...identity(pk), id }
-    cached = account
-    return account
+    let pk = cache.get(id)
+    if (!pk) {
+      pk = (await derive(seed)).pk.toLowerCase() as Hex
+      cache.set(id, pk)
+    }
+    const initial = identityV2(pk).address
+    const own = lower(account ?? initial)
+    const v1 = identity(pk)
+    return {
+      pk,
+      account: own,
+      legacy:
+        own === initial
+          ? { address: lower(v1.address), runtime: v1.runtime }
+          : undefined,
+      id,
+    }
   }
   const counter = (pk: Hex) => profile + ".usage." + keccak256(pk)
   function used(pk: Hex) {
     const n = Number(localStorage.getItem(counter(pk)) ?? 0)
-    if (!Number.isSafeInteger(n) || n < 0 || n > 340000) throw Error("Invalid local usage count.")
+    if (!Number.isSafeInteger(n) || n < 0 || n > 340000)
+      throw Error("Invalid local usage count.")
     return n
   }
-  async function seed() {
-    const record = await vault.keyStore.seed()
-    if (!record || record.length !== 130 || slice(record, 0, 32) !== binding)
-      throw Error("Unlock the correct Hegotá wallet first.")
-    return slice(record, 32)
+  function count(pk: Hex) {
+    const n = used(pk)
+    if (n >= 340000) throw Error("Local signing limit reached.")
+    localStorage.setItem(counter(pk), String(n + 1))
   }
-  async function install(key: Hex, protection: Parameters<VaultApi["create"]>[0]) {
-    await describe(key)
-    return exclusive(async () => {
-      if ((await vault.state()) !== "none") throw Error("Wallet already exists.")
-      await vault.create(protection, concat([binding, key]))
+  const bump = (pk: Hex, n: number) =>
+    exclusive(async () =>
+      localStorage.setItem(counter(pk), String(Math.max(n, used(pk))))
+    )
+  const record = async (pending = false) =>
+    parse(
+      await (pending ? vault.keyStore.pending.get() : vault.keyStore.seed())
+    )
+  async function read(pending = false) {
+    const r = await record(pending)
+    return { ...r, key: await describe(r.seed, r.account) }
+  }
+  /** Loads the signing seed and checks it still belongs to `key`. */
+  async function seedOf(key: Key, pending = false) {
+    const r = await read(pending)
+    if (r.key.pk !== key.pk || r.key.account !== key.account)
+      throw Error("Wallet changed. Refresh and review again.")
+    return r.seed
+  }
+
+  async function install(
+    seed: Hex,
+    account: Address | undefined,
+    protection: Parameters<VaultApi["create"]>[0]
+  ) {
+    const key = await describe(seed, account)
+    await exclusive(async () => {
+      if ((await vault.state()) !== "none")
+        throw Error("Wallet already exists.")
+      await vault.create(protection, encode(seed, key.account))
     })
+    return key
   }
-  async function backup(password: string) {
+
+  async function backup(password: string, pending = false) {
     if (password.length < 10) throw Error("Use at least 10 characters.")
-    const key = await seed(),
-      { pk, address } = await describe(key)
+    const { seed, key } = await read(pending)
     const salt = random(16),
       iv = random(12)
-    const payload = concat([key, toHex(used(pk), { size: 4 }), address]) as Hex
+    const payload = concat([
+      seed,
+      toHex(used(key.pk), { size: 4 }),
+      key.account,
+    ])
     const data = toHex(
       new Uint8Array(
         await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv, additionalData: fromHex(binding) },
+          { name: "AES-GCM", iv, additionalData: fromHex(bindingV2) },
           await passwordKey(password, salt, 600000),
           fromHex(payload)
         )
@@ -76,17 +170,37 @@ export function keys(vault: VaultApi) {
     )
     const a = document.createElement("a")
     a.href = URL.createObjectURL(
-      new Blob([JSON.stringify({ profile, salt: toHex(salt), iv: toHex(iv), data })], { type: "application/json" })
+      new Blob(
+        [
+          JSON.stringify({
+            profile: profileV2,
+            salt: toHex(salt),
+            iv: toHex(iv),
+            data,
+          }),
+        ],
+        {
+          type: "application/json",
+        }
+      )
     )
-    a.download = profile + "-" + address.slice(2, 10) + ".json"
+    a.download =
+      "qrypt-hegota-" +
+      key.account.slice(2, 10) +
+      "-" +
+      keccak256(key.pk).slice(2, 8) +
+      ".json"
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 2000)
   }
+
+  /** Opens a v1 or v2 backup. The caller checks the key still controls the account onchain. */
   async function unpack(file: File, password: string) {
     if (file.size > 4096) throw Error("Invalid backup.")
     const f = JSON.parse(await file.text())
+    const v2 = f?.profile === profileV2
     if (
-      f?.profile !== profile ||
+      (!v2 && f?.profile !== profile) ||
       !/^0x[0-9a-f]{32}$/.test(f.salt) ||
       !/^0x[0-9a-f]{24}$/.test(f.iv) ||
       !/^0x[0-9a-f]{144}$/.test(f.data)
@@ -96,7 +210,11 @@ export function keys(vault: VaultApi) {
       new Uint8Array(
         await crypto.subtle
           .decrypt(
-            { name: "AES-GCM", iv: fromHex(f.iv), additionalData: fromHex(binding) },
+            {
+              name: "AES-GCM",
+              iv: fromHex(f.iv),
+              additionalData: fromHex(v2 ? bindingV2 : binding),
+            },
             await passwordKey(password, fromHex(f.salt), 600000),
             fromHex(f.data)
           )
@@ -105,27 +223,104 @@ export function keys(vault: VaultApi) {
           })
       )
     )
-    const key = slice(plain, 0, 32),
-      account = await describe(key),
-      count = Number(slice(plain, 32, 36))
-    if (account.address.toLowerCase() !== slice(plain, 36) || count > 340000) throw Error("Backup identity mismatch.")
-    await exclusive(async () => localStorage.setItem(counter(account.pk), String(Math.max(count, used(account.pk)))))
-    return { key, account }
+    const seed = slice(plain, 0, 32),
+      n = Number(slice(plain, 32, 36)),
+      address = lower(slice(plain, 36))
+    if (n > 340000 || !isAddress(address))
+      throw Error("Backup identity mismatch.")
+    const key = await describe(seed, v2 ? address : undefined)
+    // v1 backups name the key's v1 address.
+    if (!v2 && key.legacy?.address !== address)
+      throw Error("Backup identity mismatch.")
+    await bump(key.pk, n)
+    return { seed, key }
   }
+
+  async function wrapRecovery(kek: CryptoKey, key: Key) {
+    const seed = await seedOf(key)
+    return seal(
+      kek,
+      fromHex(
+        concat([encode(seed, key.account), toHex(used(key.pk), { size: 4 })])
+      )
+    )
+  }
+  async function openRecovery(kek: CryptoKey, sealed: Sealed) {
+    const payload = toHex(await open(kek, sealed))
+    if (size(payload) !== 88)
+      throw Error("Recovery belongs to another wallet version.")
+    const { seed, account } = parse(slice(payload, 0, 84))
+    const key = await describe(seed, account)
+    await bump(key.pk, Number(slice(payload, 84)))
+    return { seed, key }
+  }
+
   return {
+    describe,
+    install,
     backup,
     unpack,
-    install,
-    current: async () => describe(await seed()),
-    async sign(pk: Hex, tx: HegotaTx) {
-      const key = await seed()
-      if ((await describe(key)).pk !== pk) throw Error("Wallet changed.")
-      const n = used(pk)
-      if (n >= 340000) throw Error("Local signing limit reached.")
-      localStorage.setItem(counter(pk), String(n + 1))
-      const signed = await derive(key, tx)
-      if (signed.pk !== pk || !signed.tx || (await seed()) !== key) throw Error("Signing key changed.")
-      return signed.tx
+    wrapRecovery,
+    openRecovery,
+    fresh: () => toHex(random(32)),
+    current: async () => (await read()).key,
+    /** Lean-signs `tx` with the account key, and with the pending key when the transaction rotates to it. */
+    async sign(key: Key, tx: HegotaTx, next?: Key) {
+      const seed = await seedOf(key)
+      const nextSeed = next && (await seedOf(next, true))
+      count(key.pk)
+      let signed = (await derive(seed, { tx })).tx
+      if (next && nextSeed) {
+        count(next.pk)
+        signed = signed && (await derive(nextSeed, { tx: signed })).tx
+      }
+      if (!signed || (await seedOf(key)) !== seed)
+        throw Error("Signing key changed.")
+      return signed
+    },
+    /** A bare leanSPHINCS signature of `digest`, for Qrypt's own APIs and app signatures. */
+    async signDigest(key: Key, digest: Hex) {
+      const seed = await seedOf(key)
+      count(key.pk)
+      const { pk, signature } = await derive(seed, { digest })
+      if (pk.toLowerCase() !== key.pk || !signature)
+        throw Error("Signing key changed.")
+      return signature
+    },
+    /** The next key, sealed in the vault's pending slot until the rotation lands. */
+    replacement(key: Key) {
+      return exclusive(async () => {
+        if ((await read()).key.pk !== key.pk)
+          throw Error("Refresh this account.")
+        if (!(await vault.keyStore.pending.get()))
+          await vault.keyStore.pending.set(
+            encode(toHex(random(32)), key.account)
+          )
+        const next = (await read(true)).key
+        if (next.account !== key.account || next.pk === key.pk)
+          throw Error("Invalid replacement key.")
+        return next
+      })
+    },
+    /** Follows the onchain key: promotes the pending key once a rotation to it has landed. */
+    async reconcile(key: Key, keyHash: Hex) {
+      if (keyHash === keccak256(key.pk)) return key
+      return exclusive(async () => {
+        const saved = (await read()).key
+        if (saved.account !== key.account) throw Error("Wallet changed.")
+        if (keyHash === keccak256(saved.pk)) return saved
+        if (await vault.keyStore.pending.get()) {
+          const next = (await read(true)).key
+          if (next.account === key.account && keyHash === keccak256(next.pk)) {
+            await vault.promotePending()
+            return next
+          }
+        }
+        throw Error(
+          "This key no longer controls the account. Restore your newest backup."
+        )
+      })
     },
   }
 }
+export type Keys = ReturnType<typeof keys>

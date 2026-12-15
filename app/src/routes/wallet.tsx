@@ -4,29 +4,67 @@ import { AssetList } from "@/components/wallet/asset-list"
 import { BalanceHero } from "@/components/wallet/balance-hero"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import type { AccountMenu, Section } from "@/lib/wallet/shell"
-import type { PaymentRequest } from "@/lib/payment-request"
+import { parsePaymentRequest, type PaymentRequest } from "@/lib/payment-request"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { formatEther, formatUnits, getAddress, isAddress, parseUnits, type Address } from "viem"
+import {
+  formatEther,
+  formatUnits,
+  getAddress,
+  isAddress,
+  parseUnits,
+  type Address,
+} from "viem"
 import {
   ArrowUpRight,
   Binary,
   Check,
   ChevronsUpDown,
+  Coins,
   Copy,
   Download,
   ExternalLink,
   KeyRound,
   Lock,
+  MoveRight,
   RefreshCw,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react"
 import { LogoMark, Wordmark } from "@/components/brand/logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { AccountAvatar, AccountSwitcher } from "@/components/wallet/account-switcher"
+import {
+  AccountAvatar,
+  AccountSwitcher,
+} from "@/components/wallet/account-switcher"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldTitle,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+} from "@/components/ui/input-group"
+import { Switch } from "@/components/ui/switch"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { NotificationsCard } from "@/components/wallet/notifications-card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast, Toaster } from "@/components/ui/toast"
 import { ProtectionChoice } from "@/components/vault/protection-choice"
@@ -36,22 +74,48 @@ import { ReceiveDialog } from "@/components/wallet/receive-dialog"
 import { RestoreDialog } from "@/components/wallet/restore-dialog"
 import { passkeysAllowedHere } from "@/lib/passkey"
 import { openWallet } from "@/lib/wallet/registry"
-import type { Account, Activity, View, Review, WalletDriver } from "@/lib/wallet/driver"
+import type {
+  Account,
+  Activity,
+  View,
+  Review,
+  WalletDriver,
+} from "@/lib/wallet/driver"
 import { short, shortFee } from "@/lib/format"
 
 const extension = location.protocol === "chrome-extension:"
 const home = extension ? "wallet.html" : "/app"
 const toolbar = extension && location.pathname.endsWith("/popup.html")
-const legacy = toolbar ? "popup.html?profile=falcon" : extension ? "dashboard.html" : "/app?profile=falcon"
+const legacy = toolbar
+  ? "popup.html?profile=falcon"
+  : extension
+    ? "dashboard.html"
+    : "/app?profile=falcon"
 /** The inspector is a website page; the extension opens it on the public site. */
 const inspector = (hash?: string) =>
-  (extension ? "https://www.qrypt.money/inspect" : "/inspect") + (hash ? "?network=hegota&tx=" + hash : "")
+  (extension ? "https://www.qrypt.money/inspect" : "/inspect") +
+  (hash ? "?network=hegota&tx=" + hash : "")
 const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
 const kindLabel = (kind: Activity["kind"]) =>
-  kind === "rotate" ? "Rotation" : kind === "swap" ? "Swap" : kind === "mint" ? "Claim" : "Payment"
-const message = (e: unknown) => (e instanceof Error ? e.message : "Could not complete this action.")
+  ({
+    rotate: "Key change",
+    swap: "Swap",
+    mint: "Test tokens",
+    sign: "App signature",
+    move: "Move",
+    send: "Payment",
+  })[kind]
+/** A pay link (/pay?to=…) opens the wallet with the payment filled in. */
+const payRequest = () =>
+  location.pathname.replace(/\/+$/, "") === "/pay"
+    ? parsePaymentRequest(location.href)
+    : null
+const message = (e: unknown) =>
+  e instanceof Error ? e.message : "Could not complete this action."
 export default function WalletPage() {
-  const [wallet] = useState(() => openWallet(new URLSearchParams(location.search)))
+  const [wallet] = useState(() =>
+    openWallet(new URLSearchParams(location.search))
+  )
   if (!wallet)
     return (
       <main className="p-8 text-center">
@@ -63,7 +127,11 @@ export default function WalletPage() {
     )
   return <Wallet {...wallet} />
 }
-function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWallet>>) {
+function Wallet({
+  number,
+  driver,
+  slots,
+}: NonNullable<ReturnType<typeof openWallet>>) {
   const { vault, network } = driver
   const saved = slots()
   const base = home + (driver.archive ? "?profile=daisugi&" : "?")
@@ -71,7 +139,9 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
     current: number,
     saved,
     accountHref: (n) => base + "account=" + n,
-    addHref: saved.includes(number) ? base + "account=" + (saved[saved.length - 1] + 1) : undefined,
+    addHref: saved.includes(number)
+      ? base + "account=" + (saved[saved.length - 1] + 1)
+      : undefined,
     fullWalletHref: toolbar ? home + location.search : undefined,
     archiveHref: driver.archive ? home : home + "?profile=daisugi",
     archive: !!driver.archive,
@@ -104,14 +174,15 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
       />
     )
 
-  if (state === "unlocked") return <Balance driver={driver} accounts={accounts} />
+  if (state === "unlocked")
+    return <Balance driver={driver} accounts={accounts} />
   return (
     <main className="min-h-svh bg-lattice px-4 py-6 text-foreground">
       <div className="mx-auto flex max-w-lg flex-col gap-5">
         <header className="flex items-center justify-between">
           <Wordmark className="text-xl" />
           <div className="flex items-center gap-2">
-            <span className="rounded-full border px-3 py-1 text-xs text-muted-foreground">{network.label} · Test ETH</span>
+            <Badge variant="outline">{network.label} · test assets</Badge>
             <Button
               size="icon"
               variant="ghost"
@@ -126,18 +197,25 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
         </header>
         <Card>
           <CardHeader>
-            <CardTitle className="text-xl">{driver.archive ? "Daisugi archive" : "Create your Qrypt wallet"}</CardTitle>
+            <CardTitle className="text-xl">
+              {driver.archive ? "Daisugi archive" : "Create your Qrypt wallet"}
+            </CardTitle>
             <CardDescription>
               {driver.archive
                 ? "Daisugi is retired. Restore a local backup for export only. Its onchain key status cannot be confirmed."
-                : "Create a fresh leanSPHINCS key. Verify your backup, claim test ETH and activate the account on your first payment."}
+                : "A post-quantum wallet for test payments. New wallets start with test USDC, and the network fee can be paid in it, so you need no ETH."}
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-4">
-            <p className="rounded-lg bg-muted p-3 text-sm">
-              Experimental · {network.label} only. Your password or passkey unlocks this device. Save an encrypted file to
-              restore elsewhere. Use one signing device. Keep your Daisugi backup separately.
-            </p>
+          <CardContent className="flex flex-col gap-4">
+            <Alert>
+              <ShieldCheck />
+              <AlertTitle>Experimental, {network.label} only</AlertTitle>
+              <AlertDescription>
+                Your password or passkey unlocks this device. Save an encrypted
+                backup file to restore elsewhere, and sign from one device at a
+                time.
+              </AlertDescription>
+            </Alert>
             {!driver.archive && (
               <ProtectionChoice
                 disabled={recovering}
@@ -147,7 +225,7 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
                 }}
               />
             )}
-            {!driver.archive && !driver.nativeProof && passkeysAllowedHere() && (
+            {!driver.archive && passkeysAllowedHere() && (
               <Button
                 disabled={recovering}
                 variant="outline"
@@ -165,8 +243,17 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
                 Recover with passkey
               </Button>
             )}
-            {failure && <p role="alert">{failure}</p>}
-            <Button disabled={recovering} variant="outline" onClick={() => setRestore(true)}>
+            {failure && (
+              <Alert variant="destructive">
+                <TriangleAlert />
+                <AlertDescription>{failure}</AlertDescription>
+              </Alert>
+            )}
+            <Button
+              disabled={recovering}
+              variant="outline"
+              onClick={() => setRestore(true)}
+            >
               Restore from a backup
             </Button>
           </CardContent>
@@ -194,10 +281,15 @@ function Wallet({ number, driver, slots }: NonNullable<ReturnType<typeof openWal
         ) : (
           <p className="text-center text-sm text-muted-foreground">
             <a className="underline" href={accounts.archiveHref}>
-              {driver.archive ? "Open Hegotá" : "Daisugi retired · access backups"}
+              {driver.archive
+                ? "Open Hegotá"
+                : "Daisugi retired · access backups"}
             </a>
             {" · "}
-            <a className="underline underline-offset-4 hover:text-foreground" href={legacy}>
+            <a
+              className="underline underline-offset-4 hover:text-foreground"
+              href={legacy}
+            >
               Falcon archive
             </a>
           </p>
@@ -221,10 +313,17 @@ function sectionFromHash(): Section {
       return "portfolio"
   }
 }
-function Balance({ driver, accounts }: { driver: WalletDriver; accounts: AccountMenu }) {
+function Balance({
+  driver,
+  accounts,
+}: {
+  driver: WalletDriver
+  accounts: AccountMenu
+}) {
   const phone = useMediaQuery("(max-width: 767px)")
   const { network } = driver
-  const [transfers, setTransfers] = useState<Awaited<ReturnType<View["transfers"]>>>()
+  const [transfers, setTransfers] =
+    useState<Awaited<ReturnType<View["transfers"]>>>()
   const [receive, setReceive] = useState(location.hash === "#receive")
   const [view, setView] = useState<View>()
   const [local, setLocal] = useState<Account>()
@@ -235,14 +334,39 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
   const [to, setTo] = useState("")
   const [amount, setAmount] = useState("")
   const [review, setReview] = useState<Review>()
-  const [next, setNext] = useState<Awaited<ReturnType<View["prepareRotation"]>>>()
+  const [next, setNext] =
+    useState<Awaited<ReturnType<View["prepareRotation"]>>>()
   const [tab, setTab] = useState<Section>(sectionFromHash)
   const [currency, setCurrency] = useState("")
   const [output, setOutput] = useState<string>()
   const [sponsored, setSponsored] = useState(false)
   const [verified, setVerified] = useState("")
   const [copied, setCopied] = useState(false)
+  const pay = useRef(payRequest())
   const last = useRef(0)
+  /** Fills the send form from a pay link or a scanned code. */
+  const fill = useCallback(
+    (req: PaymentRequest, holdings: View["holdings"]) => {
+      setCurrency("")
+      setError("")
+      const symbol = (req.asset ?? (req.amount ? "USDC" : "ETH")).toLowerCase()
+      if (symbol !== "eth") {
+        const token = holdings.find(
+          (t) =>
+            t.address.toLowerCase() === symbol ||
+            t.symbol.toLowerCase() === symbol
+        )
+        if (!token || token.balance === null) {
+          setError("This payment asks for an asset this account cannot send.")
+          return
+        }
+        setCurrency(token.address)
+      }
+      setTo(req.to)
+      setAmount(req.amount ?? "")
+    },
+    []
+  )
   const refresh = useCallback(async () => {
     const request = ++last.current
     try {
@@ -252,11 +376,18 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       if (request === last.current) {
         setView(snapshot)
         setNetworkError("")
+        const link = pay.current
+        if (link) {
+          pay.current = null
+          history.replaceState(null, "", home + location.search + "#send")
+          setTab("send")
+          fill(link, snapshot.holdings)
+        }
       }
     } catch (e) {
       if (request === last.current) setNetworkError(message(e))
     }
-  }, [driver])
+  }, [driver, fill])
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (view) return
@@ -310,13 +441,26 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
     return () => window.removeEventListener("hashchange", sync)
   }, [busy, change, tab])
   // An inclusion seen live gets a toast; the receipt itself lives in Activity. Loading the page or switching accounts never toasts.
-  const seen = useRef<{ address: Address; hash?: string; status?: Activity["status"] }>(undefined)
+  const seen = useRef<{
+    address: Address
+    hash?: string
+    status?: Activity["status"]
+  }>(undefined)
   useEffect(() => {
     if (!view) return
     const latest = view.attempt
     const before = seen.current
-    seen.current = { address: view.account.address, hash: latest?.hash, status: latest?.status }
-    if (!before || before.address !== view.account.address || latest?.status !== "included") return
+    seen.current = {
+      address: view.account.address,
+      hash: latest?.hash,
+      status: latest?.status,
+    }
+    if (
+      !before ||
+      before.address !== view.account.address ||
+      latest?.status !== "included"
+    )
+      return
     if (before.hash === latest.hash && before.status === "included") return
     toast.add({
       type: "success",
@@ -324,7 +468,8 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       description: latest.label + (latest.to ? " to " + short(latest.to) : ""),
       actionProps: {
         children: "Inspect",
-        onClick: () => window.open(inspector(latest.hash), extension ? "_blank" : "_self"),
+        onClick: () =>
+          window.open(inspector(latest.hash), extension ? "_blank" : "_self"),
       },
     })
   }, [view])
@@ -337,7 +482,20 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
     if (dest !== tab) history.pushState(null, "", "#" + dest)
     change(dest)
   }
+  /** Opens a ready review in the action area. */
+  function show(prepare: () => Review | Promise<Review>) {
+    void run(async () => {
+      const ready = await prepare()
+      switchTo("send")
+      setReview(ready)
+    })
+  }
   const lock = () => void driver.vault.lock()
+  function prefill(req: PaymentRequest) {
+    if (busy || !view) return
+    switchTo("send")
+    fill(req, view.holdings)
+  }
   if (!view && !networkError)
     return (
       <main className="grid min-h-svh place-items-center bg-background p-6 text-foreground">
@@ -349,7 +507,9 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
           <LogoMark className="size-10 text-foreground" />
           <span className="flex items-center gap-2">
             <Spinner />
-            {slow ? "Still connecting to " + driver.network.label + "…" : "Loading your wallet…"}
+            {slow
+              ? "Still connecting to " + driver.network.label + "…"
+              : "Loading your wallet…"}
           </span>
           {slow && (
             <Button variant="outline" size="sm" onClick={() => void refresh()}>
@@ -365,8 +525,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         <div className="flex w-full max-w-md flex-col gap-4">
           <Alert variant="destructive">
             <TriangleAlert />
-            <AlertTitle>{driver.archive ? "Daisugi archive" : "Could not load your wallet"}</AlertTitle>
-            <AlertDescription className="break-words">{networkError}</AlertDescription>
+            <AlertTitle>
+              {driver.archive
+                ? "Daisugi archive"
+                : "Could not load your wallet"}
+            </AlertTitle>
+            <AlertDescription className="break-words">
+              {networkError}
+            </AlertDescription>
           </Alert>
           {driver.archive ? (
             <a href={home} onClick={lock} className="underline">
@@ -381,7 +547,10 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
           {local && (
             <Card>
               <CardContent className="grid gap-3 text-sm">
-                <p>Save the key on this device. Its onchain status is unconfirmed. Keep any newer backup too.</p>
+                <p>
+                  Save the key on this device. Its onchain status is
+                  unconfirmed. Keep any newer backup too.
+                </p>
                 <Backup
                   driver={driver}
                   target={local}
@@ -414,96 +583,164 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         </div>
       </main>
     )
-  const { account, state, attempt, holdings } = view
+  const { account, state, attempt, holdings, legacy } = view
   const selected = holdings.find((t) => t.address === currency)
   const symbol = selected?.symbol ?? "ETH"
   const decimals = selected?.decimals ?? 18
-  const options = (
-    <>
-      <option value="">ETH</option>
-      {holdings.map((t) => (
-        <option key={t.address} value={t.address} disabled={t.balance === null}>
-          {t.symbol}
-        </option>
-      ))}
-    </>
-  )
   const swapping = tab === "swap"
   const pending = attempt?.status === "pending"
   const locked = busy || !!networkError || pending
   const active = state.active
   const backed = verified === account.keyId
+  const usdcHolding = holdings.find((t) => t.symbol === "USDC")
+  const receiving = legacy?.upgraded ?? account.address
 
   const outputAddress = output ?? (currency ? "" : (holdings[0]?.address ?? ""))
-  function prefill(req: PaymentRequest) {
-    if (busy) return
-    switchTo("send")
-    setCurrency("")
-    const symbol = (req.asset ?? (req.amount ? "USDC" : "ETH")).toLowerCase()
-    if (symbol !== "eth") {
-      const token = holdings.find((t) => t.address.toLowerCase() === symbol || t.symbol.toLowerCase() === symbol)
-      if (!token || token.balance === null) {
-        setError("This payment requests an unavailable asset.")
-        return
-      }
-      setCurrency(token.address)
-    }
-    setTo(req.to)
-    setAmount(req.amount ?? "")
-  }
   async function reviewPayment() {
-    if (!/^(?:\d+\.?\d*|\.\d+)$/.test(amount) || (amount.split(".")[1]?.length ?? 0) > decimals)
-      throw Error("Enter a " + symbol + " amount with up to " + decimals + " decimal places.")
+    if (
+      !/^(?:\d+\.?\d*|\.\d+)$/.test(amount) ||
+      (amount.split(".")[1]?.length ?? 0) > decimals
+    )
+      throw Error(
+        "Enter a " +
+          symbol +
+          " amount with up to " +
+          decimals +
+          " decimal places."
+      )
     const value = parseUnits(amount, decimals)
     if (value <= 0n) throw Error("Enter a positive amount.")
     if (currency && !selected) throw Error("Select an available asset.")
     if (swapping) {
-      setReview(await view!.swap(value, selected?.address, outputAddress ? (outputAddress as Address) : undefined))
+      setReview(
+        await view!.swap(
+          value,
+          selected?.address,
+          outputAddress ? (outputAddress as Address) : undefined
+        )
+      )
       return
     }
     if (!isAddress(to.trim())) throw Error("Enter a valid Ethereum address.")
-    setReview(view!.payment(getAddress(to.trim()), value, selected?.address, sponsored))
+    setReview(
+      view!.payment(
+        getAddress(to.trim()),
+        value,
+        selected?.address,
+        sponsored || undefined
+      )
+    )
   }
 
   const Shell = phone ? DriverMobile : DriverDashboard
-  const assets = [{ kind: "eth" as const }, ...holdings.map((t) => ({ ...t, kind: "erc20" as const }))]
-  const balances = { eth: state.funds, ...Object.fromEntries(holdings.map((t) => [t.address.toLowerCase(), t.balance])) }
+  const assets = [
+    { kind: "eth" as const },
+    ...holdings.map((t) => ({ ...t, kind: "erc20" as const })),
+  ]
+  const balances = {
+    eth: state.funds,
+    ...Object.fromEntries(
+      holdings.map((t) => [t.address.toLowerCase(), t.balance])
+    ),
+  }
+  const copyAddress = () =>
+    void run(async () => {
+      await navigator.clipboard.writeText(account.address)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    })
   const funding = (
     <Card>
-      <CardContent className="grid min-w-0 gap-3 text-sm">
-        <CardDescription>{driver.signature} · Activates on first send</CardDescription>
-        <button
-          className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 text-left font-mono text-xs"
-          aria-label="Copy address"
-          onClick={() =>
-            void run(async () => {
-              await navigator.clipboard.writeText(account.address)
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1800)
-            })
-          }
-        >
-          <span className="break-all">{account.address}</span>
-          {copied ? <Check className="size-4 shrink-0" /> : <Copy className="size-4 shrink-0" />}
-        </button>
+      <CardHeader>
+        <CardTitle>Start using your account</CardTitle>
+        <CardDescription>
+          It activates with your first payment. Network fees can be paid in test
+          USDC, so you need no ETH. Back up the key before you add more test
+          assets.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex min-w-0 flex-col gap-3">
+        <InputGroup>
+          <InputGroupInput
+            readOnly
+            aria-label="Account address"
+            value={account.address}
+            className="font-mono text-xs"
+          />
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton aria-label="Copy address" onClick={copyAddress}>
+              {copied ? <Check /> : <Copy />}
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
         {backed ? (
-          <a
-            className="inline-flex items-center gap-1 underline underline-offset-4"
-            href={network.faucet}
-            target="_blank"
-            rel="noreferrer"
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={
+              <a href={network.faucet} target="_blank" rel="noreferrer" />
+            }
           >
-            Open {network.label} faucet <ExternalLink className="size-4" />
-          </a>
+            Open {network.label} faucet
+            <ExternalLink data-icon="inline-end" />
+          </Button>
         ) : (
-          <Button variant="outline" disabled={busy} onClick={() => switchTo("backup")}>
-            <Download />
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() => switchTo("backup")}
+          >
+            <Download data-icon="inline-start" />
             Verify a backup before funding
           </Button>
         )}
-        <p className="text-xs text-muted-foreground">
-          Copy this address and claim Hegotá test ETH before activation. Never send real funds.
-        </p>
+      </CardContent>
+    </Card>
+  )
+  const upgrade = legacy && (
+    <Card>
+      <CardHeader>
+        <CardTitle>Your account has an upgrade</CardTitle>
+        <CardDescription>
+          This is your earlier account. It can only send test ETH. Move the ETH
+          to your upgraded account for test USDC payments, swaps, passkey
+          recovery and key changes. The address changes, the key stays the same.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex min-w-0 flex-col gap-1 text-sm">
+        <span className="text-muted-foreground">Upgraded account</span>
+        <span className="font-mono text-xs break-all">{legacy.upgraded}</span>
+      </CardContent>
+      <CardFooter>
+        <Button disabled={locked} onClick={() => show(() => legacy.move())}>
+          <MoveRight data-icon="inline-start" />
+          Move to your upgraded account
+        </Button>
+      </CardFooter>
+    </Card>
+  )
+  const testTokens = !legacy && holdings.length > 0 && (
+    <Card>
+      <CardHeader>
+        <CardTitle>Test tokens</CardTitle>
+        <CardDescription>
+          Mint test tokens to try payments and swaps. They have no value.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-wrap gap-2">
+        {holdings.map((t) => (
+          <Button
+            key={t.address}
+            variant="outline"
+            disabled={locked}
+            onClick={() =>
+              show(() => view.mint(t.address, parseUnits("100", t.decimals)))
+            }
+          >
+            <Coins data-icon="inline-start" />
+            Get 100 test {t.symbol}
+          </Button>
+        ))}
       </CardContent>
     </Card>
   )
@@ -512,13 +749,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
     <>
       <BalanceHero
         account={account.address}
-        eth={driver.nativeProof ? state.funds : undefined}
-        usdc={holdings.find((t) => t.symbol === "USDC")?.balance}
+        eth={legacy ? state.funds : undefined}
+        usdc={usdcHolding?.balance}
         onReceive={() => setReceive(true)}
         onSend={() => switchTo("send")}
-        onSwap={driver.nativeProof ? undefined : () => switchTo("swap")}
+        onSwap={legacy ? undefined : () => switchTo("swap")}
       />
-      {!active && funding}
+      {upgrade}
+      {!active && !legacy && funding}
       <Card>
         <CardHeader>
           <CardTitle>Assets</CardTitle>
@@ -527,11 +765,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
           <AssetList assets={assets} holdings={balances} />
         </CardContent>
       </Card>
+      {testTokens}
     </>
   )
   const status = (
     <>
-      <p className="text-xs text-muted-foreground">Experimental · {network.label} · Use test ETH only</p>
+      <p className="text-xs text-muted-foreground">
+        Experimental · {network.label} · Test assets only
+      </p>
       {networkError && (
         <p role="alert" className="text-sm break-words text-destructive">
           {networkError}
@@ -540,8 +781,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       {attempt && attempt.status !== "included" && (
         <Card>
           <CardContent className="grid gap-1 text-sm">
-            <a className="flex items-center gap-1 underline" target="_blank" rel="noreferrer" href={inspector(attempt.hash)}>
-              {kindLabel(attempt.kind)} · {attempt.status} · {short(attempt.hash)}
+            <a
+              className="flex items-center gap-1 underline"
+              target="_blank"
+              rel="noreferrer"
+              href={inspector(attempt.hash)}
+            >
+              {kindLabel(attempt.kind)} · {attempt.status} ·{" "}
+              {short(attempt.hash)}
               <ExternalLink className="size-3" />
             </a>
             <span>
@@ -557,10 +804,15 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
               <Binary className="size-3" />
               Inspect frames, payer and fees
             </a>
-            {attempt.status === "unconfirmed" && <p>Transfer unconfirmed. Check the explorer before retrying.</p>}
-            {pending && <p>Checking for inclusion. Do not send again.</p>}
+            {attempt.status === "unconfirmed" && (
+              <p>Not confirmed yet. Check the explorer before trying again.</p>
+            )}
+            {pending && <p>Waiting for the network. Do not send it again.</p>}
             {attempt.status === "failed" && (
-              <p>Execution failed. Fees may have been charged. Check the balance and account status before retrying.</p>
+              <p>
+                It did not go through. The network fee may still have been
+                charged, so check your balance first.
+              </p>
             )}
           </CardContent>
         </Card>
@@ -586,9 +838,11 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
               href={inspector(item.hash)}
               className="mt-3 block border-t pt-3"
             >
-              {kindLabel(item.kind)} · {item.label} {item.to && "→ " + short(item.to)} · {item.status}
+              {kindLabel(item.kind)} · {item.label}{" "}
+              {item.to && "→ " + short(item.to)} · {item.status}
               <div className="text-xs text-muted-foreground">
-                {short(item.hash)} {item.block && "· Block " + item.block} {item.fee && "· Fee " + shortFee(item.fee)}
+                {short(item.hash)} {item.block && "· Block " + item.block}{" "}
+                {item.fee && "· Fee " + shortFee(item.fee)}
               </div>
             </a>
           ))}
@@ -596,91 +850,77 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
       ) : (
         <p>No payments on this device yet.</p>
       )}
-      {!driver.nativeProof && (
-        <details className="rounded-xl border p-4 text-sm">
-          <summary className="cursor-pointer">Onchain token activity</summary>
-          <p className="my-2 text-xs text-muted-foreground">
-            Up to 50 USDC and tEUR transfers in the last 10,000 blocks. Includes sponsor repayments.
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy || !!networkError}
-            onClick={() => void run(async () => setTransfers(await view.transfers()))}
+      <details className="rounded-xl border p-4 text-sm">
+        <summary className="cursor-pointer">Onchain activity</summary>
+        <p className="my-2 text-xs text-muted-foreground">
+          Up to 50 test ETH, USDC and tEUR transfers in the last 10,000 blocks,
+          including fees repaid in USDC.
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || !!networkError}
+          onClick={() =>
+            void run(async () => setTransfers(await view.transfers()))
+          }
+        >
+          Load transfers
+        </Button>
+        {transfers?.length === 0 && <p>No recent transfers.</p>}
+        {transfers?.map((item) => (
+          <a
+            key={item.id}
+            href={inspector(item.hash)}
+            className="mt-3 block border-t pt-3"
+            target="_blank"
+            rel="noreferrer"
           >
-            Load transfers
-          </Button>
-          {transfers?.length === 0 && <p>No recent token transfers.</p>}
-          {transfers?.map((item) => (
-            <a
-              key={item.id}
-              href={inspector(item.hash)}
-              className="mt-3 block border-t pt-3"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {item.outgoing ? "Sent" : "Received"} {item.label} {item.outgoing ? "to" : "from"} {short(item.other)}
-              <div className="text-xs text-muted-foreground">
-                Block {item.block} · {short(item.hash)}
-              </div>
-            </a>
-          ))}
-        </details>
-      )}
+            {item.outgoing ? "Sent" : "Received"} {item.label}{" "}
+            {item.outgoing ? "to" : "from"} {short(item.other)}
+            <div className="text-xs text-muted-foreground">
+              Block {item.block} · {short(item.hash)}
+            </div>
+          </a>
+        ))}
+      </details>
     </div>
   )
 
+  const assetChoice = (
+    id: string,
+    value: string,
+    pick: (value: string) => void
+  ) => (
+    <ToggleGroup
+      id={id}
+      aria-labelledby={id + "-label"}
+      variant="outline"
+      disabled={busy}
+      value={[value || "eth"]}
+      onValueChange={(v) =>
+        v[0] !== undefined && pick(v[0] === "eth" ? "" : String(v[0]))
+      }
+    >
+      <ToggleGroupItem value="eth">ETH</ToggleGroupItem>
+      {holdings.map((t) => (
+        <ToggleGroupItem
+          key={t.address}
+          value={t.address}
+          disabled={t.balance === null}
+        >
+          {t.symbol}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+  const reviewed = review && <ReviewCard review={review} />
   const actions = (
     <div className="mx-auto grid w-full max-w-xl gap-4">
       <Card>
-        <CardContent className="grid gap-4">
+        <CardContent className="flex flex-col gap-4">
           {review ? (
             <>
-              <h2 className="text-lg font-semibold">
-                {review.intent.kind === "send"
-                  ? "Review payment"
-                  : review.intent.kind === "swap"
-                    ? "Review swap"
-                    : "Review rotation"}
-              </h2>
-              {review.intent.kind === "send" ? (
-                <>
-                  <strong>
-                    {formatUnits(review.intent.value, review.intent.token?.decimals ?? 18)}{" "}
-                    {review.intent.token?.symbol ?? "ETH"}
-                  </strong>
-                  {review.intent.token && <p className="text-xs break-all">Token contract {review.intent.token.address}</p>}
-                  <p className="font-mono text-xs break-all">{review.intent.to}</p>
-                </>
-              ) : review.intent.kind === "swap" ? (
-                <>
-                  <strong>
-                    {formatUnits(review.intent.value, review.intent.input?.decimals ?? 18)}{" "}
-                    {review.intent.input?.symbol ?? "ETH"} →{" "}
-                    {formatUnits(review.intent.expected, review.intent.output?.decimals ?? 18)}{" "}
-                    {review.intent.output?.symbol ?? "ETH"}
-                  </strong>
-                  <p>
-                    Minimum received {formatUnits(review.intent.minimum, review.intent.output?.decimals ?? 18)}{" "}
-                    {review.intent.output?.symbol ?? "ETH"} · 0.5% slippage
-                  </p>
-                  <p className="text-xs">
-                    Uniswap v4 · Expires {new Date(Number(review.intent.deadline) * 1000).toLocaleTimeString()}.{" "}
-                    {review.intent.input && "Approves the exact input through Permit2 in the atomic swap."}
-                  </p>
-                </>
-              ) : (
-                <p>
-                  This replaces the current key. Only the new backup will work after inclusion. Save passkey recovery again
-                  after the change.
-                </p>
-              )}
-              <p>
-                {review.activates ? "Includes account activation. " : ""}
-                {review.sponsorFee
-                  ? "Sponsor repayment " + formatUnits(review.sponsorFee, 6) + " USDC, even if the transfer fails."
-                  : "Maximum fee " + formatEther(review.maximumFee) + " ETH"}
-              </p>
+              {reviewed}
               <Button
                 disabled={locked}
                 onClick={() =>
@@ -690,7 +930,14 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
                       setAmount("")
                       setTo("")
                       setNext(undefined)
-                      switchTo("send")
+                      const kind = review.intent.kind
+                      switchTo(
+                        kind === "swap"
+                          ? "swap"
+                          : kind === "send"
+                            ? "send"
+                            : "portfolio"
+                      )
                     } finally {
                       setReview(undefined)
                       await refresh()
@@ -698,75 +945,107 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
                   })
                 }
               >
-                {busy ? <Spinner /> : <ShieldCheck />}Sign and send
+                {busy ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <ShieldCheck data-icon="inline-start" />
+                )}
+                Sign and send
               </Button>
-              <Button variant="outline" disabled={busy} onClick={() => setReview(undefined)}>
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => setReview(undefined)}
+              >
                 Back
               </Button>
             </>
           ) : tab === "send" || swapping ? (
-            <>
-              <label className="grid gap-2">
-                {swapping ? "Pay with" : "Asset"}
-                <select
-                  className="rounded-md border bg-background p-2"
-                  disabled={busy}
-                  value={currency}
-                  onChange={(e) => {
-                    if (swapping && e.target.value === outputAddress) setOutput(currency)
-                    setCurrency(e.target.value)
-                    setAmount("")
-                  }}
-                >
-                  {options}
-                </select>
-              </label>
+            <FieldGroup>
+              <Field>
+                <FieldTitle id="asset-label">
+                  {swapping ? "Pay with" : "Asset"}
+                </FieldTitle>
+                {assetChoice("asset", currency, (value) => {
+                  if (swapping && value === outputAddress) setOutput(currency)
+                  setCurrency(value)
+                  setAmount("")
+                })}
+              </Field>
               {swapping ? (
-                <label className="grid gap-2">
-                  Receive asset
-                  <select
-                    className="rounded-md border bg-background p-2"
-                    disabled={busy}
-                    value={outputAddress}
-                    onChange={(e) => setOutput(e.target.value)}
-                  >
-                    {options}
-                  </select>
-                </label>
+                <Field>
+                  <FieldTitle id="receive-asset-label">Receive</FieldTitle>
+                  {assetChoice("receive-asset", outputAddress, setOutput)}
+                </Field>
               ) : (
-                <label className="grid gap-2">
-                  Recipient
-                  <Input placeholder="0x…" value={to} onChange={(e) => setTo(e.target.value)} />
-                </label>
+                <Field>
+                  <FieldLabel htmlFor="send-to">Recipient</FieldLabel>
+                  <Input
+                    id="send-to"
+                    placeholder="0x…"
+                    autoComplete="off"
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                  />
+                </Field>
               )}
-              <label className="grid gap-2">
-                Amount in test {symbol}
-                <Input inputMode="decimal" placeholder="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} />
-              </label>
-              {!driver.nativeProof && !swapping && active && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={sponsored} onChange={(e) => setSponsored(e.target.checked)} />
-                  Pay gas in USDC via Qrypt
-                </label>
+              <Field>
+                <FieldLabel htmlFor="send-amount">Amount</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    id="send-amount"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value.trim())}
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupText>test {symbol}</InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
+              {!swapping && !legacy && usdcHolding && (
+                <Field orientation="horizontal">
+                  <FieldContent>
+                    <FieldLabel htmlFor="fee-in-usdc">
+                      Pay the network fee in test USDC
+                    </FieldLabel>
+                    <FieldDescription>
+                      Qrypt pays the gas and you repay it in test USDC.
+                      Automatic when you have no test ETH.
+                    </FieldDescription>
+                  </FieldContent>
+                  <Switch
+                    id="fee-in-usdc"
+                    checked={sponsored}
+                    disabled={busy}
+                    onCheckedChange={setSponsored}
+                  />
+                </Field>
               )}
-              <Button disabled={locked || !amount || (!swapping && !to)} onClick={() => void run(reviewPayment)}>
-                <ArrowUpRight />
+              <Button
+                disabled={locked || !amount || (!swapping && !to)}
+                onClick={() => void run(reviewPayment)}
+              >
+                <ArrowUpRight data-icon="inline-start" />
                 {swapping ? "Get swap quote" : "Review payment"}
               </Button>
-            </>
+            </FieldGroup>
           ) : tab === "rotate" && !next ? (
             <>
               <h2 className="text-lg font-semibold">Replace the signing key</h2>
               <p>
                 {active
-                  ? "Keep your address. Save and verify the next key before signing the change. Your current key stays active until the rotation succeeds."
-                  : "Send your first payment before rotating the key."}
+                  ? "Keep your address. Save and verify the next key before signing the change. Your current key stays active until the change lands."
+                  : "Send your first payment before replacing the key."}
               </p>
               <Button
-                disabled={locked || !active}
-                onClick={() => void run(async () => setNext(await view.prepareRotation()))}
+                disabled={locked || !active || !!legacy}
+                onClick={() =>
+                  void run(async () => setNext(await view.prepareRotation()))
+                }
               >
-                <KeyRound />
+                <KeyRound data-icon="inline-start" />
                 Prepare new key
               </Button>
             </>
@@ -782,16 +1061,19 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
                 if (next) setReview(next.review())
                 else {
                   setVerified(account.keyId)
-                  setNote("Backup verified. Store the file separately from your password.")
+                  setNote(
+                    "Backup verified. Store the file separately from your password."
+                  )
                 }
               }}
             />
           )}
-          {!driver.nativeProof && active && tab === "backup" && passkeysAllowedHere() && (
+          {!legacy && tab === "backup" && !review && passkeysAllowedHere() && (
             <>
               <p className="text-xs">
-                Optional recovery stores an encrypted key and your public address with Qrypt. Save again after each key
-                rotation. Keep your file backup.
+                Optional passkey recovery stores your encrypted key and public
+                address with Qrypt. Save it again after each key change, and
+                keep your file backup too.
               </p>
               <Button
                 variant="outline"
@@ -799,7 +1081,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
                 onClick={() =>
                   void run(async () => {
                     await view.saveRecovery()
-                    setNote("Encrypted passkey recovery saved.")
+                    setNote("Passkey recovery saved.")
                   })
                 }
               >
@@ -810,7 +1092,7 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         </CardContent>
       </Card>
 
-      {tab === "backup" && backed && !active && funding}
+      {tab === "backup" && backed && !active && !legacy && funding}
     </div>
   )
   const details = (
@@ -823,58 +1105,73 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         target="_blank"
         rel="noreferrer"
         className="font-mono break-all underline"
-        href={network.explorer}
+        href={network.explorer + "/address/" + account.address}
         title="Open network explorer"
       >
         {account.address}
       </a>
       <p>
-        {active ? "Account deployed" : "Deploys on first payment"} · {formatEther(state.funds)} ETH
+        {legacy
+          ? "Earlier account"
+          : active
+            ? "Account deployed"
+            : "Deploys on first payment"}{" "}
+        · {formatEther(state.funds)} test ETH
       </p>
-      {active && (
-        <p className="text-xs text-muted-foreground">This account is deployed. Receive additional test ETH by transfer.</p>
-      )}
-      <a className="underline" href={inspector(attempt?.hash)} {...inspectorTarget}>
+      <a
+        className="underline"
+        href={inspector(attempt?.hash)}
+        {...inspectorTarget}
+      >
         Open transaction inspector
       </a>
-      {!driver.nativeProof && active && (
-        <Button
-          variant="outline"
-          disabled={locked}
-          onClick={() =>
-            void run(async () => {
-              await view.checkProof()
-              setNote("ERC-1271 proof verified by your account on " + network.label + ".")
-            })
-          }
-        >
-          <ShieldCheck />
-          Check app signature
-        </Button>
-      )}
+      <Button
+        variant="outline"
+        disabled={locked}
+        onClick={() =>
+          void run(async () => {
+            await view.checkProof()
+            setNote(
+              "Your signing key controls this account on " + network.label + "."
+            )
+          })
+        }
+      >
+        <ShieldCheck data-icon="inline-start" />
+        Check signing key
+      </Button>
     </div>
   )
   const settings = (
-    <Card>
-      <CardHeader>
-        <CardTitle>Wallet protection</CardTitle>
-        <CardDescription>
-          Keep an encrypted file backup. This devnet profile has no rotation or server recovery.
-        </CardDescription>
-      </CardHeader>
-      {!phone && (
-        <CardContent className="grid gap-3">
-          <Button variant="outline" onClick={() => switchTo("backup")}>
-            Manage backup and recovery
-          </Button>
-          {!driver.nativeProof && (
-            <Button variant="outline" onClick={() => switchTo("rotate")}>
-              Replace signing key
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Wallet protection</CardTitle>
+          <CardDescription>
+            Keep an encrypted backup file. Passkey recovery and key changes are
+            optional.
+          </CardDescription>
+        </CardHeader>
+        {!phone && (
+          <CardContent className="flex flex-col gap-3">
+            <Button variant="outline" onClick={() => switchTo("backup")}>
+              Manage backup and recovery
             </Button>
-          )}
-        </CardContent>
+            {!legacy && (
+              <Button variant="outline" onClick={() => switchTo("rotate")}>
+                Replace signing key
+              </Button>
+            )}
+          </CardContent>
+        )}
+      </Card>
+      {!legacy && !extension && (
+        <NotificationsCard
+          account={account.address}
+          authorize={view.authorize}
+        />
       )}
-    </Card>
+    </>
   )
   return (
     <>
@@ -903,14 +1200,102 @@ function Balance({ driver, accounts }: { driver: WalletDriver; accounts: Account
         open={receive}
         onOpenChange={(open) => {
           setReceive(open)
-          if (!open && location.hash === "#receive") history.replaceState(null, "", "#portfolio")
+          if (!open && location.hash === "#receive")
+            history.replaceState(null, "", "#portfolio")
         }}
-        account={account.address}
+        account={receiving}
         chainId={Number(network.chainId)}
         network={network.label}
-        assets={assets}
+        assets={legacy ? [assets[0]] : [...assets.slice(1), assets[0]]}
+        payLinks={!legacy}
       />
     </>
+  )
+}
+const ticker = (value: bigint, asset?: { symbol: string; decimals: number }) =>
+  formatUnits(value, asset?.decimals ?? 18) +
+  " test " +
+  (asset?.symbol ?? "ETH")
+/** What the user is about to sign, and who pays the network fee. */
+function ReviewCard({ review }: { review: Review }) {
+  const { intent } = review
+  const title = {
+    send: "Review payment",
+    swap: "Review swap",
+    rotate: "Review key change",
+    mint: "Review test tokens",
+    sign: "Review app signature",
+    move: "Move to your upgraded account",
+  }[intent.kind]
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <h2 className="text-lg font-semibold">{title}</h2>
+      {intent.kind === "send" || intent.kind === "move" ? (
+        <>
+          <strong>
+            {ticker(
+              intent.value,
+              intent.kind === "send" ? intent.token : undefined
+            )}
+          </strong>
+          {intent.kind === "send" && intent.token && (
+            <p className="text-xs break-all text-muted-foreground">
+              Token contract {intent.token.address}
+            </p>
+          )}
+          <p className="font-mono text-xs break-all">{intent.to}</p>
+          {intent.kind === "move" && (
+            <p>
+              Everything except the network fee moves. Tiny leftovers from
+              refunds stay behind.
+            </p>
+          )}
+        </>
+      ) : intent.kind === "swap" ? (
+        <>
+          <strong>
+            {ticker(intent.value, intent.input)} for about{" "}
+            {ticker(intent.expected, intent.output)}
+          </strong>
+          <p>
+            You get at least {ticker(intent.minimum, intent.output)}, with 0.5%
+            slippage allowed.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Uniswap v4, quote valid until{" "}
+            {new Date(Number(intent.deadline) * 1000).toLocaleTimeString()}.{" "}
+            {intent.input &&
+              "The token approval and the swap succeed or fail together."}
+          </p>
+        </>
+      ) : intent.kind === "mint" ? (
+        <strong>{ticker(intent.value, intent.token)} to this account</strong>
+      ) : intent.kind === "sign" ? (
+        <>
+          <p>
+            An app asked this account to sign a message. Approving it lets the
+            app verify the signature onchain.
+          </p>
+          <p className="font-mono text-xs break-all">{intent.digest}</p>
+        </>
+      ) : (
+        <p>
+          This replaces the current key and keeps your address. Only the new
+          backup works after the change lands. Save passkey recovery again
+          afterwards.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        {review.activates ? "Includes account activation. " : ""}
+        {review.sponsorFee !== undefined
+          ? "Network fee " +
+            formatUnits(review.sponsorFee, 6) +
+            " test USDC, repaid to Qrypt's gas sponsor. It is charged even if the rest fails."
+          : "Maximum network fee " +
+            formatEther(review.maximumFee) +
+            " test ETH."}
+      </p>
+    </div>
   )
 }
 function Backup({
@@ -932,14 +1317,22 @@ function Backup({
   const [file, setFile] = useState<File>()
   return (
     <>
-      <h2 className="text-lg font-semibold">{pending ? "Back up your next key" : "Encrypted backup"}</h2>
+      <h2 className="text-lg font-semibold">
+        {pending ? "Back up your next key" : "Encrypted backup"}
+      </h2>
       <p className="text-muted-foreground">
-        Use a separate password of at least 10 characters. Download the file and reopen it here to confirm it restores the
-        right key. Use only one signing device.
+        Use a separate password of at least 10 characters. Download the file and
+        reopen it here to confirm it restores the right key. Use only one
+        signing device.
       </p>
       <label className="grid gap-2">
         Backup password
-        <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
       </label>
       <Button
         disabled={busy || password.length < 10}
@@ -951,7 +1344,11 @@ function Backup({
       </Button>
       <label className="grid gap-2">
         Reopen backup file
-        <Input type="file" accept=".json" onChange={(e) => setFile(e.target.files?.[0])} />
+        <Input
+          type="file"
+          accept=".json"
+          onChange={(e) => setFile(e.target.files?.[0])}
+        />
       </label>
       <Button
         disabled={busy || !file || password.length < 10}
