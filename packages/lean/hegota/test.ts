@@ -4,33 +4,34 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { bytesToHex, concat, hexToBytes, keccak256, sha256, toHex, type Hex } from "viem";
-import { decodeHegota, encodeHegota, hegotaHashes, leanProofFrame } from "../../protocol/src/hegota.ts";
-import { hegotaFixture } from "../../protocol/src/profiles.ts";
+import { bytesToHex, concat, fromRlp, hexToBytes, sha256, size, slice, type Hex } from "viem";
+import mixed from "./fixtures/eip-8141-mixed-signatures-4cebdca7c.json" with { type: "json" };
 import { buildFixture, FIXTURE_PATH } from "./fixture.ts";
 import {
+  AUTOMATED_SIGNING_LIMIT,
   LEANSPHINCS_VERIFIER,
   LeanSphincs,
   MSG_LEN,
   PK_LEN,
+  PROFILES,
   SIG_LAYOUT,
   SIG_LEN,
+  STANDARD_SIGNING_LIMIT,
+  VERIFIER_INPUT_LEN,
   leansphincsVerifier,
-  paddedMessage,
-  placeholderFrame,
   signDigest,
-  signHegota,
   verify,
-  verifyHegota,
 } from "./protocol.ts";
 import { shake256 } from "./shake.ts";
 
+const VECTORS_URL = new URL("./fixtures/leansphincs-vectors-27c690a43.json", import.meta.url);
 const vectors: { name: string; publicKey: Hex; message: Hex; signature: Hex; valid: boolean }[] = JSON.parse(
-  readFileSync(new URL("./fixtures/leansphincs-vectors-58942c65b3.json", import.meta.url), "utf8"),
+  readFileSync(VECTORS_URL, "utf8"),
 );
+const vector = (name: string) => vectors.find((v) => v.name === name)!;
 const stored = JSON.parse(readFileSync(FIXTURE_PATH, "utf8"));
 const built = buildFixture();
-const { signer, tx } = built;
+const { signer } = built;
 const flip = (b: Uint8Array, at: number, bit = 1) => {
   const c = b.slice();
   c[at] ^= bit;
@@ -38,80 +39,82 @@ const flip = (b: Uint8Array, at: number, bit = 1) => {
 };
 const sig = hexToBytes(stored.signature);
 const pk = hexToBytes(stored.publicKey);
-const msg = hexToBytes(stored.paddedMessage);
-const input = (key: Hex, message: Hex, publicKey: Uint8Array, signature: Uint8Array) =>
-  concat([key, message, bytesToHex(publicKey), bytesToHex(signature)]);
+const msg = hexToBytes(stored.message);
+const input = (publicKey: Hex | Uint8Array, message: Hex | Uint8Array, signature: Hex | Uint8Array, lengths: Hex = "0x2828") =>
+  concat([lengths, ...[publicKey, message, signature].map((x) => (typeof x === "string" ? x : bytesToHex(x)))]);
+const zero = new LeanSphincs(new Uint8Array(32));
 
-test("local vectors are the execution-specs 58942c65b3 file", () => {
-  const raw = readFileSync(new URL("./fixtures/leansphincs-vectors-58942c65b3.json", import.meta.url));
-  assert.equal(sha256(raw), "0x867e66f94e83f9dbf0413ddc56688cdb88271f8aa4b9f6db19064f0b1edb62a9");
-  assert.equal(vectors.length, 6);
+test("local vectors are the lean-sphincs 27c690a43 evm/test/LeanSphincs.t.sol cases", () => {
+  assert.equal(sha256(readFileSync(VECTORS_URL)), "0x31cb451b015fad30476ed90122687a77b7f60d9ad4fc2a532b2ae05869968bb5");
+  assert.deepEqual(
+    [vectors.length, vectors.filter((v) => v.valid).length],
+    [19, 10],
+  );
 });
 
-test("scheme sizes match execution-specs lean_sphincs.py", () => {
-  assert.deepEqual([PK_LEN, MSG_LEN, SIG_LEN], [36, 36, 5646]);
+test("sizes and signing limits match Spec.lean and EIP-8141 (#12932)", () => {
+  assert.deepEqual([PK_LEN, MSG_LEN, SIG_LEN, VERIFIER_INPUT_LEN], [40, 40, 6772, 6854]);
+  assert.deepEqual([STANDARD_SIGNING_LIMIT, AUTOMATED_SIGNING_LIMIT], [130_687, 33_981_680]);
+  assert.deepEqual([PROFILES.standard.b, PROFILES.automated.b], [10, 20]);
 });
 
 for (const v of vectors) {
-  test(`execution-specs vector ${v.name}: ${v.valid ? "accepted" : "rejected"}`, () => {
+  test(`lean-sphincs vector ${v.name}: ${v.valid ? "accepted" : "rejected"}`, () => {
     const [p, m, s] = [v.publicKey, v.message, v.signature].map((h) => hexToBytes(h));
     assert.equal(verify(p, m, s), v.valid);
-    // The same vector through the protocol verifier: the claim names keccak256(pk) and the first 32 bytes.
-    assert.equal(leansphincsVerifier(input(keccak256(p), bytesToHex(m.subarray(0, 32)), p, s)), v.valid);
+    assert.equal(leansphincsVerifier(input(p, m, s)), v.valid);
   });
 }
 
-test("fixture regenerates byte for byte from the published seed", () => {
-  assert.deepEqual(built.json, stored);
-  assert.equal(stored.seed, keccak256(new TextEncoder().encode(stored.seedLabel)));
-  assert.equal(sha256(stored.signature), stored.signatureSha256);
+test("keygen and signing match the lean-sphincs vectors byte for byte", () => {
+  // gen.py: python_key0_* are the standard key of seed 0x09^32, python_key1_* of seed 0x07^32.
+  const nine = new LeanSphincs(new Uint8Array(32).fill(9));
+  assert.equal(bytesToHex(nine.publicKey), vector("python_key0_0").publicKey);
+  for (const name of ["python_key0_0", "python_key0_1"]) {
+    assert.equal(signDigest(nine, vector(name).message), vector(name).signature, name);
+  }
+  const seven = new LeanSphincs(new Uint8Array(32).fill(7));
+  assert.equal(bytesToHex(seven.publicKey), vector("python_key1_2").publicKey);
+  assert.equal(signDigest(seven, vector("python_key1_2").message), vector("python_key1_2").signature);
+});
+
+test("keygen matches the lean-sphincs #117 key-derivation vector", () => {
+  const seed = hexToBytes("0xad9076460962590fbd4e39a37898910797be2eec6f54bbb63e0e3ade003e9b31");
+  assert.equal(
+    bytesToHex(new LeanSphincs(seed, "standard").publicKey),
+    "0x356e036346283a7a775fce6000660fae57caa28a0eb83c7389e31ed651ff0bd4dd4e9227bbd63004",
+  );
 });
 
 test("signer is deterministic and matches lean-sphincs evm/sphincs.py for seed 0^32", () => {
-  // The upstream reference script's own case: keygen(bytes(32), STANDARD), m = bytes(range(36)).
-  const zero = new LeanSphincs(new Uint8Array(32));
-  assert.equal(
-    bytesToHex(zero.publicKey),
-    "0xbfa620a555fbb192a36d609f2004d659b720b63e4d20df2634c6115701c4ffffa4897b29",
-  );
-  const m = Uint8Array.from({ length: 36 }, (_, i) => i);
+  // The reference script's own case: keygen(bytes(32), STANDARD), m = bytes(range(40)).
+  assert.equal(bytesToHex(zero.publicKey), "0x7738fcd7f59fb18e3bbc9fd651c118d08f24fa60061fe4e5792cf79cf3fd4b17397b1206a7a180c2");
+  const m = Uint8Array.from({ length: 40 }, (_, i) => i);
   const s = zero.sign(m);
-  assert.equal(sha256(s), "0xa61a5f1fdda4fc69f35813d147cda0ea1932b590c9fdbb6f4351c53e0d4da87b");
+  assert.equal(sha256(s), "0x0f35114609e87795cbfaa6cdf7571200bd3e92fa9894ec1cbf7de69c0f3549f7");
   assert.deepEqual(zero.sign(m), s);
   assert.ok(verify(zero.publicKey, m, s));
 });
 
-test("signs Qrypt's canonical digest: the signing hash, padded with four zero bytes", () => {
-  const { sigHash, claims } = hegotaHashes(tx);
-  assert.equal(stored.sigHash, sigHash);
-  assert.equal(hegotaHashes(built.unsigned).sigHash, sigHash, "filling the proof keeps the signing hash");
-  assert.notEqual(hegotaHashes(built.unsigned).txHash, hegotaHashes(tx).txHash, "but changes the identifier");
-  assert.equal(bytesToHex(paddedMessage(sigHash)), concat([sigHash, "0x00000000"]));
-  assert.equal(bytesToHex(paddedMessage(sigHash)), hegotaFixture.message(sigHash));
-  assert.equal(claims[0].message, sigHash, "the zero wire message resolves to the signing hash");
-  assert.equal(tx.frames[0].data.slice(66, 130), "0".repeat(64), "the wire claim carries zero");
-  assert.equal(signDigest(signer, sigHash), stored.signature);
+test("EIP-8141 mixed-signature vector: the seed-0^32 key signs wideSigHash to the same proof", () => {
+  const [, , , , frames] = fromRlp(slice(mixed.rawTransaction as Hex, 1)) as Hex[][];
+  const frame = (frames as unknown as Hex[][]).find((f) => f[2] === LEANSPHINCS_VERIFIER)!;
+  const data = frame[5];
+  const claimLen = 2 + PK_LEN + MSG_LEN;
+  assert.equal(size(data), VERIFIER_INPUT_LEN);
+  assert.equal(slice(data, 0, claimLen), input(zero.publicKey, new Uint8Array(MSG_LEN), "0x"), "40 zero bytes on the wire");
+  const proof = slice(data, claimLen);
+  const resolved = concat([slice(data, 0, 2 + PK_LEN), mixed.wideSigHash as Hex]);
+  assert.equal(resolved, mixed.resolvedClaims[1]);
+  assert.ok(leansphincsVerifier(concat([resolved, proof])));
+  assert.equal(leansphincsVerifier(data), false, "the unresolved claim is not what was signed");
+  assert.equal(signDigest(zero, mixed.wideSigHash as Hex), proof);
 });
 
-test("signed fixture verifies end to end", () => {
-  const decoded = decodeHegota(stored.rawTransaction);
-  assert.equal(encodeHegota(decoded), stored.rawTransaction);
-  assert.deepEqual(verifyHegota(decoded), [true]);
-  assert.equal(tx.frames[0].target, LEANSPHINCS_VERIFIER);
-  assert.equal(hegotaHashes(decoded).txHash, stored.txHash);
-  assert.ok(verify(pk, msg, sig));
-  assert.ok(leansphincsVerifier(input(stored.key, stored.sigHash, pk, sig)));
-});
-
-test("unsigned placeholder fails verification", () => {
-  assert.deepEqual(verifyHegota(built.unsigned), [false]);
-});
-
-test("signature does not carry over to another transaction", () => {
-  const other = { ...tx, nonce: tx.nonce + 1n };
-  assert.notEqual(hegotaHashes(other).sigHash, hegotaHashes(tx).sigHash);
-  assert.deepEqual(verifyHegota(other), [false]);
-  assert.deepEqual(verifyHegota(signHegota({ ...built.unsigned, nonce: tx.nonce + 1n }, signer)), [true]);
+test("fixture regenerates byte for byte from the published seed", () => {
+  assert.deepEqual(built.json, stored);
+  assert.equal(sha256(stored.signature), stored.signatureSha256);
+  assert.ok(leansphincsVerifier(stored.verifierInput));
 });
 
 test("every signature field is checked", () => {
@@ -125,73 +128,35 @@ test("every signature field is checked", () => {
     "top path": SIG_LEN - 1,
   };
   for (const [name, at] of Object.entries(fields)) assert.equal(verify(pk, msg, flip(sig, at)), false, name);
-  for (let at = 0; at < 36; at += 5) assert.equal(verify(pk, flip(msg, at), sig), false, `message byte ${at}`);
+  for (let at = 0; at < MSG_LEN; at += 5) assert.equal(verify(pk, flip(msg, at), sig), false, `message byte ${at}`);
+  assert.equal(verify(pk, flip(msg, MSG_LEN - 1), sig), false, "last message byte");
   assert.equal(verify(flip(pk, 0), msg, sig), false, "public parameter");
   assert.equal(verify(flip(pk, PK_LEN - 1), msg, sig), false, "root");
 });
 
 test("wrong lengths are rejected without throwing", () => {
   assert.equal(verify(pk.subarray(1), msg, sig), false);
-  assert.equal(verify(pk, msg.subarray(0, 32), sig), false);
+  assert.equal(verify(pk, msg.subarray(0, 36), sig), false, "a devnet-0 message length");
   assert.equal(verify(pk, msg, sig.subarray(1)), false);
-  assert.equal(verify(pk, msg, new Uint8Array(7740)), false, "a Daisugi-length signature");
-  const good = input(stored.key, stored.sigHash, pk, sig);
+  assert.equal(verify(pk, msg, new Uint8Array(5646)), false, "a devnet-0 signature length");
+  const good = input(pk, msg, sig);
+  assert.ok(leansphincsVerifier(good));
   assert.equal(leansphincsVerifier(good.slice(0, -2) as Hex), false, "short proof");
   assert.equal(leansphincsVerifier(`${good}00`), false, "long proof");
-  assert.throws(() => signer.sign(msg.subarray(0, 32)), RangeError, "the signer only takes padded messages");
+  assert.equal(leansphincsVerifier(input(pk, msg, sig, "0x2428")), false, "key length byte");
+  assert.equal(leansphincsVerifier(input(pk, msg, sig, "0x2820")), false, "message length byte");
+  assert.equal(leansphincsVerifier(`${good.slice(0, -2)}zz` as Hex), false, "not hex");
+  assert.throws(() => signer.sign(msg.subarray(0, 32)), RangeError, "the signer takes 40-byte messages only");
+  assert.throws(() => signDigest(signer, bytesToHex(msg.subarray(0, 36))), RangeError);
 });
 
-test("protocol verifier: key must be keccak256(pk)", () => {
-  const other = new LeanSphincs(new Uint8Array(32).fill(7));
-  assert.equal(leansphincsVerifier(input(keccak256(other.publicKey), stored.sigHash, pk, sig)), false);
-  assert.equal(leansphincsVerifier(input(toHex(0n, { size: 32 }), stored.sigHash, pk, sig)), false);
-  // The other key's valid signature in this key's claim.
-  const theirs = hexToBytes(signDigest(other, stored.sigHash));
-  assert.equal(leansphincsVerifier(input(stored.key, stored.sigHash, pk, theirs)), false);
-  assert.equal(leansphincsVerifier(input(keccak256(other.publicKey), stored.sigHash, other.publicKey, theirs)), true);
-});
-
-test("protocol verifier pads with zeros: a signature over a nonzero pad is refused", () => {
-  const nonzero = hexToBytes(concat([stored.sigHash as Hex, "0x00000001"]));
-  const s = signer.sign(nonzero);
-  assert.ok(verify(pk, nonzero, s), "valid for the scheme");
-  assert.equal(leansphincsVerifier(input(stored.key, stored.sigHash, pk, s)), false, "not for the verifier");
-  assert.equal(verify(pk, hexToBytes(stored.sigHash).slice(), sig), false, "unpadded 32 bytes are refused");
-});
-
-test("explicit claim message is signed as given, not as the signing hash", () => {
-  const message = keccak256("0x51727970");
-  const frame = leanProofFrame(stored.publicKey, message, signDigest(signer, message));
-  const explicit = { ...tx, frames: [frame, ...tx.frames.slice(1)] };
-  assert.deepEqual(verifyHegota(explicit), [true]);
-  const swapped = leanProofFrame(stored.publicKey, message, stored.signature);
-  assert.deepEqual(verifyHegota({ ...tx, frames: [swapped, ...tx.frames.slice(1)] }), [false]);
-});
-
-test("signHegota refuses a transaction without this key's canonical frame", () => {
-  const other = new LeanSphincs(new Uint8Array(32).fill(9));
-  assert.throws(() => signHegota(built.unsigned, other), /No canonical/);
-  assert.equal(placeholderFrame(signer).data, built.unsigned.frames[0].data);
-});
-
-test("wrong verifier, malformed encoding and short proof are refused", () => {
-  const [frame, ...rest] = built.unsigned.frames;
-  const other = { ...built.unsigned, frames: [{ ...frame, target: null }, ...rest] };
-  assert.throws(() => signHegota(other, signer), /No canonical/);
-  assert.deepEqual(verifyHegota(other), [false]);
-  const short = { ...frame, data: frame.data.slice(0,-2) as Hex };
-  assert.throws(() => signHegota({ ...other, frames: [short, ...rest] }, signer), /proof length/);
-  assert.equal(leansphincsVerifier(frame.data.slice(0,-1) as Hex), false);
-  assert.equal(leansphincsVerifier(`${frame.data.slice(0,-2)}zz` as Hex), false);
-});
-
-test("signing preserves the requested verifier gas budget", () => {
-  const [frame, ...rest] = built.unsigned.frames;
-  const unsigned = { ...built.unsigned, frames: [{ ...frame, execution: 30_000n }, ...rest] };
-  const signed = signHegota(unsigned, signer);
-  assert.equal(signed.frames[0].execution, 30_000n);
-  assert.equal(hegotaHashes(signed).sigHash, hegotaHashes(unsigned).sigHash);
-  assert.deepEqual(verifyHegota(signed), [true]);
+test("protocol verifier binds the key and the full 40-byte message", () => {
+  const theirs = signDigest(zero, stored.message);
+  assert.equal(leansphincsVerifier(input(pk, msg, theirs)), false, "another key's signature in this key's claim");
+  assert.ok(leansphincsVerifier(input(zero.publicKey, msg, theirs)));
+  const padded = concat([slice(stored.message as Hex, 0, 32), "0x0000000000000000"]);
+  assert.equal(leansphincsVerifier(input(pk, padded, sig)), false, "the 32-byte prefix with zero padding");
+  assert.equal(leansphincsVerifier(input(pk, msg, signDigest(signer, padded))), false, "a signature of the padded prefix");
 });
 
 test("shake256 matches FIPS 202 and node:crypto across block boundaries", () => {
@@ -199,14 +164,14 @@ test("shake256 matches FIPS 202 and node:crypto across block boundaries", () => 
   const node = (data: Uint8Array, length: number) => createHash("shake256", { outputLength: length }).update(data).digest("hex");
   // Rate 136: inputs and outputs on either side of one, two and three blocks, and the scheme's own lengths.
   const inputs = [0, 1, 54, 135, 136, 137, 271, 272, 273, 408, 409];
-  const outputs = [0, 1, 18, 50, 135, 136, 137, 272, 324, 648, 18 * 1024];
+  const outputs = [0, 1, 20, 52, 135, 136, 137, 272, 400, 800, 20 * 1024];
   for (const n of inputs) {
     const data = Uint8Array.from({ length: n }, (_, i) => (i * 167 + n) & 255);
     for (const length of outputs) assert.equal(bytesToHex(shake256(data, length)).slice(2), node(data, length), `${n} -> ${length}`);
   }
 });
 
-test("signer and verifier import graph uses no Node built-ins", () => {
+test("signer and verifier import graph uses no Node built-ins and no transaction code", () => {
   // Every module a Web Worker would load through protocol.ts: relative imports and viem only.
   const seen = new Set<string>();
   const visit = (url: URL) => {
@@ -226,6 +191,7 @@ test("signer and verifier import graph uses no Node built-ins", () => {
   visit(new URL("./protocol.ts", import.meta.url));
   assert.ok([...seen].some((href) => href.endsWith("/hegota/shake.ts")));
   assert.ok([...seen].some((href) => href.endsWith("/lean/bytes.ts")));
+  assert.ok(![...seen].some((href) => href.includes("/protocol/src/")));
 });
 
 test("signs and verifies with Buffer and require removed, byte for byte", () => {
@@ -236,8 +202,8 @@ test("signs and verifies with Buffer and require removed, byte for byte", () => 
   assert.deepEqual(JSON.parse(out), {
     bufferGone: true,
     shakeEmpty: "0x46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f",
-    zeroPk: "0xbfa620a555fbb192a36d609f2004d659b720b63e4d20df2634c6115701c4ffffa4897b29",
-    zeroSig: "0xa61a5f1fdda4fc69f35813d147cda0ea1932b590c9fdbb6f4351c53e0d4da87b",
+    zeroPk: "0x7738fcd7f59fb18e3bbc9fd651c118d08f24fa60061fe4e5792cf79cf3fd4b17397b1206a7a180c2",
+    zeroSig: "0x0f35114609e87795cbfaa6cdf7571200bd3e92fa9894ec1cbf7de69c0f3549f7",
     zeroVerifies: true,
     fixturePk: stored.publicKey,
     fixtureSig: stored.signature,
