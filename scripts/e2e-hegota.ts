@@ -140,7 +140,7 @@ try {
     const left = await balanceOf(USDC, address);
     r = await pay(p, address, { amount: formatUnits(left - 150_000n, 6), asset: "USDC" });
     assert((await balanceOf(USDC, address)) < 100_000n, "under 0.1 test USDC left");
-    await p.reload();
+    await p.goto(WALLET + "/app");
     await button(p, "Copy wallet address").waitFor();
     r = await pay(p, address, { amount: "0.0001", asset: "ETH" });
     assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");

@@ -70,7 +70,12 @@ export async function faceId(page: Page) {
 }
 
 /** Every page of the context pays through the gas station, as when the pool refuses the sponsor's pay frame. */
-export const forceStation = (context: BrowserContext) => context.addInitScript(() => localStorage.setItem("qrypt.payment", "station"));
+export const forceStation = (context: BrowserContext) => context.addInitScript(() => {
+    // Opaque documents (about:blank, sandboxed frames) have no storage; only the wallet's own pages need the flag.
+    try {
+      localStorage.setItem("qrypt.payment", "station");
+    } catch {}
+  });
 /** QRYPT_PAYMENT=station runs a suite through the gas station instead of the sponsor's pay frame. */
 export const STATION = process.env.QRYPT_PAYMENT === "station";
 /** Who a sponsored send's receipt names as payer: the sponsor, or the account itself after a gas-station top-up. */
