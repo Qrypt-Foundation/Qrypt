@@ -5,8 +5,8 @@ import { encodeFunctionData, erc20Abi, isAddress, isHex, size, toHex, type Addre
 import {
   LEANSPHINCS_PROOF_GAS,
   SECP256K1_PROOF_GAS,
+  feeGas,
   leanProofFrame,
-  maxGas,
   secpProofFrame,
   type HegotaTx,
   type ProofFrame,
@@ -84,7 +84,7 @@ export interface BuildV3Params {
   calls: CallV3[];
   /** All calls succeed or none take effect (ATOMIC_BATCH on all but the last). A repay stays outside the batch. */
   atomic?: boolean;
-  /** `maxFee = maxFeePerGas x maxGas(tx)`. The tip defaults to `maxFeePerGas`. */
+  /** `maxFee = maxFeePerGas x feeGas(tx)` (`maxGas` with the 64 floor until #12973 is live). The tip defaults to `maxFeePerGas`. */
   fees: { maxFeePerGas: bigint; priorityFeePerGas?: bigint };
   payment: PaymentV3;
   /** More 40-byte keys that sign the transaction, such as a rotation's new key. */
@@ -263,7 +263,7 @@ function build(p: BuildV3Params, leastRepay: bigint): BuiltV3 {
     };
     if (tx.frames.length > 64) throw Error("Too many calls for one transaction.");
     if (prefixExecution(tx) > MAX_VERIFY_GAS) throw Error("Too many proofs for the public mempool.");
-    tx.maxFee = maxFeePerGas * maxGas(tx);
+    tx.maxFee = maxFeePerGas * feeGas(tx);
     return tx;
   };
   if (p.payment.kind === "self") return { tx: make(0n), repay: 0n };

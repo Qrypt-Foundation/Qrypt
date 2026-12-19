@@ -135,7 +135,7 @@ The calldata floor sets every frame transaction's cost. The deployment includes 
 
 Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: onboarding deploys every account first. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
 
-`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
+`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × feeGas(tx)`. Two switches in [`../hegota.ts`](../hegota.ts) track EIPs #12973: `SIGNATURE_FLOOR_GAS_PER_BYTE` (48) is the spec reading behind `maxGas`, set it to 64 if #12973 is dropped; `PROOF_FLOOR_12973_LIVE` (false) says whether the network charges it, set it true once devnet-1 does, and `feeGas` drops to `maxGas`. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
 
 | Export | What it does |
 | --- | --- |
@@ -150,7 +150,7 @@ Extra lean proofs (a rotation's new key) follow the account's proof. There is no
 
 ### Gas per shape
 
-From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The harness does not apply #12973 (48 gas per proof byte in the floor), so its `max_gas` and gas used run higher than `maxGas`, which applies it.
+From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The harness does not apply #12973 (48 gas per proof byte in the floor), so its `max_gas` and gas used run higher than `maxGas`, which applies it. `buildV3` escrows `feeGas`: `maxGas` with proof bytes at the full 64 per byte until `PROOF_FLOOR_12973_LIVE` is set, so the maximum fee covers a network with or without #12973. The run asserts that `feeGas` equals the harness's `max_gas`.
 
 | Shape | Frame statuses | Gas used | `maxGas` | Reference `max_gas` | Prefix execution |
 | --- | --- | ---: | ---: | ---: | ---: |

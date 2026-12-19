@@ -5,7 +5,7 @@ import type { Hex } from "viem";
 export * from "./v3.js";
 export * from "./tx-v3.js";
 export { checkSponsoredV3, type SponsorPolicyV3, type Sponsorable } from "./sponsor.js";
-export { maxGas } from "../hegota.js";
+export { feeGas, maxGas } from "../hegota.js";
 
 /** The caller of every non-SENDER frame. */
 export const FRAME_ENTRY_POINT = "0x00000000000000000000000000000000000000aa";

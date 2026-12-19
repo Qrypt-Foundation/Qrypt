@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { concat, encodeFunctionResult, keccak256, toHex, type Address, type Hex } from "viem";
 import { LeanSphincs, signDigest } from "../../../lean/hegota/protocol.js";
-import { sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { FLOOR_GAS_PER_BYTE, maxGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { signHegota } from "../hegota-sign.js";
 import { authMessage40, authorizeAccount } from "./server.js";
 import { checkSponsoredV3, type SponsorPolicyV3 } from "./sponsor.js";
@@ -75,6 +75,11 @@ describe("buildV3", () => {
     assert.equal(tx.frames[4].data, erc20TransferData(SPONSOR, repay));
     assert.ok(repay >= repayUsdc(tx.maxFee, terms.usdcPerEth));
     assert.equal(prefixExecution(tx), GAS_V3.proof + GAS_V3.secpProof + GAS_V3.verify + GAS_V3.pay);
+  });
+  it("escrows max_gas at the 64 gas/byte proof floor until #12973 is live, which covers the 48 floor too", () => {
+    const { tx } = buildV3(params());
+    assert.equal(tx.maxFee, 50_000_000n * maxGas(tx, FLOOR_GAS_PER_BYTE));
+    assert.ok(maxGas(tx, FLOOR_GAS_PER_BYTE) > maxGas(tx));
   });
   it("lays out the station and self shapes", () => {
     const station = buildV3(params({ payment: { kind: "station", ...terms } }));
