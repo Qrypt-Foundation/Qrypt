@@ -1,50 +1,39 @@
 /**
- * The deterministic public test fixture: a published seed signs the canonical digest of a Hegotá transaction.
- * The seed is public, so the key is worthless outside tests. `tsx packages/lean/hegota/fixture.ts --write`
- * regenerates fixtures/qrypt-canonical.json; the tests rebuild it and require the same bytes.
+ * The deterministic public test fixture: a published seed signs the 40-byte signing hash (`wideSigHash`) of
+ * EIP-8141's mixed-signature vector. The seed is public, so the key is worthless outside tests.
+ * `tsx packages/lean/hegota/fixture.ts --write` regenerates fixtures/qrypt-public-key.json; the tests rebuild it and
+ * require the same bytes.
  */
 import { writeFileSync } from "node:fs";
-import { bytesToHex, hexToBytes, keccak256, sha256, stringToHex, type Hex } from "viem";
-import { decodeHegota, encodeHegota, hegotaHashes, type HegotaTx } from "../../protocol/src/hegota.ts";
-import hashVectors from "../../../scripts/fixtures/hegota-hashes-58942c65b3.json" with { type: "json" };
-import { LeanSphincs, paddedMessage, placeholderFrame, signHegota } from "./protocol.ts";
+import { bytesToHex, concat, hexToBytes, keccak256, sha256, stringToHex, toHex, type Hex } from "viem";
+import mixed from "./fixtures/eip-8141-mixed-signatures-4cebdca7c.json" with { type: "json" };
+import { LeanSphincs, MSG_LEN, PK_LEN, signDigest } from "./protocol.ts";
 
 export const FIXTURE_LABEL = "qrypt/hegota/leansphincs/public-test-fixture/v1";
 export const FIXTURE_SEED: Hex = keccak256(stringToHex(FIXTURE_LABEL));
-export const FIXTURE_PATH = new URL("./fixtures/qrypt-canonical.json", import.meta.url);
+export const FIXTURE_PATH = new URL("./fixtures/qrypt-public-key.json", import.meta.url);
 
-/** The upstream `no-proofs` hash vector, with one leanSPHINCS proof frame in front. */
 export function buildFixture() {
   const signer = new LeanSphincs(hexToBytes(FIXTURE_SEED));
-  const base = decodeHegota(hashVectors.find((v) => v.name === "no-proofs")!.rawTransaction as Hex);
-  const unsigned: HegotaTx = { ...base, frames: [placeholderFrame(signer), ...base.frames] };
-  const tx = signHegota(unsigned, signer);
-  const hashes = hegotaHashes(tx);
-  const signature: Hex = `0x${tx.frames[0].data.slice(2 + 2 * (64 + 36))}`;
+  const publicKey = bytesToHex(signer.publicKey);
+  const message = mixed.wideSigHash as Hex;
+  const signature = signDigest(signer, message);
   return {
     signer,
-    unsigned,
-    tx,
     json: {
-      description: "Public test key. Signs the canonical digest (signing hash) of a Hegotá frame transaction.",
+      description: "Public test key, standard profile. Signs the 40-byte signing hash of EIP-8141's mixed-signature vector.",
       provenance: {
-        executionSpecs: "58942c65b3f1e13b4fc513d5a0b0ab22455ae252",
-        leanSphincs: "e03316dff00781c6e11a9ddaba15d3f6b63a87d5",
+        leanSphincs: "27c690a43fef4df2077002ab50bbbd0fd5c79f49",
+        eips: "ethereum/EIPs#12932 4cebdca7c381465dfe83f761be46786e8c63489c, assets/eip-8141/mixed-signatures.json#wideSigHash",
         profile: "standard (b = 10)",
-        baseTransaction: "scripts/fixtures/hegota-hashes-58942c65b3.json#no-proofs",
       },
       seedLabel: FIXTURE_LABEL,
       seed: FIXTURE_SEED,
-      publicKey: bytesToHex(signer.publicKey),
-      key: keccak256(signer.publicKey),
-      sigHash: hashes.sigHash,
-      paddedMessage: bytesToHex(paddedMessage(hashes.sigHash)),
+      publicKey,
+      message,
       signature,
       signatureSha256: sha256(signature),
-      unsignedTransaction: encodeHegota(unsigned),
-      rawTransaction: encodeHegota(tx),
-      witnessHash: hashes.witnessHash,
-      txHash: hashes.txHash,
+      verifierInput: concat([toHex(PK_LEN, { size: 1 }), toHex(MSG_LEN, { size: 1 }), publicKey, message, signature]),
     },
   };
 }
