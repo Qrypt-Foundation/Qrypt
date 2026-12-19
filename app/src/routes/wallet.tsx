@@ -26,7 +26,6 @@ import {
   Eye,
   KeyRound,
   Lock,
-  MoveRight,
   RefreshCw,
   ShieldCheck,
   TriangleAlert,
@@ -49,8 +48,6 @@ import {
 } from "@/components/ui/card"
 import {
   Field,
-  FieldContent,
-  FieldDescription,
   FieldGroup,
   FieldLabel,
   FieldTitle,
@@ -63,7 +60,6 @@ import {
   InputGroupInput,
   InputGroupText,
 } from "@/components/ui/input-group"
-import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { NotificationsCard } from "@/components/wallet/notifications-card"
 import { Spinner } from "@/components/ui/spinner"
@@ -107,7 +103,6 @@ const kindLabel = (kind: Activity["kind"]) =>
     swap: "Swap",
     mint: "Test tokens",
     sign: "App signature",
-    move: "Move",
     send: "Payment",
   })[kind]
 /** A pay link (/pay?to=…) opens the wallet with the payment filled in. */
@@ -396,7 +391,6 @@ function Balance({
   const [tab, setTab] = useState<Section>(sectionFromHash)
   const [currency, setCurrency] = useState("")
   const [output, setOutput] = useState<string>()
-  const [sponsored, setSponsored] = useState(false)
   const [copied, setCopied] = useState(false)
   const pay = useRef(payRequest())
   const last = useRef(0)
@@ -490,7 +484,6 @@ function Balance({
     setTab(dest)
     setTo("")
     setAmount("")
-    setSponsored(false)
     setOutput(undefined)
     setReview(undefined)
     setReplacing(false)
@@ -720,7 +713,7 @@ function Balance({
         </div>
       </main>
     )
-  const { account, state, attempt, holdings, legacy } = view
+  const { account, state, attempt, holdings, setup } = view
   const selected = holdings.find((t) => t.address === currency)
   const symbol = selected?.symbol ?? "ETH"
   const decimals = selected?.decimals ?? 18
@@ -729,7 +722,6 @@ function Balance({
   const locked = busy || !!networkError || pending
   const active = state.active
   const usdcHolding = holdings.find((t) => t.symbol === "USDC")
-  const receiving = legacy?.upgraded ?? account.address
 
   const outputAddress = output ?? (currency ? "" : (holdings[0]?.address ?? ""))
   async function reviewPayment() {
@@ -759,12 +751,7 @@ function Balance({
     }
     if (!isAddress(to.trim())) throw Error("Enter a valid Ethereum address.")
     setReview(
-      view!.payment(
-        getAddress(to.trim()),
-        value,
-        selected?.address,
-        sponsored || undefined
-      )
+      view!.payment(getAddress(to.trim()), value, selected?.address)
     )
   }
 
@@ -785,16 +772,31 @@ function Balance({
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     })
-  const funding = (
+  const settingUp = setup && (
     <Card>
       <CardHeader>
-        <CardTitle>Start using your account</CardTitle>
+        <CardTitle>Setting up your account</CardTitle>
         <CardDescription>
-          It activates with your first payment. Network fees can be paid in test
-          USDC, so you need no ETH.
+          Qrypt creates your account on {network.label} and adds 100 test USDC,
+          so the network fee can be paid in it and you need no ETH. It takes
+          about a minute.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-3">
+        {setup.error ? (
+          <Alert variant="destructive">
+            <TriangleAlert />
+            <AlertTitle>Setup did not finish</AlertTitle>
+            <AlertDescription className="break-words">
+              {setup.error}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="flex items-center gap-2 text-sm">
+            <Spinner />
+            Creating your account…
+          </p>
+        )}
         <InputGroup>
           <InputGroupInput
             readOnly
@@ -808,40 +810,26 @@ function Balance({
             </InputGroupButton>
           </InputGroupAddon>
         </InputGroup>
-        <Button
-          variant="outline"
-          nativeButton={false}
-          render={<a href={network.faucet} target="_blank" rel="noreferrer" />}
-        >
-          Open {network.label} faucet
-          <ExternalLink data-icon="inline-end" />
-        </Button>
       </CardContent>
+      {setup.error && (
+        <CardFooter>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await setup.retry()
+                await refresh()
+              })
+            }
+          >
+            <RefreshCw data-icon="inline-start" />
+            Try again
+          </Button>
+        </CardFooter>
+      )}
     </Card>
   )
-  const upgrade = legacy && (
-    <Card>
-      <CardHeader>
-        <CardTitle>Your account has an upgrade</CardTitle>
-        <CardDescription>
-          This is your earlier account. It can only send test ETH. Move the ETH
-          to your upgraded account for test USDC payments, swaps, passkey
-          recovery and key changes. The address changes, the key stays the same.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex min-w-0 flex-col gap-1 text-sm">
-        <span className="text-muted-foreground">Upgraded account</span>
-        <span className="font-mono text-xs break-all">{legacy.upgraded}</span>
-      </CardContent>
-      <CardFooter>
-        <Button disabled={locked} onClick={() => show(() => legacy.move())}>
-          <MoveRight data-icon="inline-start" />
-          Move to your upgraded account
-        </Button>
-      </CardFooter>
-    </Card>
-  )
-  const testTokens = !legacy && holdings.length > 0 && (
+  const testTokens = holdings.length > 0 && (
     <Card>
       <CardHeader>
         <CardTitle>Test tokens</CardTitle>
@@ -871,14 +859,12 @@ function Balance({
     <>
       <BalanceHero
         account={account.address}
-        eth={legacy ? state.funds : undefined}
         usdc={usdcHolding?.balance}
         onReceive={() => setReceive(true)}
         onSend={() => switchTo("send")}
-        onSwap={legacy ? undefined : () => switchTo("swap")}
+        onSwap={() => switchTo("swap")}
       />
-      {upgrade}
-      {!active && !legacy && funding}
+      {settingUp}
       <Card>
         <CardHeader>
           <CardTitle>Assets</CardTitle>
@@ -1129,25 +1115,6 @@ function Balance({
                   </InputGroupAddon>
                 </InputGroup>
               </Field>
-              {!swapping && !legacy && usdcHolding && (
-                <Field orientation="horizontal">
-                  <FieldContent>
-                    <FieldLabel htmlFor="fee-in-usdc">
-                      Pay the network fee in test USDC
-                    </FieldLabel>
-                    <FieldDescription>
-                      Qrypt pays the gas and you repay it in test USDC.
-                      Automatic when you have no test ETH.
-                    </FieldDescription>
-                  </FieldContent>
-                  <Switch
-                    id="fee-in-usdc"
-                    checked={sponsored}
-                    disabled={busy}
-                    onCheckedChange={setSponsored}
-                  />
-                </Field>
-              )}
               <Button
                 disabled={locked || !amount || (!swapping && !to)}
                 onClick={() => void run(reviewPayment)}
@@ -1162,10 +1129,10 @@ function Balance({
               <p>
                 {active
                   ? "Your address and recovery phrase stay the same. Qrypt moves the account to the next key from your phrase, and the old key stops working once the change lands. No new backup is needed."
-                  : "Send your first payment before rotating the key."}
+                  : "Your account is still being set up. Rotating the key opens once it is ready."}
               </p>
               <Button
-                disabled={locked || !active || !!legacy}
+                disabled={locked || !active}
                 onClick={() =>
                   void run(async () => setReview(await view.rotate()))
                 }
@@ -1231,21 +1198,19 @@ function Balance({
                   </AlertDescription>
                 </Alert>
               )}
-              {!legacy && (
-                <Button
-                  variant="outline"
-                  disabled={locked || !active}
-                  onClick={() => setReplacing(true)}
-                >
-                  Replace recovery phrase
-                </Button>
-              )}
-              {!legacy && !active && (
+              <Button
+                variant="outline"
+                disabled={locked || !active}
+                onClick={() => setReplacing(true)}
+              >
+                Replace recovery phrase
+              </Button>
+              {!active && (
                 <p className="text-xs text-muted-foreground">
-                  Send your first payment before replacing the phrase.
+                  Replacing the phrase opens once your account is set up.
                 </p>
               )}
-              {!legacy && passkeysAllowedHere() && (
+              {passkeysAllowedHere() && (
                 <>
                   <p className="text-xs text-muted-foreground">
                     Passkey recovery stores your phrase, encrypted so only your
@@ -1289,11 +1254,7 @@ function Balance({
         {account.address}
       </a>
       <p>
-        {legacy
-          ? "Earlier account"
-          : active
-            ? "Account deployed"
-            : "Deploys on first payment"}{" "}
+        {active ? "Account deployed" : "Setting up"}{" "}
         · {formatEther(state.funds)} test ETH
       </p>
       <a
@@ -1335,15 +1296,13 @@ function Balance({
             <Button variant="outline" onClick={() => switchTo("phrase")}>
               Recovery phrase
             </Button>
-            {!legacy && (
-              <Button variant="outline" onClick={() => switchTo("rotate")}>
-                Rotate key
-              </Button>
-            )}
+            <Button variant="outline" onClick={() => switchTo("rotate")}>
+              Rotate key
+            </Button>
           </CardContent>
         )}
       </Card>
-      {!legacy && !extension && (
+      {!extension && (
         <NotificationsCard
           account={account.address}
           authorize={view.authorize}
@@ -1381,11 +1340,11 @@ function Balance({
           if (!open && location.hash === "#receive")
             history.replaceState(null, "", "#portfolio")
         }}
-        account={receiving}
+        account={account.address}
         chainId={Number(network.chainId)}
         network={network.label}
-        assets={legacy ? [assets[0]] : [...assets.slice(1), assets[0]]}
-        payLinks={!legacy}
+        assets={[...assets.slice(1), assets[0]]}
+        payLinks
       />
     </>
   )
@@ -1404,31 +1363,19 @@ function ReviewCard({ review }: { review: Review }) {
     mint: "Review test tokens",
     sign: "Review app signature",
     sweep: "Review recovery phrase change",
-    move: "Move to your upgraded account",
   }[intent.kind]
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <h2 className="text-lg font-semibold">{title}</h2>
-      {intent.kind === "send" || intent.kind === "move" ? (
+      {intent.kind === "send" ? (
         <>
-          <strong>
-            {ticker(
-              intent.value,
-              intent.kind === "send" ? intent.token : undefined
-            )}
-          </strong>
-          {intent.kind === "send" && intent.token && (
+          <strong>{ticker(intent.value, intent.token)}</strong>
+          {intent.token && (
             <p className="text-xs break-all text-muted-foreground">
               Token contract {intent.token.address}
             </p>
           )}
           <p className="font-mono text-xs break-all">{intent.to}</p>
-          {intent.kind === "move" && (
-            <p>
-              Everything except the network fee moves. Tiny leftovers from
-              refunds stay behind.
-            </p>
-          )}
         </>
       ) : intent.kind === "swap" ? (
         <>
@@ -1500,7 +1447,6 @@ function ReviewCard({ review }: { review: Review }) {
         </p>
       )}
       <p className="text-sm text-muted-foreground">
-        {review.activates ? "Includes account activation. " : ""}
         {review.sponsorFee !== undefined
           ? "Network fee " +
             formatUnits(review.sponsorFee, 6) +

@@ -18,9 +18,8 @@ import {
 } from "../vault/core"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
-import { identity } from "../../../../packages/protocol/src/hegota-account"
-import { identityV2 } from "../../../../packages/protocol/src/hegota-account/v2"
-import { PROFILES } from "../../../../packages/lean/hegota/scheme"
+import { identityV3 } from "../../../../packages/protocol/src/hegota-account"
+import { STANDARD_SIGNING_LIMIT } from "../../../../packages/lean/hegota/protocol"
 import { entropyToPhrase, phraseDeriver } from "./phrase"
 
 /** Storage prefix and Web Lock. Unchanged from launch; the record format below has its own binding. */
@@ -36,25 +35,21 @@ const bindingV3 = bind(profileV3)
 export const exclusive = <T>(fn: () => Promise<T>) =>
   navigator.locks.request(profile, fn)
 
-/**
- * Signatures one key may make. Read from the signer's profile, so the 160-bit scheme's smaller limit (130,687) follows when
- * the signer changes.
- */
-export const SIGNING_LIMIT: number = PROFILES.standard.limit
+/** Signatures one key may make, from the signer's standard profile. */
+export const SIGNING_LIMIT: number = STANDARD_SIGNING_LIMIT
 /** Key indexes tried when a restore looks for the account's current key. */
 export const SCAN_LIMIT = 50
 
 const lower = (a: string) => a.toLowerCase() as Address
 export type Key = {
+  /** The raw 40-byte leanSPHINCS public key, as the account's `signer()` reports it. */
   pk: Hex
-  /** The v2 account this key signs for. */
+  /** The v3 account this key signs for. */
   account: Address
   /** The key's index in its account: the last level of m/44'/1272979177'/account'/0'/index'. */
   index: number
   /** The account level of the path, `account'`. */
   path: number
-  /** The key's v1 account, set only while the key is the account's initial key. */
-  legacy?: { address: Address; runtime: Hex }
   id: Hex
 }
 
@@ -176,18 +171,11 @@ export function keys(vault: VaultApi) {
       pk = (await derive(seed)).pk.toLowerCase() as Hex
       cache.set(id, pk)
     }
-    const initial = identityV2(pk).address
-    const own = lower(account ?? initial)
-    const v1 = identity(pk)
     return {
       pk,
-      account: own,
+      account: lower(account ?? identityV3(pk).address),
       index,
       path,
-      legacy:
-        own === initial
-          ? { address: lower(v1.address), runtime: v1.runtime }
-          : undefined,
       id,
     }
   }
@@ -267,7 +255,7 @@ export function keys(vault: VaultApi) {
       path,
       index,
       securing,
-      address: lower(identityV2(first.pk).address),
+      address: lower(identityV3(first.pk).address),
     }
   }
 
@@ -300,11 +288,11 @@ export function keys(vault: VaultApi) {
     ) {
       await target.createShared(shared, encodeWallet(w))
     },
-    /** The index of the key whose hash the account holds on-chain, scanning from 0. */
-    async locate(entropy: Hex, path: number, keyHash: Hex) {
+    /** The index of the key the account holds on-chain (`signer()`'s raw key), scanning from 0. */
+    async locate(entropy: Hex, path: number, onchain: Hex) {
       for (let i = 0; i <= SCAN_LIMIT; i++) {
         const [key] = await keysAt(entropy, path, [i])
-        if (keccak256(key.pk) === keyHash) return i
+        if (key.pk === onchain) return i
       }
       return null
     },
@@ -362,19 +350,19 @@ export function keys(vault: VaultApi) {
       return nextOf(await check(key))
     },
     /**
-     * Follows the onchain key. Once a rotation to the next index has landed, the record moves to it and stops asking for one.
+     * Follows the onchain key, `signer()`'s raw 40-byte key. Once a rotation to the next index has landed, the record moves to it and stops asking for one.
      * Anything further ahead means another device rotated, and this one must restore from the phrase.
      */
-    async reconcile(key: Key, keyHash: Hex) {
-      if (keyHash === keccak256(key.pk))
+    async reconcile(key: Key, onchain: Hex) {
+      if (onchain === key.pk)
         return { key, securing: (await read()).wallet.securing }
       return exclusive(async () => {
         const r = await read()
         if (r.wallet.address !== key.account) throw Error("Wallet changed.")
-        if (keyHash === keccak256(r.key.pk))
+        if (onchain === r.key.pk)
           return { key: r.key, securing: r.wallet.securing }
         const next = await nextOf(r)
-        if (keyHash === keccak256(next.pk)) {
+        if (onchain === next.pk) {
           await vault.keyStore.save(
             encodeWallet({ ...r.wallet, index: next.index, securing: false })
           )

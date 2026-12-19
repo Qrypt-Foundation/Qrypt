@@ -8,7 +8,6 @@ import {
   getAddress,
   keccak256,
   pad,
-  parseAbi,
   slice,
   toHex,
   type Address,
@@ -16,12 +15,14 @@ import {
 } from "viem"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import { checkNetwork } from "../../../../packages/protocol/src/profiles"
-import { LEANSPHINCS_VERIFIER } from "../../../../packages/protocol/src/hegota-account"
 import {
-  RUNTIME_V2,
-  SELECTOR,
   ERC1271_MAGIC,
-} from "../../../../packages/protocol/src/hegota-account/v2"
+  LEANSPHINCS_VERIFIER,
+  RUNTIME_V3,
+  SIGNER_CALLDATA,
+  decodeSigner,
+  isValidSignatureCalldata,
+} from "../../../../packages/protocol/src/hegota-account"
 import { read } from "./rpc"
 import { ETH_LOGGER, amount, token, tokens } from "./assets"
 import type { Left } from "../wallet/intents"
@@ -79,15 +80,20 @@ export function holdings(address: Address, tag: Hex) {
   )
 }
 
-/** The v2 account's current signer, `signer() returns (address verifier, bytes32 keyHash)`. */
+export const isAccountCode = (code: Hex) =>
+  code.toLowerCase() === RUNTIME_V3.toLowerCase()
+
+/** The v3 account's current key: the raw 40-byte key `signer()` returns, which must be a leanSPHINCS key. */
 export async function signerOf(address: Address, tag: Hex) {
-  const out = await call(address, SELECTOR.signer, tag)
-  if (!/^0x[0-9a-f]{128}$/i.test(out))
+  let current
+  try {
+    current = decodeSigner(await call(address, SIGNER_CALLDATA, tag))
+  } catch {
     throw Error("Could not read the account's signing key.")
-  const verifier = getAddress(slice(out, 12, 32))
-  if (verifier.toLowerCase() !== LEANSPHINCS_VERIFIER)
+  }
+  if (current.verifier !== LEANSPHINCS_VERIFIER)
     throw Error("This account no longer uses a leanSPHINCS key.")
-  return slice(out, 32, 64).toLowerCase() as Hex
+  return current.key
 }
 
 export async function isApproved(
@@ -95,17 +101,11 @@ export async function isApproved(
   digest: Hex,
   tag: Hex | "latest" = "latest"
 ) {
-  const data = encodeFunctionData({
-    abi: parseAbi([
-      "function isValidSignature(bytes32,bytes) view returns (bytes4)",
-    ]),
-    functionName: "isValidSignature",
-    args: [digest, "0x"],
-  })
-  return (await call(address, data, tag)).slice(0, 10) === ERC1271_MAGIC
+  const out = await call(address, isValidSignatureCalldata(digest), tag)
+  return out.slice(0, 10) === ERC1271_MAGIC
 }
 
-/** One v2 account at one block. A deployed account must run the v2 runtime. */
+/** One v3 account at one block. Onboarding deploys it; a deployed account must run exactly the v3 runtime. */
 export async function accountState(address: Address, tip: Block) {
   const tag = tip.number
   const [code, funds, nonce, assets] = await Promise.all([
@@ -114,43 +114,20 @@ export async function accountState(address: Address, tip: Block) {
     read<Hex>("eth_getTransactionCount", address, tag),
     holdings(address, tag),
   ])
-  const active = code === RUNTIME_V2
+  const active = isAccountCode(code)
   if (code !== "0x" && !active)
     throw Error("Unexpected code at this account. Signing disabled.")
   return {
     active,
     nonce: BigInt(nonce),
     funds: BigInt(funds),
-    keyHash: active ? await signerOf(address, tag) : null,
+    signer: active ? await signerOf(address, tag) : null,
     holdings: assets,
     base: BigInt(tip.baseFeePerGas),
     block: Number(tag),
   }
 }
 export type AccountState = Awaited<ReturnType<typeof accountState>>
-
-/** A v1 account (the first Hegotá release): ETH only, its key inlined in the code. */
-export async function legacyState(address: Address, runtime: Hex, tip: Block) {
-  const tag = tip.number
-  const [code, funds, nonce] = await Promise.all([
-    read<Hex>("eth_getCode", address, tag),
-    read<Hex>("eth_getBalance", address, tag),
-    read<Hex>("eth_getTransactionCount", address, tag),
-  ])
-  const active = code !== "0x"
-  if (
-    (active && code.toLowerCase() !== runtime.toLowerCase()) ||
-    active !== BigInt(nonce) > 0n
-  )
-    throw Error("Unexpected code or nonce at your earlier account.")
-  return {
-    active,
-    nonce: BigInt(nonce),
-    funds: BigInt(funds),
-    base: BigInt(tip.baseFeePerGas),
-    block: Number(tag),
-  }
-}
 
 /** viem reads (swap quotes) through the same relay as everything else. */
 export const client = createPublicClient({
@@ -229,16 +206,21 @@ export async function recentTransfers(address: Address, head: number) {
     .slice(0, 50)
 }
 
+/** execution-apis #907. Clients that predate it report only `status`. */
+export type FrameOutcome = "succeeded" | "rolledBack" | "failed" | "skipped"
 export type Receipt = {
   transactionHash: Hex
   blockHash: Hex
   blockNumber: Hex
   status: Hex
   payer?: Address
-  frameReceipts?: { status: Hex }[]
+  frameReceipts?: { status: Hex; outcome?: FrameOutcome }[]
   gasUsed: Hex
   effectiveGasPrice?: Hex
 }
+/** A frame took effect: its `outcome` when the node reports one, else its status. */
+export const frameSucceeded = (f: { status: Hex; outcome?: FrameOutcome }) =>
+  f.outcome ? f.outcome === "succeeded" : Number(f.status) === 1
 export const receipt = (hash: Hex) =>
   read<Receipt | null>("eth_getTransactionReceipt", hash)
 

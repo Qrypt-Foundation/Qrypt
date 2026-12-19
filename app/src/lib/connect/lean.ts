@@ -27,7 +27,7 @@ export function feeText(review: Pick<Review, "sponsorFee" | "maximumFee">) {
   return review.sponsorFee !== undefined
     ? "Network fee " +
         formatUnits(review.sponsorFee, 6) +
-        " test USDC, repaid to Qrypt's gas sponsor because this account cannot pay gas in test ETH. It is charged even if the rest fails."
+        " test USDC, repaid to Qrypt's gas sponsor. It is charged even if the rest fails."
     : "Maximum network fee " + formatEther(review.maximumFee) + " test ETH"
 }
 
@@ -107,7 +107,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
   if (tx.data && tx.input && tx.input !== tx.data) throw Error("Ambiguous calldata.")
   const data = tx.data ?? tx.input ?? "0x"
   const value = BigInt(tx.value ?? 0)
-  // The driver pays the fee in test ETH when the account can, and through the sponsor in test USDC when it cannot.
+  // The driver has the sponsor pay the fee, repaid in test USDC, and falls back to test ETH when the USDC runs short.
   const prepare = () => {
     if (data === "0x") return view.payment(tx.to as `0x${string}`, value)
     if (!isHex(data) || value !== 0n) throw Error("Only ETH payments and supported token calls are enabled.")
@@ -125,7 +125,6 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
   const text = [
     intent.kind === "mint" ? "Mint test tokens to this account" : "Send to " + intent.to,
     formatUnits(intent.value, intent.token?.decimals ?? 18) + " " + (intent.token ? (intent.token.symbol === "USDC" ? "test USDC" : intent.token.symbol) : "test ETH"),
-    review.activates ? "Includes setting up this account." : "",
     feeText(review),
   ]
     .filter(Boolean)

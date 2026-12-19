@@ -4,8 +4,13 @@ import type { VaultApi } from "@/lib/vault/core"
 // Presentation gets a bound approval operation. Raw seeds, transaction encodings,
 // nonce rules and signing digests stay behind the driver.
 export type Account = { address: Address; keyId: Hex }
-import type { Approval, Currency, Left, Payment, Swap, Mint, Move, Sweep } from "./intents"
-type Intent = Mint | Payment | Swap | Approval | Move | Sweep | { kind: "rotate" }
+import type { Approval, Currency, Left, Payment, Swap, Mint, Sweep } from "./intents"
+type Intent = Mint | Payment | Swap | Approval | Sweep | { kind: "rotate" }
+/**
+ * Who pays the network fee: the account in test ETH (`self`), the sponsor's pay frame (`sponsor`), or the account with
+ * test ETH the gas station tops up (`station`). The last two repay the sponsor in test USDC.
+ */
+export type FeePayer = "self" | "sponsor" | "station"
 export type Activity = {
   hash: Hex
   kind: Intent["kind"]
@@ -14,16 +19,21 @@ export type Activity = {
   block?: number
   fee?: string
   to?: Address
+  /** How the fee was paid. Missing on entries written before account v3. */
+  via?: FeePayer
 }
 /** `sponsorFee` set: the sponsor pays the gas and the account repays it in test USDC, even if the rest fails. */
-export type Review = { intent: Intent; activates: boolean; maximumFee: bigint; sponsorFee?: bigint; approve(): Promise<Hex> }
+export type Review = { intent: Intent; maximumFee: bigint; sponsorFee?: bigint; payer?: FeePayer; approve(): Promise<Hex> }
 /** A signature from the account's current key for Qrypt's own APIs. No transaction. */
 export type Auth = { pk: Hex; signature: Hex }
 /** A new recovery phrase, already stored in `slot`, and the sweep that moves the current account's assets to it. */
 export type Replacement = { slot: number; account: Address; review: Review; left: Left[] }
 export type View = {
   account: Account
+  /** `active`: the account is deployed, which onboarding does. Nothing can be sent before. */
   state: { active: boolean; funds: bigint; block: number }
+  /** Set until the account is deployed: whether onboarding is running, and why it last failed. */
+  setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   attempt: Activity | null
   history: Activity[]
   transfers(): Promise<{ id: string; hash: Hex; block: number; other: Address; outgoing: boolean; label: string }[]>
@@ -48,12 +58,7 @@ export type View = {
   signMessage(digest: Hex): Promise<Hex>
   /** Signs EIP-191 `message` with the current key, without a transaction. */
   authorize(message: string): Promise<Auth>
-  /**
-   * Set while the key's first-release (v1) account still holds test ETH. The view is then that account: ETH payments
-   * only, and `move()` sends everything but the fee to `upgraded`.
-   */
-  legacy?: { upgraded: Address; move(): Review }
-  payment(to: Address, value: bigint, token?: Address, sponsored?: boolean): Review
+  payment(to: Address, value: bigint, token?: Address): Review
   checkProof(): Promise<void>
 }
 type Protection = Parameters<VaultApi["create"]>[0]

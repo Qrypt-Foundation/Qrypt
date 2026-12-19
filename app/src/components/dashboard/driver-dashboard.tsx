@@ -138,20 +138,18 @@ export function DriverDashboard({
                   Account {accounts.current}
                   <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
                 </span>
-                {view.legacy ? (
-                  <Badge variant="outline">earlier</Badge>
-                ) : view.state.active ? (
+                {view.state.active ? (
                   <Badge variant="success">
                     <ShieldCheckIcon data-icon="inline-start" />
                     active
                   </Badge>
                 ) : (
-                  <Badge variant="outline">not activated</Badge>
+                  <Badge variant="outline">setting up</Badge>
                 )}
               </span>
               <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
               <span className="text-sm tabular-nums">
-                {view.legacy || !lead
+                {!lead
                   ? `${units(view.state.funds, 18)} ETH`
                   : lead.balance !== null
                     ? `${units(lead.balance, lead.decimals)} ${lead.symbol}`
@@ -162,9 +160,9 @@ export function DriverDashboard({
         />
 
         <nav aria-label="Wallet" className="flex flex-col gap-1">
-          <NavList busy={busy} items={WALLET_NAV.filter((s) => !view.legacy || s.id !== "swap")} section={section} go={go} />
+          <NavList busy={busy} items={WALLET_NAV} section={section} go={go} />
           <Separator className="my-2" />
-          <NavList busy={busy} items={KEY_NAV.filter((s) => !view.legacy || s.id !== "rotate")} section={section} go={go} />
+          <NavList busy={busy} items={KEY_NAV} section={section} go={go} />
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">
