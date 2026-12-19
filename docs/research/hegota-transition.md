@@ -35,7 +35,7 @@ The first Hegotá release covered only self-paid test ETH. The [full port](#full
 - `pnpm test:hegota:wallet` builds both browser surfaces and exercises local test keys with intercepted RPC responses. `pnpm test:inspect` also makes read-only public requests.
 - `pnpm exec tsx scripts/hegota-canary.ts` prepares disposable local test keys and reports the address and funding requirement. Its private files under the ignored `.qpay/hegota-0-canary-v1` directory are unencrypted and for test use only. Only the explicit `--first-payment` flag attempts one self-paid activation and transfer of 0.000001 test ETH to a second disposable address. `--repeat` sends one more transfer from the deployed account. Running without a flag checks both receipts. Never fund a fixture key.
 - `pnpm test:hegota:client` also runs the 19 account v2 cases. `pnpm check:api` runs the sponsor, onboarding, relay, recovery and push handlers in-process against the live devnet. The browser suites in the [runbook](../runbook.md#run-the-checks) drive the real UI against it.
-- `pnpm exec tsx spikes/hegota-live/p6-v2-shapes.ts` sends every account v2 shape from a fresh key. It spends test ETH from the devnet keys under `.qpay/`.
+- [`p6-v2-shapes.ts`](https://github.com/yashj09/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p6-v2-shapes.ts) sent every account v2 shape from a fresh key on devnet-0. On devnet-1, `pnpm exec tsx spikes/hegota-live/p8-v3-shapes.ts` sends every account v3 shape. It spends test ETH from the devnet keys under `.qpay/`.
 - `pnpm test:daisugi:archive` checks the [historical evidence](daisugi-archive/README.md) without a node. The archive preserves selected public observations. Its state reads lack Merkle proofs.
 
 ## Full port
@@ -80,7 +80,7 @@ Recovery and push requests are signed by the account's key over an EIP-191 messa
 
 ### Limits found on the live mempool
 
-The mempool caps the PROOF and VERIFY execution budgets at 100,000 gas. A prefix of 99,300 was admitted in block 3215 and 101,300 was refused ([`p5-prefix-cap.ts`](../../spikes/hegota-live/p5-prefix-cap.ts)). A Falcon-512 proof checked by a contract verifier costs about 295,000 gas, so it cannot fit. The mempool refused it ([`p4-falcon-proof.ts`](../../spikes/hegota-live/p4-falcon-proof.ts)). The Falcon profile therefore stays a Daisugi archive. Hegotá does emit EIP-7708 logs for ETH transfers, from `0xff…fe`, so activity and push notifications cover ETH too.
+The mempool caps the PROOF and VERIFY execution budgets at 100,000 gas. A prefix of 99,300 was admitted in block 3215 and 101,300 was refused ([`p5-prefix-cap.ts`](https://github.com/yashj09/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p5-prefix-cap.ts)). A Falcon-512 proof checked by a contract verifier costs about 295,000 gas, so it cannot fit. The mempool refused it ([`p4-falcon-proof.ts`](https://github.com/yashj09/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p4-falcon-proof.ts)). The Falcon profile therefore stays a Daisugi archive. Hegotá does emit EIP-7708 logs for ETH transfers, from `0xff…fe`, so activity and push notifications cover ETH too.
 
 ### Open risks
 

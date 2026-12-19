@@ -139,7 +139,7 @@ Addresses are in [`deployments/current.json`](../deployments/current.json), a co
 
 ## Why the Falcon profile stays on Daisugi
 
-A Falcon-512 proof checked by a contract verifier costs about 295,000 gas. That is nearly three times the 100,000 cap, and the live mempool refused it ([probe](../spikes/hegota-live/p4-falcon-proof.ts)). Hegotá devnet-0 has no native Falcon verifier. The Falcon profile is therefore a Daisugi archive.
+A Falcon-512 proof checked by a contract verifier costs about 295,000 gas. That is nearly three times the 100,000 cap, and the live mempool refused it ([probe](https://github.com/yashj09/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p4-falcon-proof.ts)). Hegotá devnet-0 has no native Falcon verifier. The Falcon profile is therefore a Daisugi archive.
 
 ## Trust and limits
 
