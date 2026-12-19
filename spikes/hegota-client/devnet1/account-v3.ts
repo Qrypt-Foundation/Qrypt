@@ -206,3 +206,6 @@ const out = join(here, "evidence", "account-v3-report.json");
 writeFileSync(out, JSON.stringify({ runtime: RUNTIME_V3, runtimeKeccak: keccak256(RUNTIME_V3), keys: pks, address, artifacts, gas, verdicts, reference: report }, null, 2) + "\n");
 console.log(JSON.stringify({ ok: true, cases: Object.keys(verdicts).length, gas }, null, 2));
 console.log(`wrote ${out}`);
+console.log(
+  "note: the reference client is EELS #4209 plus Qrypt's eels.patch. The patch, not upstream code, makes a 40-byte zero message in a HASCLAIM claim stand for the signing hash, as the EIP-8141 master text reads; a pass here checks v3 against that reading.",
+);

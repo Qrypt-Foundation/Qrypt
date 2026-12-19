@@ -21,7 +21,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { LeanSphincs } from "../../../packages/lean/hegota/protocol.ts";
-import { encodeHegota, fillSecpProof, hegotaHashes, intrinsicGas, maxGas, sigHash, type HegotaTx } from "../../../packages/protocol/src/hegota.ts";
+import { FLOOR_GAS_PER_BYTE, encodeHegota, feeGas, fillSecpProof, hegotaHashes, intrinsicGas, maxGas, sigHash, type HegotaTx } from "../../../packages/protocol/src/hegota.ts";
 import { signHegota } from "../../../packages/protocol/src/hegota-sign.ts";
 import { checkSponsoredV3 } from "../../../packages/protocol/src/hegota-account/sponsor.ts";
 import {
@@ -57,7 +57,8 @@ const ETH = 10n ** 18n;
 const USDC = 10n ** 6n;
 /**
  * The wallet's price (0.05 gwei) over the harness block's base fee of 7. The harness does not apply EIPs #12973 (48 gas
- * per proof byte in the floor) as `maxGas` does, so its `max_gas` is higher; the price leaves room for both.
+ * per proof byte in the floor) as `maxGas` does, so its `max_gas` is higher. `feeGas`, what `buildV3` escrows, prices
+ * proof bytes at 64 until #12973 is live, so it must equal the harness's `max_gas`.
  */
 const FEES = { maxFeePerGas: 50_000_000n, priorityFeePerGas: 1n };
 const RATE = 3_000n * USDC;
@@ -176,6 +177,7 @@ interface Shape {
   payer?: Hex;
   gasUsed?: number;
   tsMaxGas: string;
+  tsFeeGas?: string;
   referenceMaxGas?: number;
   maxFee: string;
   prefixExecution: string;
@@ -190,6 +192,10 @@ async function run(name: string, why: string, tx: HegotaTx, signers: LeanSphincs
   assert.equal(out.rawIsCanonical, true, `${name}: canonical encoding`);
   assert.equal(out.sigHash40, hegotaHashes(signed).sigHash40, `${name}: the reference signing hash equals sigHash40`);
   assert.equal(BigInt(out.intrinsicExecution!), intrinsicGas(signed).execution, `${name}: intrinsic execution gas`);
+  if (out.maxGas !== undefined) {
+    assert.equal(BigInt(out.maxGas), maxGas(signed, FLOOR_GAS_PER_BYTE), `${name}: max_gas without #12973`);
+    assert.ok(feeGas(signed) >= BigInt(out.maxGas), `${name}: the escrow covers the network without #12973`);
+  }
   shapes.push({
     name,
     why,
@@ -197,6 +203,7 @@ async function run(name: string, why: string, tx: HegotaTx, signers: LeanSphincs
     payer: out.payer,
     gasUsed: out.gasUsed,
     tsMaxGas: maxGas(signed).toString(),
+    tsFeeGas: feeGas(signed).toString(),
     referenceMaxGas: out.maxGas,
     maxFee: signed.maxFee.toString(),
     prefixExecution: prefixExecution(signed).toString(),
@@ -326,3 +333,6 @@ const out = join(here, "evidence", "tx-v3-report.json");
 writeFileSync(out, JSON.stringify({ account, newAccount, sponsor: sponsor.address, fees: FEES.maxFeePerGas.toString(), baseFee: 7, shapes }, null, 2) + "\n");
 for (const s of shapes) console.log(`${s.name.padEnd(26)} statuses ${JSON.stringify(s.statuses ?? "rejected").padEnd(18)} gasUsed ${String(s.gasUsed ?? "-").padStart(9)} maxGas ts ${s.tsMaxGas.padStart(9)} ref ${String(s.referenceMaxGas ?? "-").padStart(9)} prefix ${s.prefixExecution}`);
 console.log(`ok: ${shapes.length} TypeScript-built shapes; wrote ${out}`);
+console.log(
+  "note: the reference client is EELS #4209 plus Qrypt's eels.patch. The patch, not upstream code, makes a 40-byte zero message in a HASCLAIM claim stand for the signing hash, as the EIP-8141 master text reads; a pass here checks v3 against that reading.",
+);

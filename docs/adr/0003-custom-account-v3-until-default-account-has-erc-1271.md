@@ -4,7 +4,7 @@ EIP-8141 master already breaks account v2, so Qrypt needs a new account for devn
 
 ## Considered options
 
-- **The default account without ERC-1271.** It gives rotation, batching and sponsorship for free. Rejected for now. Dapp signing would stop, and safe transfers of ERC-721 and ERC-1155 tokens to the account would revert. ACDE #251 said 1271 is wanted ("That feels like a pretty critical, feature to support"), so this may change soon.
+- **The default account without ERC-1271.** It gives rotation, batching and sponsorship for free. Rejected for now, because dapp signing would stop: a dapp checks a Qrypt signature through `isValidSignature`, which v3 answers from hashes the account approved onchain (`approveHash`). ACDE #251 said 1271 is wanted ("That feels like a pretty critical, feature to support"), so this may change soon. Safe transfers of ERC-721 and ERC-1155 tokens are not a reason: v3 answers only `isValidSignature` and `signer()` to other callers, so `onERC721Received` and `onERC1155Received` revert on v3 as they would on the default account. Neither account can receive those tokens through a safe transfer.
 - **The canonical lean-account draft** ([`85918e08`](https://github.com/kassandraoftroy/lean-account/tree/85918e08f40b8a62559ad7afdb301c110060f212)). It has 40-byte keys and ERC-1271. Rejected for now. Its default profile requires an ECDSA key next to the leanSPHINCS key, its first use needs a deploy frame that Besu's devnet-1 pool does not admit, and it is marked "EXPERIMENTAL" and "NOT SECURE" with no release date.
 
 ## Consequences

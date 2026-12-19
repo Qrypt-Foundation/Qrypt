@@ -12,7 +12,7 @@ import {
   type ProofFrame,
 } from "../hegota.js";
 import { verifyHegota } from "../hegota-sign.js";
-import { MAX_VERIFY_GAS, erc20TransferData, prefixExecution, repayUsdc, type SponsorTerms } from "./tx-v3.js";
+import { MAX_VERIFY_GAS, REPAY_GAS, erc20TransferData, prefixExecution, repayUsdc, type SponsorTerms } from "./tx-v3.js";
 import { RUNTIME_V3, decodeSigner } from "./v3.js";
 
 export { repayUsdc, type SponsorTerms } from "./tx-v3.js";
@@ -35,6 +35,14 @@ export interface Sponsorable {
   /** What the sponsor signs with secp256k1, no prefix: `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. */
   digest: Hex;
 }
+
+/**
+ * The most one sponsored transaction may escrow, and the highest tip per gas: the sponsor's own ETH is on the line.
+ * 0.0002 ETH is about 4,000,000 gas at the wallet's price (`TIP_WEI`), four times a rotation or a sweep. Keeping it near
+ * real fees keeps one account's share of the daily cap from going in a few co-signatures that are never sent.
+ */
+export const SPONSOR_MAX_FEE_WEI = 2n * 10n ** 14n;
+export const SPONSOR_MAX_TIP_WEI = 10n ** 9n;
 
 /** Lean keys a sponsored transaction may prove besides the account's: one, a rotation's new key. */
 const MAX_EXTRA_PROOFS = 1;
@@ -101,6 +109,10 @@ export function checkSponsoredV3(tx: HegotaTx, p: SponsorPolicyV3): Sponsorable 
   }
   if (repay.data.toLowerCase() !== erc20TransferData(p.sponsor, amount)) throw Error("the first call must repay USDC to the sponsor");
   if (amount < repayUsdc(tx.maxFee, p.usdcPerEth)) throw Error("repay below the maximum fee");
+  // A repay that runs out of gas halts alone: a failed SENDER frame does not void the transaction, so the calls would
+  // still run on the sponsor's ETH. The first call cannot be undone by a later one: it sits outside any batch, and the
+  // pay frame before it carries no batch flag.
+  if (repay.execution < REPAY_GAS.execution || repay.state < REPAY_GAS.state) throw Error("the repay frame has less gas than a USDC transfer needs");
 
   if (!calls.length) throw Error("nothing to sponsor");
   for (const c of calls) {

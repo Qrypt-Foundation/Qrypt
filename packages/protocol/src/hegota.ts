@@ -1,6 +1,7 @@
-// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932, #12973 and #12974.
+// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932 and #12973, with #12974 behind a switch.
 // Offline only. No signer, RPC or admission policy.
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
+import { LEANSPHINCS_VERIFIER } from "../../lean/hegota/protocol.js";
 import { shake256 } from "../../lean/hegota/shake.js";
 import { hegotaFixture } from "./profiles.js";
 
@@ -25,7 +26,7 @@ export interface HegotaTx {
 }
 
 export const SECP256K1_VERIFIER: Address = "0x00000000000000000000000000000000000081a1";
-export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
+export { LEANSPHINCS_VERIFIER };
 export const SECP_CLAIM_PREFIX: Hex = "0x2020";
 export const LEAN_CLAIM_PREFIX: Hex = toHex(new Uint8Array([hegotaFixture.publicKeyBytes, hegotaFixture.messageBytes]));
 
@@ -37,10 +38,21 @@ export const FRAME_TX_INTRINSIC_COST = 9_000n;
 export const FRAME_TX_PER_FRAME_COST = 475n;
 export const TX_VALUE_COST = 6_000n;
 export const FLOOR_GAS_PER_BYTE = 64n;
-/** EIPs #12973 (open): proof bytes for the two protocol verifiers. Set to FLOOR_GAS_PER_BYTE if it does not land. */
+/**
+ * EIPs #12973 (open): proof bytes for the two protocol verifiers. `maxGas` reads the spec with it. If #12973 is dropped,
+ * set this to FLOOR_GAS_PER_BYTE.
+ */
 export const SIGNATURE_FLOOR_GAS_PER_BYTE = 48n;
-/** EIPs #12974 (open): JSON-RPC names a transaction by its 32-byte signature hash. Set false to use the full hash. */
-export const TX_HASH_IS_SIG_HASH: boolean = true;
+/**
+ * Whether the network runs #12973's lower proof floor. Off, `feeGas` (what the builders escrow) prices proof bytes at the
+ * full 64 per byte, which covers the network either way. Set true once devnet-1 is seen charging the 48 floor.
+ */
+export const PROOF_FLOOR_12973_LIVE: boolean = false;
+/**
+ * EIPs #12974 (open): JSON-RPC would name a transaction by its 32-byte signature hash. Off: reth hegota-devnet-1 at
+ * 8e77317 names it by `keccak256(raw)` and returns null for `eth_getTransactionByHash(sigHash)`. Set true if #12974 lands.
+ */
+export const TX_HASH_IS_SIG_HASH: boolean = false;
 
 type Item = Hex | Item[];
 function requireField(ok: boolean, field: string): asserts ok {
@@ -242,8 +254,8 @@ function tokens(data: Hex) {
   return n;
 }
 
-/** `calculate_frame_transaction_intrinsic_cost`, with the proof floor of EIPs #12973. */
-export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint } {
+/** `calculate_frame_transaction_intrinsic_cost`, with the proof floor of EIPs #12973 unless `proofFloor` says otherwise. */
+export function intrinsicGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_BYTE): { execution: bigint; floor: bigint } {
   let execution = FRAME_TX_INTRINSIC_COST + FRAME_TX_PER_FRAME_COST * BigInt(tx.frames.length);
   let floor = FRAME_TX_INTRINSIC_COST;
   for (const f of tx.frames) {
@@ -253,7 +265,7 @@ export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint }
       const proofBytes = BigInt(size(proof));
       execution += 4n * (tokens(claim) + 4n * proofBytes);
       const signature = same(f.target, SECP256K1_VERIFIER) || same(f.target, LEANSPHINCS_VERIFIER) ? proofBytes : 0n;
-      floor += FLOOR_GAS_PER_BYTE * (frameBytes - signature) + SIGNATURE_FLOOR_GAS_PER_BYTE * signature;
+      floor += FLOOR_GAS_PER_BYTE * (frameBytes - signature) + proofFloor * signature;
     } else {
       execution += 4n * tokens(f.data);
       floor += FLOOR_GAS_PER_BYTE * frameBytes;
@@ -264,12 +276,15 @@ export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint }
 }
 
 /** `validate_frame_transaction(tx).max_gas`: the gas the max fee must cover at the base fee. */
-export function maxGas(tx: HegotaTx): bigint {
-  const { execution, floor } = intrinsicGas(tx);
+export function maxGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_BYTE): bigint {
+  const { execution, floor } = intrinsicGas(tx, proofFloor);
   const budget = tx.frames.reduce((s, f) => s + f.execution + f.state, 0n);
   const state = tx.frames.reduce((s, f) => s + f.state, 0n);
   return execution + budget > floor + state ? execution + budget : floor + state;
 }
+
+/** The gas a builder escrows (`maxFee = maxFeePerGas x feeGas(tx)`): `maxGas`, with the 64 floor until PROOF_FLOOR_12973_LIVE. */
+export const feeGas = (tx: HegotaTx): bigint => maxGas(tx, PROOF_FLOOR_12973_LIVE ? SIGNATURE_FLOOR_GAS_PER_BYTE : FLOOR_GAS_PER_BYTE);
 
 /**
  * A leanSPHINCS PROOF frame. With no `message`, the 40 zero bytes on the wire stand for the 40-byte signature hash,

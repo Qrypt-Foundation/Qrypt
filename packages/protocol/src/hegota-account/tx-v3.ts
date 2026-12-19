@@ -5,8 +5,8 @@ import { encodeFunctionData, erc20Abi, isAddress, isHex, size, toHex, type Addre
 import {
   LEANSPHINCS_PROOF_GAS,
   SECP256K1_PROOF_GAS,
+  feeGas,
   leanProofFrame,
-  maxGas,
   secpProofFrame,
   type HegotaTx,
   type ProofFrame,
@@ -16,8 +16,15 @@ import { KEY_BYTES, approveHashCalldata, rotateCalldata } from "./v3.js";
 
 /** EIP-8141 mempool rule 6: the validation prefix's `limits.execution`, proofs included, may not exceed this. */
 export const MAX_VERIFY_GAS = 100_000n;
-const STORAGE_SET = 97_920n;
+/** State gas for one fresh storage slot. */
+export const STORAGE_SET_GAS = 97_920n;
+const STORAGE_SET = STORAGE_SET_GAS;
 const NEW_ACCOUNT = 183_600n;
+/**
+ * The tip per gas Qrypt pays, the wallet and the API's own EIP-1559 transactions alike. The devnet's base fee is a few wei,
+ * so `2 x base fee + TIP_WEI` is nearly all of the price: 0.05 gwei.
+ */
+export const TIP_WEI = 50_000_000n;
 
 /**
  * Frame budgets. Measured in the reference client (spikes/hegota-client/devnet1) with headroom; unused VERIFY and
@@ -84,7 +91,7 @@ export interface BuildV3Params {
   calls: CallV3[];
   /** All calls succeed or none take effect (ATOMIC_BATCH on all but the last). A repay stays outside the batch. */
   atomic?: boolean;
-  /** `maxFee = maxFeePerGas x maxGas(tx)`. The tip defaults to `maxFeePerGas`. */
+  /** `maxFee = maxFeePerGas x feeGas(tx)` (`maxGas` with the 64 floor until #12973 is live). The tip defaults to `maxFeePerGas`. */
   fees: { maxFeePerGas: bigint; priorityFeePerGas?: bigint };
   payment: PaymentV3;
   /** More 40-byte keys that sign the transaction, such as a rotation's new key. */
@@ -115,6 +122,21 @@ export const repayUsdc = (maxFee: bigint, usdcPerEth: bigint) => (maxFee * usdcP
 
 export const erc20TransferData = (to: Address, amount: bigint): Hex =>
   encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [lower(to), amount] });
+
+/**
+ * The repay: a SENDER frame `usdc.transfer(sponsor, amount)` with no flags, first after the prefix. Its budgets are the
+ * ones the sponsor policy requires at least, so a repay starved of gas (it would halt, and the calls after it still run)
+ * is never co-signed.
+ */
+export const REPAY_GAS = { execution: GAS_V3.erc20, state: GAS_V3.erc20State } as const;
+export const repayFrameV3 = (terms: Pick<SponsorTerms, "sponsor" | "usdc">, amount: bigint): ProofFrame => ({
+  mode: 2,
+  flags: 0,
+  target: lower(terms.usdc),
+  ...REPAY_GAS,
+  value: 0n,
+  data: erc20TransferData(terms.sponsor, amount),
+});
 
 export const paymentCall = (to: Address, value: bigint): CallV3 => ({ to: lower(to), value, data: "0x", execution: GAS_V3.send, state: GAS_V3.sendState });
 
@@ -157,7 +179,10 @@ export interface SweepAssets {
   tokens: { token: Address; amount: bigint }[];
 }
 
-/** Replace recovery phrase: every token, then the ETH, to `to`. Build with `atomic: true`. Zero amounts are skipped. */
+/**
+ * Replace recovery phrase: every token, then the ETH, to `to`. Build with `atomic: true`. Zero amounts are skipped. List
+ * each token once: two transfers of one whole balance make the second revert and the batch with it (`buildSweepV3` merges).
+ */
 export function sweepCalls(to: Address, assets: SweepAssets): CallV3[] {
   const dest = address(to, "destination");
   const calls = [
@@ -186,10 +211,7 @@ function frames(p: BuildV3Params, account: Address, repay: bigint): ProofFrame[]
     pay.kind === "sponsor"
       ? [...proofs, secpProofFrame(lower(pay.sponsor)), verifyFrame(2, null, GAS_V3.verify), verifyFrame(1, lower(pay.sponsor), GAS_V3.pay)]
       : [...proofs, verifyFrame(3, null, GAS_V3.verify)];
-  const repayFrame: ProofFrame[] =
-    pay.kind === "self"
-      ? []
-      : [{ mode: 2, flags: 0, target: lower(pay.usdc), execution: GAS_V3.erc20, state: GAS_V3.erc20State, value: 0n, data: erc20TransferData(pay.sponsor, repay) }];
+  const repayFrame: ProofFrame[] = pay.kind === "self" ? [] : [repayFrameV3(pay, repay)];
   const calls = p.calls.map((c, i): ProofFrame => {
     const plain = c.data === "0x";
     return {
@@ -251,7 +273,7 @@ function build(p: BuildV3Params, leastRepay: bigint): BuiltV3 {
     };
     if (tx.frames.length > 64) throw Error("Too many calls for one transaction.");
     if (prefixExecution(tx) > MAX_VERIFY_GAS) throw Error("Too many proofs for the public mempool.");
-    tx.maxFee = maxFeePerGas * maxGas(tx);
+    tx.maxFee = maxFeePerGas * feeGas(tx);
     return tx;
   };
   if (p.payment.kind === "self") return { tx: make(0n), repay: 0n };
@@ -277,23 +299,39 @@ export interface SweepV3 extends BuiltV3 {
   moved: SweepAssets;
 }
 
+/** One entry per token (addresses compared case-insensitively), amounts summed, zero amounts dropped. */
+function mergeTokens(tokens: SweepAssets["tokens"]): SweepAssets["tokens"] {
+  const merged = new Map<string, { token: Address; amount: bigint }>();
+  for (const t of tokens) {
+    if (t.amount < 0n) throw Error("Expected token amounts of zero or more.");
+    const token = address(t.token, "token");
+    merged.set(token, { token, amount: (merged.get(token)?.amount ?? 0n) + t.amount });
+  }
+  return [...merged.values()].filter((t) => t.amount > 0n);
+}
+
 /**
  * Replace recovery phrase: move `held` (ETH and every token, USDC included) from the account to `to` in one atomic
- * batch. The repay comes out of the USDC and, unless the sponsor pays, the fee out of the ETH, so the account ends
- * empty of these assets. Throws when they cannot cover the fee.
+ * batch. The repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. The account ends
+ * with none of these tokens. When the account pays (`self`, `station`) it keeps the part of the maximum fee that the
+ * transaction does not use, refunded in ETH. Throws when the assets cannot cover the fee, or when nothing would be left to
+ * move after it.
  */
 export function buildSweepV3(p: Omit<BuildV3Params, "calls" | "atomic">, to: Address, held: SweepAssets): SweepV3 {
-  const usdc = p.payment.kind === "self" ? undefined : p.payment.usdc;
+  if (held.eth < 0n) throw Error("Expected an ETH balance of zero or more.");
+  const tokens = mergeTokens(held.tokens);
+  const usdc = p.payment.kind === "self" ? undefined : address(p.payment.usdc, "USDC");
   const sponsored = p.payment.kind === "sponsor";
-  const heldUsdc = usdc ? held.tokens.filter((t) => same(t.token, usdc)).reduce((s, t) => s + t.amount, 0n) : 0n;
+  const heldUsdc = usdc ? (tokens.find((t) => t.token === usdc)?.amount ?? 0n) : 0n;
   let fee = 0n;
   let repay = usdc ? 1n : 0n;
   for (let i = 0; i < 6; i++) {
     const moved: SweepAssets = {
       eth: sponsored ? held.eth : held.eth - fee,
-      tokens: held.tokens.map((t) => (usdc && same(t.token, usdc) ? { ...t, amount: t.amount - repay } : t)),
+      tokens: tokens.map((t) => (t.token === usdc ? { ...t, amount: t.amount - repay } : t)).filter((t) => t.amount > 0n),
     };
     if (moved.eth < 0n || repay > heldUsdc) throw Error("Not enough test ETH or test USDC to cover the network fee.");
+    if (moved.eth === 0n && !moved.tokens.length) throw Error("Nothing would be left to move after the network fee.");
     const built = build({ ...p, calls: sweepCalls(to, moved), atomic: true }, repay || 1n);
     const nextFee = sponsored ? 0n : built.tx.maxFee;
     // The repay only grows, so it settles; the ETH kept back may exceed the final fee by a few wei of escrow.
