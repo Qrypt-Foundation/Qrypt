@@ -16,6 +16,7 @@ import {
   ShieldCheckIcon,
   type LucideIcon,
 } from "lucide-react"
+import { DeveloperPreview } from "@/components/brand/developer-preview"
 import { LogoMark } from "@/components/brand/logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -208,14 +209,17 @@ export function DriverMobile({
                 />
               )}
             </h1>
-            <button
-              type="button"
-              className="w-fit truncate text-left font-mono text-xs text-muted-foreground hover:text-foreground"
-              aria-label="Receive to this account"
-              onClick={receive}
-            >
-              {short(view.account.address, 4)}
-            </button>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <button
+                type="button"
+                className="shrink-0 text-left font-mono text-xs text-muted-foreground hover:text-foreground"
+                aria-label="Receive to this account"
+                onClick={receive}
+              >
+                {short(view.account.address, 3)}
+              </button>
+              <DeveloperPreview className="h-[18px] shrink-0 px-1.5 text-[11px]" />
+            </div>
           </div>
           <Badge variant="outline" className="hidden min-[420px]:inline-flex">
             {driver.network.label}
