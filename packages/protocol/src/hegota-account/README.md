@@ -99,7 +99,7 @@ How each path is authorized:
 | `approveHashCalldata(hash)`, `isValidSignatureCalldata(hash, sig?)`, `SIGNER_CALLDATA` | Calldata |
 | `decodeSigner(returnData)` → `{verifier, key}` | Decodes `signer()`. Throws unless the key is 40 nonzero bytes, so an undeployed account (`0x`) throws. |
 | `RUNTIME_V3`, `RUNTIME_V3_SOURCE`, `INIT_PREFIX_V3`, `ACCOUNT_V3_ABI`, `SELECTOR_V3`, `EVENT_V3`, `ERC1271_MAGIC`, `ERC1271_FAIL`, `approvedSlot(h)`, `assemble` | Code, ABI and helpers |
-| `LEANSPHINCS_VERIFIER`, `CREATE2_DEPLOYER`, `SALT`, `CLAIM_LENGTHS`, `KEY_BYTES`, `MSG_BYTES` | Pinned constants |
+| `LEANSPHINCS_VERIFIER`, `CREATE2_DEPLOYER`, `SALT`, `CLAIM_LENGTHS`, `KEY_BYTES`, `MSG_BYTES` | Pinned constants. The verifier and the sizes are re-exported from `packages/lean/hegota`, the deployer and the salt from [`../create2.ts`](../create2.ts); `pnpm test:profiles` checks that every copy agrees. |
 
 ### Account gas
 

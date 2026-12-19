@@ -1,6 +1,7 @@
 // EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932 and #12973, with #12974 behind a switch.
 // Offline only. No signer, RPC or admission policy.
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
+import { LEANSPHINCS_VERIFIER } from "../../lean/hegota/protocol.js";
 import { shake256 } from "../../lean/hegota/shake.js";
 import { hegotaFixture } from "./profiles.js";
 
@@ -25,7 +26,7 @@ export interface HegotaTx {
 }
 
 export const SECP256K1_VERIFIER: Address = "0x00000000000000000000000000000000000081a1";
-export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
+export { LEANSPHINCS_VERIFIER };
 export const SECP_CLAIM_PREFIX: Hex = "0x2020";
 export const LEAN_CLAIM_PREFIX: Hex = toHex(new Uint8Array([hegotaFixture.publicKeyBytes, hegotaFixture.messageBytes]));
 
