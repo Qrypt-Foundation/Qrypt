@@ -6,6 +6,7 @@ Experimental, and nobody has reviewed it. This folder holds the counterfactual l
 | --- | --- |
 | [`index.ts`](index.ts) | Account v1: 79-byte runtime, immutable key, self-paid ETH only |
 | [`v2.ts`](v2.ts) | [Account v2](#account-v2): key rotation, ERC-1271 approved hashes, gas sponsors and batches |
+| [`v3.ts`](v3.ts) | [Account v3](#account-v3-devnet-1): the devnet-1 runtime, with the raw 40-byte key in storage, rotation and ERC-1271 approved hashes |
 | [`sponsor.ts`](sponsor.ts) | [Sponsorship](#sponsorship): the shared build and check for gas repaid in test USDC |
 | [`server.ts`](server.ts) | [Authorization](#authorization-for-qrypts-apis): off-chain checks for the sponsor, recovery and push APIs |
 
@@ -255,3 +256,116 @@ The API adds the checks that need the chain. See [docs/architecture.md](../../..
 | `serverVerifySignature(...)` | The signature check that `authorizeAccount` uses for v2 accounts. Described under [Account v2](#api-1). |
 
 Recovery and push requests carry `{pk, signature}`, where `signature` signs the EIP-191 digest of the request's message. `app/api/_account-auth.ts` reads the chain, calls `authorizeAccount`, and fails closed with HTTP 502 when a read fails. No transaction is sent. Only the account's current key passes, so a rotation also changes who can write the account's recovery record.
+
+## Account v3 (devnet-1)
+
+Experimental, and nobody has reviewed it. [`v3.ts`](v3.ts) holds the runtime, its initcode and address, and the calldata builders. It targets EIP-8141 master `d2bd6d42` plus EIPs #12932, the 160-bit leanSPHINCS that devnet-1 runs. The reference client runs 20 v3 cases, valid and invalid, in [`account-v3-report.json`](../../../../spikes/hegota-client/evidence/account-v3-report.json). See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#devnet-1-account-v3). The module imports only `viem`. The frame transaction builder is not here yet: it needs the devnet-1 codec in [`../hegota.ts`](../hegota.ts).
+
+v2 is invalid on master. Its VERIFY calls `TXPARAM(0x08)`, which master removed, and an undefined `TXPARAM` halts. Its `HASCLAIM` takes the claim on the stack. On master, code writes the claim `k ‖ m ‖ key ‖ msg` to memory and calls `HASCLAIM(verifier, offset, length)`. A `msg` of exactly 40 zero bytes stands for the 40-byte signing hash. The claim key is the raw public key, not its hash.
+
+What v3 keeps from v2:
+
+- VERIFY approves the scope that its frame's flags allow, so the same code serves self-paid (flags 3) and sponsored (flags 2) transactions.
+- `rotate` and `approveHash` run only when the account calls itself, through its own SENDER frame.
+- `isValidSignature` and `approveHash` work as in v2, with the approved-hash mapping at slot 2.
+- The account accepts plain ETH from any transaction type. A DEFAULT frame that calls the account stops.
+- The address is CREATE2 through `0x4e59…956c` with a zero salt, and the initcode holds the first key, so the address depends only on that key and survives every rotation.
+
+What v3 changes:
+
+- **Storage.** It holds the raw 40-byte key, packed with the verifier into two slots.
+- **Interface.** `rotate(address,bytes)` replaces `rotate(address,bytes32)`. `signer()` returns `(address verifier, bytes key)`.
+- **Deployment.** No deploy frame: any EOA sends `deployCalldataV3(pk)` to the deployer. The devnet-1 public mempool admits no deploy frame.
+- **Keys.** The account accepts only a 40-byte key over the 40-byte signing hash. See [The 40-byte message only](#the-40-byte-message-only).
+
+### Storage
+
+| Slot | Holds |
+|---|---|
+| 0 | `verifier (20) ‖ 0x2828 ‖ key[0:10]` |
+| 1 | `key[10:40] ‖ 0x0000` |
+| `keccak256(h ‖ 2)` | `approved[h]`, 1 once `approveHash(h)` has run |
+
+The two claim length bytes sit in storage between the verifier and the key. VERIFY writes slot 0 to memory 0 and slot 1 to memory 32. The claim `0x2828 ‖ key ‖ zero40` then starts at memory 20, followed by fresh zero memory, and VERIFY calls `HASCLAIM(verifier, 20, 82)` with no byte shuffling. `rotate` builds the same two words in memory and stores them.
+
+The initcode is the 29-byte constructor (`INIT_PREFIX_V3`), then the runtime, then the two storage words of the first key. The constructor copies the words into slots 0 and 1 and returns the runtime.
+
+### The 40-byte message only
+
+The account tests one claim form: a 40-byte key (`k = 40`) over the 40-byte signing hash (`m = 40`). It never tests the 32-byte form. The reasons:
+
+- **The leanSPHINCS verifier accepts nothing else.** Under #12932, `0x81a3` takes only `[40, 40]` claims. A 32-byte form for the account's own key could never be proved.
+- **The 40-byte hash carries the security target.** ACDE #251 chose a 40-byte signing hash because leanSPHINCS is a 160-bit scheme. An account that matched the 32-byte prefix would depend on a shorter hash than its signature. #12932 also says that accepting only 40-byte messages stops a signature over a padded short message from also proving a longer claim.
+- **The only 32-byte protocol verifier is secp256k1.** v2 could rotate to a secp256k1 key. v3 cannot: no `[40, 40]` claim exists under `0x81a1`, so `rotate(0x81a1, …)` always reverts and leaves the key in place. An account that exists to leave ECDSA should not be able to hand itself back to an ECDSA key.
+- **It keeps the code small.** The claim header is a constant stored with the key.
+
+The verifier is still stored and can change. Rotation can move the account to any verifier that proves a 40-byte key over the 40-byte hash: a contract verifier, or a final verifier address if `0x81a3` changes at activation (EIP-8141 calls its verifier addresses "provisional devnet assignments").
+
+### Runtime
+
+The runtime is 332 bytes, and its `keccak256` is `0x3d03…8dae`. `RUNTIME_V3_SOURCE` holds the listing. A two-pass assembler in `v3.ts`, copied from v2 so that v3 does not depend on it, assembles it. The frame-only opcodes (APPROVE, TXPARAM, FRAMEPARAM, HASCLAIM) sit only on paths a frame transaction reaches. The views and plain ETH run anywhere, including `eth_call`.
+
+```
+00: CALLER == 0xaa -> 45                                   entry point (VERIFY and DEFAULT frames)
+07: no calldata -> 43 STOP                                 ETH in from anyone
+0c: isValidSignature(bytes32,bytes) -> 74, signer() -> 9f  anyone
+25: CALLER != ADDRESS -> 3f REVERT                         the rest: the account's own SENDER frames only
+2c: rotate(address,bytes) -> f7, approveHash(bytes32) -> bf, else 3f REVERT
+45: FRAMEPARAM(current, MODE) != VERIFY -> 43 STOP
+53: mstore(0, sload 0) mstore(32, sload 1)                 claim 0x2828 ‖ key ‖ zero40 at memory 20
+5d: HASCLAIM(sload 0 >> 96, 20, 82) == 0 -> 3f REVERT      no proof of the current key over the signing hash
+6c: APPROVE(FRAMEPARAM(current, ALLOWED_SCOPE), 0, 0)
+74: isValidSignature: approved[calldata 4] ? 0x1626ba7e : 0xffffffff, as a left-aligned word
+9f: signer: ABI (address verifier, bytes key), 160 bytes
+bf: approveHash: approved[h] = 1, LOG2 HashApproved(bytes32 indexed hash)
+f7: rotate: v' = calldata 4; memory[10:32] = v' ‖ 0x2828; memory[32:72] = calldata[100:140]
+    HASCLAIM(v', 30, 82) == 0 -> REVERT                    the new key must sign this transaction too
+    slot 0 = mload 10, slot 1 = mload 42
+    LOG3 SignerRotated(address indexed verifier, bytes32 indexed keccak256(key))
+```
+
+How each path is authorized:
+
+- **VERIFY.** The account approves only when the transaction proves the stored key's claim over its own 40-byte signing hash, under the stored verifier. The test resolves the zero message to that hash, so a proof by the right key over any literal message does not pass. In another sender's transaction, a VERIFY frame that targets the account can approve payment only, and only when that transaction carries the account's own proof. That makes a v3 account usable as a sponsor, as in v2.
+- **`rotate`.** The SENDER frame can only run after VERIFY approved execution under the current key. The transaction must also prove the new key's claim under the new verifier. The verifier word is compared whole, so a dirty address fails. A zero key fails too, because no claim can have one. `rotate` reads the key at its canonical ABI offset (calldata bytes 100 to 140) and does not check the offset or length words. A different encoding can only install a key that the transaction has proved.
+- **`approveHash`.** This works as in v2. The approval is permanent, and a rotation does not clear it.
+
+### API
+
+| Export | What it does |
+|---|---|
+| `identityV3(pk, verifier?)` → `{address, initcode, runtime}` | The counterfactual account of a 40-byte key. `verifier` defaults to `0x…81a3`. |
+| `initCodeV3(pk, verifier?)`, `deployCalldataV3(pk, verifier?)` | The initcode, and `salt ‖ initcode` for a call to `CREATE2_DEPLOYER` |
+| `storageWords(pk, verifier?)` → `[slot0, slot1]` | The stored words, for a state check or an override |
+| `accountClaim(pk)` | `0x2828 ‖ pk ‖ zero40`: the claim that the lean proof frame must carry, the same one VERIFY tests |
+| `rotateCalldata(newPk, verifier?)` | `rotate(verifier, newPk)` for a SENDER frame to the account itself. The transaction also needs a proof frame for `accountClaim(newPk)`. |
+| `approveHashCalldata(hash)`, `isValidSignatureCalldata(hash, sig?)`, `SIGNER_CALLDATA` | Calldata |
+| `decodeSigner(returnData)` → `{verifier, key}` | Decodes `signer()`. Throws unless the key is 40 nonzero bytes, so an undeployed account (`0x`) throws. |
+| `RUNTIME_V3`, `RUNTIME_V3_SOURCE`, `INIT_PREFIX_V3`, `ACCOUNT_V3_ABI`, `SELECTOR_V3`, `EVENT_V3`, `ERC1271_MAGIC`, `ERC1271_FAIL`, `approvedSlot(h)`, `assemble` | Code, ABI and helpers |
+| `LEANSPHINCS_VERIFIER`, `CREATE2_DEPLOYER`, `SALT`, `CLAIM_LENGTHS`, `KEY_BYTES`, `MSG_BYTES` | Pinned constants |
+
+### Gas
+
+The figures come from the reference client, on the patched harness described in [the spike](../../../../spikes/hegota-client/README.md#devnet-1-account-v3). The harness does not apply #12973 (the 48 gas per byte proof floor). The fee per gas is 8 and the chain ID is 1337.
+
+| Frame | Execution gas used | State gas used |
+|---|---:|---:|
+| PROOF (`0x81a3`): 100 warm access + 23,500 verifier, always charged in full | 23,600 | 0 |
+| VERIFY (two cold SLOADs, HASCLAIM over 82 bytes, APPROVE) | 4,441 | 0 |
+| `rotate` (both slots rewritten, LOG3), with the slots warm from VERIFY | 22,108 | 0 |
+| `approveHash` (one fresh slot, LOG2) | 13,570 | 97,920 |
+| ETH payment to an existing address | 3,000 | 0 |
+
+| Transaction | Gas used | `maxGas` |
+|---|---:|---:|
+| Payment, self-paid | 452,712 | 452,712 |
+| Payment, a separate payer VERIFY approves payment | 454,696 | 454,696 |
+| Rotation (two lean proofs) | 902,824 | 902,824 |
+| `approveHash` | 551,720 | 551,720 |
+| Deployment, EIP-1559 to the deployer | 762,098 | |
+
+The calldata floor sets every frame transaction's cost. The deployment includes 703,800 state gas: 332 × 1,530 for the code deposit plus 2 × 97,920 for the two slots. PROOF + VERIFY uses 28,041 gas for a payment and 51,641 for a rotation. With a 10,000 VERIFY budget, the declared prefix that `MAX_VERIFY_GAS` (100,000) caps is 33,600 for a payment and 57,200 for a rotation.
+
+### What round 2 adds
+
+`buildV3`: the frames, budgets, fees and sponsorship around these calls. It needs the devnet-1 codec (`sigHash40`, `sigHash`, `encodeClaim`, `leanProofFrame`, `secpProofFrame`, `LEAN_CLAIM_PREFIX`, `LEANSPHINCS_PROOF_GAS`, `FRAME_TX_INTRINSIC_COST`). The wallet's restore flow reads `signer()` through `decodeSigner`.

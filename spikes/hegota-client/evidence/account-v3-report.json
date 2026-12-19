@@ -1,0 +1,1198 @@
+{
+  "runtime": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+  "runtimeKeccak": "0x3d03d7cd6bfca150de27728d96d1ce2a62d203a8c50c457fdfface8e695c8dae",
+  "keys": {
+    "A": "0xc782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d",
+    "B": "0x093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944",
+    "C": "0xb734a159b785f276c15cbe48741f0bafa19c6f91aae7b4552c0b5103666d42ac73ef63ecd0721ddb"
+  },
+  "address": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+  "artifacts": {
+    "address": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+    "slots": [
+      "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f"
+    ],
+    "calldata": {
+      "deploy": "0x000000000000000000000000000000000000000000000000000000000000000060406101695f395f515f5560205160015561014c601d5f3961014c5ff33360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa30000000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+      "signer": "0x238ac933",
+      "rotateToB": "0x4ac9c34f00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000",
+      "rotateToC": "0x4ac9c34f00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028b734a159b785f276c15cbe48741f0bafa19c6f91aae7b4552c0b5103666d42ac73ef63ecd0721ddb000000000000000000000000000000000000000000000000",
+      "rotateToBDirtyVerifier": "0x4ac9c34f01000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000",
+      "approveHash": "0xd4d9bdcd7dcc7d851aff91b7b9e2f78072266e970121f342476820367492e8d905303d23",
+      "isValidSignatureApproved": "0x1626ba7e7dcc7d851aff91b7b9e2f78072266e970121f342476820367492e8d905303d23000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000021234000000000000000000000000000000000000000000000000000000000000",
+      "isValidSignatureOther": "0x1626ba7e1989ecb038817723eb5ccd58d705768e648832396660d1cf4af65b59df95805700000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "gas": {
+    "runtimeBytes": 332,
+    "deployGasUsed": 762098,
+    "proofFrame": 23600,
+    "verifyColdSlots": 4441,
+    "verifySponsored": 4441,
+    "rotateFrame": {
+      "status": 1,
+      "executionGasUsed": 22108,
+      "stateGasUsed": 0,
+      "logTopics": [
+        [
+          "0xc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d",
+          "0x00000000000000000000000000000000000000000000000000000000000081a3",
+          "0x4d172609bcf83fe8e557992db893d59214ff1d307ebc578076503f743850cb2e"
+        ]
+      ]
+    },
+    "approveHashFrame": {
+      "status": 1,
+      "executionGasUsed": 13570,
+      "stateGasUsed": 97920,
+      "logTopics": [
+        [
+          "0xcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d",
+          "0x7dcc7d851aff91b7b9e2f78072266e970121f342476820367492e8d905303d23"
+        ]
+      ]
+    },
+    "payment": {
+      "gasUsed": 452712,
+      "maxGas": 452712
+    },
+    "rotation": {
+      "gasUsed": 902824,
+      "maxGas": 902824
+    },
+    "approveHash": {
+      "gasUsed": 551720,
+      "maxGas": 551720
+    },
+    "sponsoredPayment": {
+      "gasUsed": 454696,
+      "maxGas": 454696
+    }
+  },
+  "verdicts": {
+    "signer-before-deploy": "Counterfactual: no code, signer() returns nothing, the address already holds ETH.",
+    "deploy": "Operator EIP-1559 tx to the Arachnid deployer, salt 0: code is RUNTIME_V3 at identityV3(A).address, signer() is (0x81a3, A).",
+    "verify-key-a": "PROOF(A over sigHash40), VERIFY flags 3, payment: valid, the account pays.",
+    "wrong-key-c": "A valid proof by key C: VERIFY reverts, transaction invalid.",
+    "key-a-over-literal-message": "Key A signs a literal 40-byte message instead of the signing hash: invalid.",
+    "no-proof": "No proof frame: invalid.",
+    "rotate-without-new-key-proof": "rotate(B) without B's proof: the rotate frame reverts, the key stays A.",
+    "outsider-rotate": "Another sender, carrying a valid proof by C, calls rotate(C) from a SENDER frame (reverts) and a DEFAULT frame (stops): key stays A.",
+    "outsider-rotate-call": "eth_call rotate from 0x…ca11 reverts.",
+    "outsider-approve-hash-call": "eth_call approveHash from 0x…ca11 reverts.",
+    "unknown-selector-call": "Unknown selector reverts.",
+    "rotate-dirty-verifier": "rotate(B) whose verifier word has an upper byte set, with both proofs present: HASCLAIM compares the whole word, so it reverts.",
+    "rotate-a-to-b": "PROOF(A), PROOF(B), VERIFY, rotate(0x81a3, B): valid, SignerRotated logged, signer() is (0x81a3, B).",
+    "old-key-a-after-rotate": "Key A after the rotation: invalid.",
+    "new-key-b": "Key B after the rotation: valid.",
+    "sponsored-key-b": "VERIFY flags 2 (execution only) and a separate payer VERIFY flags 1: the account approves only the scope its frame allows and pays only the value.",
+    "approve-hash": "approveHash(h) from the account's own SENDER frame: approved[h] = 1, HashApproved logged.",
+    "is-valid-signature-approved": "isValidSignature(h, any) returns 0x1626ba7e.",
+    "is-valid-signature-other": "isValidSignature(other) returns 0xffffffff.",
+    "receive-eth": "Plain ETH from an EIP-1559 tx: accepted."
+  },
+  "reference": {
+    "client": "spencer-tb/execution-specs (ethereum/execution-specs PR #4209) + eels.patch",
+    "eelsPatchSha256": "a0b204bcbd1a8e1b17ccc0547b5800e9e1d48acabc321541588192e981a48f98",
+    "pyLeanPq": "0.25.0",
+    "chainId": 1337,
+    "deployerCodeHashMatches": true,
+    "gasConstants": {
+      "frameTxIntrinsic": 9000,
+      "leanSphincsVerifier": 23500,
+      "proofFrame": 23600
+    },
+    "addresses": {
+      "account": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+      "operator": "0xa94f5374fce5edbc8e2a8697c15331677e6ebf0b",
+      "payer": "0x0000000000000000000000000000000000009a9e",
+      "outsider": "0x0000000000000000000000000000000000000b0b",
+      "recipient": "0x000000000000000000000000000000000000beef"
+    },
+    "vector": {
+      "derivedPkMatchesLeanSphincs117": true,
+      "referenceAcceptsBindingSignature": true,
+      "referenceRejectsTamperedSignature": true,
+      "referenceParameters": {
+        "N": 20,
+        "SIG": 6772,
+        "MSG_LEN": 40
+      }
+    },
+    "steps": [
+      {
+        "name": "signer-before-deploy",
+        "kind": "call",
+        "success": true,
+        "error": null,
+        "returnData": "0x",
+        "after": {
+          "account": {
+            "nonce": 0,
+            "balance": "1000000000000000000",
+            "code": "0x",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x"
+          }
+        }
+      },
+      {
+        "name": "deploy",
+        "kind": "type2",
+        "canonical": true,
+        "included": true,
+        "gasUsed": 762098,
+        "succeeded": true,
+        "after": {
+          "account": {
+            "nonce": 1,
+            "balance": "1000000000000000000",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "verify-key-a",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x8a381d019dc92f63d86ce3ed1f2142514342858368b1ef1d4a21e9d97c06f51d5cc8eb136af26e3c",
+        "maxGas": 452712,
+        "intrinsicExecution": 125597,
+        "calldataFloor": 452712,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": true,
+        "gasUsed": 452712,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 3000,
+            "stateGasUsed": 0,
+            "logTopics": [
+              [
+                "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                "0x000000000000000000000000f9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+                "0x000000000000000000000000000000000000000000000000000000000000beef"
+              ]
+            ]
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 2,
+            "balance": "999999999996377304",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "wrong-key-c",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x59552e820d59e92231e1eb8dc68f1a5fbcb8e4c3b15fb424412c9966e5cf16e83837cee3b8b22a32",
+        "maxGas": 452712,
+        "intrinsicExecution": 125609,
+        "calldataFloor": 452712,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": false,
+        "error": "FrameTransactionExecutionError: VERIFY frame failed",
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "C",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 2,
+            "balance": "999999999996377304",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "key-a-over-literal-message",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x260eef32f74cdb078a9c41f976836bc27c3769598e7b57b090d1fba388d0e368ab74dc30974da081",
+        "maxGas": 452712,
+        "intrinsicExecution": 126077,
+        "calldataFloor": 452712,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": false,
+        "error": "FrameTransactionExecutionError: VERIFY frame failed",
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": false,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 2,
+            "balance": "999999999996377304",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "no-proof",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x415e01ca6e7dc38d334790f089bb592509faf139e746365f36fb99af5b0c8e16e5625ab32099bf1e",
+        "maxGas": 55950,
+        "intrinsicExecution": 15950,
+        "calldataFloor": 11816,
+        "frames": [
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": false,
+        "error": "FrameTransactionExecutionError: VERIFY frame failed",
+        "proofChecks": [],
+        "after": {
+          "account": {
+            "nonce": 2,
+            "balance": "999999999996377304",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "rotate-without-new-key-proof",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x0b1d15567c6759aac46f3e6975e937990f0f96b79ba51a3bafeff62411c2cbd3e42dfaf3469bdae8",
+        "maxGas": 461928,
+        "intrinsicExecution": 120829,
+        "calldataFloor": 461928,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 164
+          }
+        ],
+        "included": true,
+        "gasUsed": 461928,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 0,
+            "executionGasUsed": 338,
+            "stateGasUsed": 0,
+            "logTopics": []
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 3,
+            "balance": "999999999992681880",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "outsider-rotate",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x471629715e5072b644b73d617ea0fcebd2e4c98bf0ee0f339ab76e4d91ea077ef7a6e4ea7d8dfe26",
+        "maxGas": 475816,
+        "intrinsicExecution": 122548,
+        "calldataFloor": 475816,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 164
+          },
+          {
+            "mode": "DEFAULT",
+            "flags": 0,
+            "dataBytes": 164
+          }
+        ],
+        "included": true,
+        "gasUsed": 475816,
+        "payer": "0x0000000000000000000000000000000000000b0b",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 114,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 0,
+            "executionGasUsed": 3122,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 3055,
+            "stateGasUsed": 0,
+            "logTopics": []
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "C",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 3,
+            "balance": "999999999992681880",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "outsider-rotate-call",
+        "kind": "call",
+        "success": false,
+        "error": "Revert",
+        "returnData": "0x",
+        "after": {
+          "account": {
+            "nonce": 3,
+            "balance": "999999999992681880",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "outsider-approve-hash-call",
+        "kind": "call",
+        "success": false,
+        "error": "Revert",
+        "returnData": "0x",
+        "after": {
+          "account": {
+            "nonce": 3,
+            "balance": "999999999992681880",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "unknown-selector-call",
+        "kind": "call",
+        "success": false,
+        "error": "Revert",
+        "returnData": "0x",
+        "after": {
+          "account": {
+            "nonce": 3,
+            "balance": "999999999992681880",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "rotate-dirty-verifier",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x7d0d9ba9c34c9b12891af8c68b6c1d884068301ca5e1e3af348c37453b85bd363db72b3e9e13b0ed",
+        "maxGas": 902824,
+        "intrinsicExecution": 230500,
+        "calldataFloor": 902824,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 164
+          }
+        ],
+        "included": true,
+        "gasUsed": 902824,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 0,
+            "executionGasUsed": 338,
+            "stateGasUsed": 0,
+            "logTopics": []
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          },
+          {
+            "frame": 1,
+            "signer": "B",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 4,
+            "balance": "999999999985459288",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828c782e7671f1c9e43c7b4",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0xb0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d0000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028c782e7671f1c9e43c7b4b0530e00cb613814cd247fe0ba9b36fd01f26df839c62e5ba9c6a732841d000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "rotate-a-to-b",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x9745091c4460d6d48df4171f144e3c767563d131ae35f24361709275e4b97fac1e9fc54b4795ce17",
+        "maxGas": 902824,
+        "intrinsicExecution": 230488,
+        "calldataFloor": 902824,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 164
+          }
+        ],
+        "included": true,
+        "gasUsed": 902824,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 22108,
+            "stateGasUsed": 0,
+            "logTopics": [
+              [
+                "0xc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d",
+                "0x00000000000000000000000000000000000000000000000000000000000081a3",
+                "0x4d172609bcf83fe8e557992db893d59214ff1d307ebc578076503f743850cb2e"
+              ]
+            ]
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          },
+          {
+            "frame": 1,
+            "signer": "B",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 5,
+            "balance": "999999999978236696",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "old-key-a-after-rotate",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0xa597658f85b5083d91d50bd3e83c75fd545d41c0698313779e7625ec0cd1147c5b8d41710f626bf2",
+        "maxGas": 452712,
+        "intrinsicExecution": 125597,
+        "calldataFloor": 452712,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": false,
+        "error": "FrameTransactionExecutionError: VERIFY frame failed",
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "A",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 5,
+            "balance": "999999999978236696",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "new-key-b",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x2d6ee8018c1d09b1a309f59d5cd56589efbc496690d64b48e91dfd556e83a15cd3efa4530f0b68ce",
+        "maxGas": 452712,
+        "intrinsicExecution": 125609,
+        "calldataFloor": 452712,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": true,
+        "gasUsed": 452712,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 3000,
+            "stateGasUsed": 0,
+            "logTopics": [
+              [
+                "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                "0x000000000000000000000000f9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+                "0x000000000000000000000000000000000000000000000000000000000000beef"
+              ]
+            ]
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "B",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 6,
+            "balance": "999999999974614000",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "sponsored-key-b",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0xaa40d0afac0d5ccbd4d0587489d18e5533713f3574ad4c3ea26e41ceb54e231014dc42476883f640",
+        "maxGas": 454696,
+        "intrinsicExecution": 126084,
+        "calldataFloor": 454696,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 2,
+            "dataBytes": 0
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 1,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 0
+          }
+        ],
+        "included": true,
+        "gasUsed": 454696,
+        "payer": "0x0000000000000000000000000000000000009a9e",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 3014,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 3000,
+            "stateGasUsed": 0,
+            "logTopics": [
+              [
+                "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                "0x000000000000000000000000f9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+                "0x000000000000000000000000000000000000000000000000000000000000beef"
+              ]
+            ]
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "B",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 7,
+            "balance": "999999999974613000",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000000"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "approve-hash",
+        "kind": "frame",
+        "canonical": true,
+        "sigHash40": "0x6fc17be82f6984708ac23dadbfdcac6e70f9c567d24f4a47695e5ad4424239f661af557e3d3cb8ec",
+        "maxGas": 551720,
+        "intrinsicExecution": 120185,
+        "calldataFloor": 453800,
+        "frames": [
+          {
+            "mode": "PROOF",
+            "flags": 0,
+            "dataBytes": 6854
+          },
+          {
+            "mode": "VERIFY",
+            "flags": 3,
+            "dataBytes": 0
+          },
+          {
+            "mode": "SENDER",
+            "flags": 0,
+            "dataBytes": 36
+          }
+        ],
+        "included": true,
+        "gasUsed": 551720,
+        "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+        "receiptFrames": [
+          {
+            "status": 1,
+            "executionGasUsed": 23600,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 4441,
+            "stateGasUsed": 0,
+            "logTopics": []
+          },
+          {
+            "status": 1,
+            "executionGasUsed": 13570,
+            "stateGasUsed": 97920,
+            "logTopics": [
+              [
+                "0xcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d",
+                "0x7dcc7d851aff91b7b9e2f78072266e970121f342476820367492e8d905303d23"
+              ]
+            ]
+          }
+        ],
+        "proofChecks": [
+          {
+            "frame": 0,
+            "signer": "B",
+            "messageIsSigHash40": true,
+            "referenceVerify": true
+          }
+        ],
+        "after": {
+          "account": {
+            "nonce": 8,
+            "balance": "999999999970199240",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000001"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "is-valid-signature-approved",
+        "kind": "call",
+        "success": true,
+        "error": null,
+        "returnData": "0x1626ba7e00000000000000000000000000000000000000000000000000000000",
+        "after": {
+          "account": {
+            "nonce": 8,
+            "balance": "999999999970199240",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000001"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "is-valid-signature-other",
+        "kind": "call",
+        "success": true,
+        "error": null,
+        "returnData": "0xffffffff00000000000000000000000000000000000000000000000000000000",
+        "after": {
+          "account": {
+            "nonce": 8,
+            "balance": "999999999970199240",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000001"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "name": "receive-eth",
+        "kind": "type2",
+        "canonical": true,
+        "included": true,
+        "gasUsed": 21040,
+        "succeeded": true,
+        "after": {
+          "account": {
+            "nonce": 8,
+            "balance": "999999999970199245",
+            "code": "0x3360aa1460455736156043575f3560e01c80631626ba7e146074578063238ac93314609f5730331415603f5780634ac9c34f1460f75763d4d9bdcd1460bf575b5f5ffd5b005b6002600ab0b3600114156043575f545f52600154602052605260145f5160601cb415603f576006600ab0b35f5faa5b6004355f52600260205260405f2054608f5763ffffffff6095565b631626ba7e5b60e01b5f5260205ff35b5f5480604a52600154606a5260601c5f526040602052602860405260a05ff35b600435805f526002602052600160405f20557fcccbcf70fd4fb6aede984f487b14e9cd0867a805c999e09a550b9f58a1a7321d5f5fa2005b6004358060101b612828175f52602860646020376052601e82b415603f57600a515f55602a516001556028602020907fc5e964cbb56a9bea459cf9fbf45557b9cf1dcb63164d1f550b720eeee5b55e9d5f5fa300",
+            "storage": {
+              "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000081a32828093ef3f7bf5ac146325e",
+              "0x0000000000000000000000000000000000000000000000000000000000000001": "0x881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b89440000",
+              "0x8dfed6f5dacbca94559ca3e24ca9b67589c98390281abb7448e7de9dce3c739f": "0x0000000000000000000000000000000000000000000000000000000000000001"
+            }
+          },
+          "signer": {
+            "success": true,
+            "error": null,
+            "returnData": "0x00000000000000000000000000000000000000000000000000000000000081a300000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000028093ef3f7bf5ac146325e881c0303e6a501312705e3853e5ec3b061f1ef356292345998dfc86b8944000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    ]
+  }
+}
