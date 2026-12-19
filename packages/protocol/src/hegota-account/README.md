@@ -26,6 +26,7 @@ What v3 keeps from v2:
 - `rotate` and `approveHash` run only when the account calls itself, through its own SENDER frame.
 - `isValidSignature` and `approveHash` work as in v2, with the approved-hash mapping at slot 2.
 - The account accepts plain ETH from any transaction type. A DEFAULT frame that calls the account stops.
+- Other callers get only `isValidSignature` and `signer()`. Any other selector reverts, including `onERC721Received` and `onERC1155Received`, so safe transfers of ERC-721 and ERC-1155 tokens to the account revert, as they did with v2.
 - The address is CREATE2 through `0x4e59…956c` with a zero salt, and the initcode holds the first key, so the address depends only on that key and survives every rotation.
 
 What v3 changes:
