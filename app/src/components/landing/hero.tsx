@@ -38,7 +38,7 @@ export function HeroCopy() {
         </Button>
       </div>
       <p className="text-sm text-muted-foreground motion-safe:animate-rise" style={rise(4)}>
-        Free · testnet for now ·{" "}
+        Developer preview · Free test assets ·{" "}
         <a
           href={links.faucet}
           target="_blank"

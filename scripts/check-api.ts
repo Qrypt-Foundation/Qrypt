@@ -7,6 +7,8 @@
 // Proves: the RPC relay's allowlist; GET /api/sponsor; /api/onboard (deploy + 100 USDC, idempotent); /api/sponsor refusing
 // bad transactions and co-signing a good one that lands on chain with the sponsor as payer and the USDC repay paid, for both
 // an already deployed account and a first spend that deploys; /api/recovery and /api/push with leanSPHINCS auth.
+// Also proves the abuse limits: the per-IP onboarding limit and the sponsor's daily spend cap, counted under a throwaway
+// LIMITS_PREFIX that is deleted at the end.
 // Recovery and push need Vercel Blob (BLOB_READ_WRITE_TOKEN in .env.local); without it they fall back to the auth decision.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -33,12 +35,14 @@ import { eoa, waitReceipt, walletOf, type Receipt } from "./lib/hegota-live.ts";
 process.env.SPONSOR_KEY ??= eoa("sponsor").key;
 process.env.ONBOARD_KEY ??= eoa("onboard").key;
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+process.env.LIMITS_PREFIX = `limits-check/${Date.now()}`; // never count against the real limits
 
 const { GET: sponsorInfo, POST: sponsorRoute } = await import("../app/api/sponsor.ts");
 const { POST: onboardRoute } = await import("../app/api/onboard.ts");
 const { POST: relayRoute } = await import("../app/api/hegota.ts");
 const { PUT: recoveryPut, GET: recoveryGet } = await import("../app/api/recovery.ts");
 const { POST: pushRoute } = await import("../app/api/push.ts");
+const limits = await import("../app/api/_limits.ts");
 const { accountSigned } = await import("../app/api/_account-auth.ts");
 const { chain: cfg } = await import("../app/api/_chain.ts");
 
@@ -50,9 +54,9 @@ const check = (ok: boolean, what: string) => {
 const note = (msg: string) => console.log(`     ${msg}`);
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-const send = async (handler: (r: Request) => Promise<Response> | Response, method: string, body?: unknown, url = "http://localhost/api"): Promise<{ status: number; body: Json }> => {
+const send = async (handler: (r: Request) => Promise<Response> | Response, method: string, body?: unknown, url = "http://localhost/api", headers: Record<string, string> = {}): Promise<{ status: number; body: Json }> => {
   const res = await handler(
-    new Request(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }),
+    new Request(url, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }),
   );
   return { status: res.status, body: (await res.json()) as Json };
 };
@@ -78,6 +82,8 @@ const newKey = (name: string) => {
 const alice = newKey("alice"); // onboarded through /api/onboard, so already deployed
 const bob = newKey("bob"); // funded with USDC only: its first spend deploys it
 const carol = newKey("carol"); // nothing at all
+const dave = newKey("dave"); // refused by the onboarding limit from one network, onboarded from another
+const erin = newKey("erin"); // refused through x-real-ip
 console.log(`keys under ${dir}`);
 
 const usdcOf = async (a: Address) =>
@@ -148,8 +154,12 @@ check(await refused("eth_call", { to: cfg.usdc, data: "0x" }, "latest", { [cfg.u
 // ---- 3. /api/onboard -------------------------------------------------------------------------------------------------
 {
   check((await post(onboardRoute, { pk: "0x1234" })).status === 400, "onboard refuses a malformed pk");
+  check(limits.onboardLimit() === 5 && limits.sponsorCapWei() === 5n * 10n ** 16n, "the default limits are 5 new wallets per network a day and 0.05 ETH of sponsored fees a day");
+  process.env.ONBOARD_IP_LIMIT = "1"; // one new wallet per network, to exercise the limit without deploying five
+  const network = (ip: string) => ({ "x-forwarded-for": `${ip}, 10.0.0.1` });
+  const onboard = (pk: Hex, ip: string) => send(onboardRoute, "POST", { pk }, "http://localhost/api", network(ip));
   const started = Date.now();
-  const first = await post(onboardRoute, { pk: alice.pk });
+  const first = await onboard(alice.pk, "203.0.113.7");
   check(first.status === 200 && first.body.created === true && first.body.account === alice.address, `onboard deployed ${alice.address} in ${Math.round((Date.now() - started) / 1000)} s`);
   check((await codeOf(alice.address)) === RUNTIME_V2, "onboarded account runs RUNTIME_V2");
   const fromBlock = toHex(BigInt(await relay("eth_blockNumber")) - 60n);
@@ -162,9 +172,18 @@ check(await refused("eth_call", { to: cfg.usdc, data: "0x" }, "latest", { [cfg.u
   note(`starter USDC mint ${mints[0]?.transactionHash} in block ${Number(mints[0]?.blockNumber)}`);
   check((await usdcOf(alice.address)) === 100_000_000n, "onboarded account holds 100 USDC");
   check((await ethOf(alice.address)) === 0n, "onboarded account holds no ETH");
-  const again = await post(onboardRoute, { pk: alice.pk });
-  check(again.status === 200 && again.body.created === false && again.body.account === alice.address, "onboard is idempotent (created: false)");
+  const again = await onboard(alice.pk, "203.0.113.7");
+  check(again.status === 200 && again.body.created === false && again.body.account === alice.address, "onboard is idempotent (created: false), and does not count against the limit");
   check((await usdcOf(alice.address)) === 100_000_000n, "the repeat onboarding minted nothing");
+  // The limit: the same network's second new wallet is refused, with the sentence the app shows, and nothing is deployed.
+  const over = await onboard(dave.pk, "203.0.113.7");
+  check(over.status === 429 && over.body.code === "onboard-limit" && over.body.error === "Too many new wallets from this network today.", `a second new wallet from the same network is refused (${over.status}: ${over.body.error})`);
+  check((await codeOf(dave.address)) === "0x" && (await usdcOf(dave.address)) === 0n, "the refused wallet was not deployed or funded");
+  check((await onboard(dave.pk, "203.0.113.8")).status === 200, "another network can still onboard the same wallet");
+  check((await usdcOf(dave.address)) === 100_000_000n, "and its wallet got the starter USDC");
+  const viaRealIp = await send(onboardRoute, "POST", { pk: erin.pk }, "http://localhost/api", { "x-real-ip": "203.0.113.8" });
+  check(viaRealIp.status === 429 && viaRealIp.body.code === "onboard-limit", "x-real-ip is used when x-forwarded-for is absent, and counts the same network");
+  delete process.env.ONBOARD_IP_LIMIT;
 }
 
 // ---- 4. /api/sponsor -------------------------------------------------------------------------------------------------
@@ -232,7 +251,7 @@ const refusal = async (what: string, tx: HegotaTx, pattern: RegExp, status = 422
   const { txHash } = hegotaHashes(final);
   check((await relay("eth_sendRawTransaction", encodeHegota(final))) === txHash, `relay accepted the type-6 transaction ${txHash}`);
   const receipt = await waitReceipt(txHash, 420_000);
-  check(receipt.status === "0x1" && (receipt.frameReceipts ?? []).every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
+  check(receipt.frameReceipts?.length === final.frames.length && receipt.frameReceipts.every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
   check(receipt.payer?.toLowerCase() === cfg.sponsor.toLowerCase(), "the sponsor is the payer");
   const transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
   const word = (a: Address) => "0x" + a.slice(2).toLowerCase().padStart(64, "0");
@@ -260,11 +279,32 @@ const refusal = async (what: string, tx: HegotaTx, pattern: RegExp, status = 422
   const { txHash } = hegotaHashes(final);
   check((await relay("eth_sendRawTransaction", encodeHegota(final))) === txHash, `relay accepted ${txHash}`);
   const receipt: Receipt = await waitReceipt(txHash, 420_000);
-  check(receipt.status === "0x1" && (receipt.frameReceipts ?? []).every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
+  check(receipt.frameReceipts?.length === final.frames.length && receipt.frameReceipts.every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
   check(receipt.payer?.toLowerCase() === cfg.sponsor.toLowerCase() && (await codeOf(bob.address)) === RUNTIME_V2, "sponsor paid, and the account now runs RUNTIME_V2");
   // Once deployed, a deploy frame is refused.
   const again = await ask(sign({ ...unsigned, nonce: await nonceOf(bob.address) }, bob));
   check(again.status === 422 && /already deployed/.test(again.body.error ?? ""), `a deploy frame for a deployed account is refused (${again.body.error})`);
+}
+
+// The daily cap on sponsored fees.
+{
+  const fresh = sign(await sponsoredFor(alice), alice);
+  const spent = await limits.sponsorSpentToday();
+  check(spent > 0n, `today's counted sponsor spend is ${spent} wei (every co-sign above was counted)`);
+  // Room for exactly this transaction: one wei less is refused, with the sentence the app shows.
+  process.env.SPONSOR_DAILY_CAP_WEI = (spent + fresh.maxFee - 1n).toString();
+  const over = await ask(fresh);
+  check(over.status === 503 && over.body.code === "sponsor-cap" && over.body.error === "The sponsor is out for today. Try again tomorrow.", `over the daily cap the sponsor does not co-sign (${over.status}: ${over.body.error})`);
+  check((await limits.sponsorSpentToday()) === spent, "a refused transaction is not counted");
+  process.env.SPONSOR_DAILY_CAP_WEI = (spent + fresh.maxFee).toString();
+  const within = await ask(fresh);
+  check(within.status === 200 && /^0x[0-9a-f]{130}$/i.test(within.body.signature ?? ""), `within the cap it co-signs (${within.status}${within.body.error ? ": " + within.body.error : ""})`);
+  check((await limits.sponsorSpentToday()) === spent + fresh.maxFee, "and the spend is counted");
+  const repeat = await ask(fresh);
+  check(repeat.status === 200 && (await limits.sponsorSpentToday()) === spent + fresh.maxFee, "asking again about the same transaction is allowed and not counted twice");
+  const other = await ask(sign(await sponsoredFor(bob), bob));
+  check(other.status === 503 && other.body.code === "sponsor-cap", `a different transaction at the cap is not co-signed (${other.status})`);
+  delete process.env.SPONSOR_DAILY_CAP_WEI;
 }
 
 // ---- 5. /api/recovery and /api/push (Vercel Blob) ---------------------------------------------------------------------
@@ -329,6 +369,7 @@ for (const [label, who] of [["deployed v2 account", alice], ["undeployed v2 acco
   }
 }
 for (const path of cleanup) await del(path).catch(() => undefined);
+await limits.clearLimits().catch(() => undefined);
 
 console.log(failed ? `FAIL ${failed} check(s)` : "PASS");
 process.exit(failed ? 1 : 0);

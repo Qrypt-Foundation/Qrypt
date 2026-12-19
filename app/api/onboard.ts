@@ -5,6 +5,7 @@ import { CREATE2_DEPLOYER, SALT } from "../../packages/protocol/src/hegota-accou
 import { identityV2 } from "../../packages/protocol/src/hegota-account/v2.js"
 import { json } from "./_account-auth.js"
 import { chain, client } from "./_chain.js"
+import { clientIp, limited, ONBOARD_LIMIT_MESSAGE, onboardLimit, onboardingsToday, recordOnboarding } from "./_limits.js"
 
 const STARTER_USDC = 100_000_000n
 /** The tip for the onboarding EOA's own transactions. The devnet's base fee is a few wei, so this is nearly all of the price. */
@@ -72,7 +73,8 @@ async function deployAndMint(operatorKey: Hex, account: Address, initcode: Hex):
  * The v2 account's address is fixed by the key (CREATE2 through the Arachnid deployer), so the wallet already knows it. This
  * deploys it and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the
  * account pays its gas in USDC through /api/sponsor. Idempotent: an address that already has code returns `created: false`
- * and mints nothing.
+ * and mints nothing. A network (IP address) may create ONBOARD_IP_LIMIT (default 5) new wallets a UTC day; the next one gets
+ * 429 `{ error, code: "onboard-limit" }`. Accounts that already exist never count against it.
  */
 export async function POST(request: Request): Promise<Response> {
   const operatorKey = process.env.ONBOARD_KEY as Hex | undefined
@@ -89,14 +91,19 @@ export async function POST(request: Request): Promise<Response> {
   if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
 
   const { address: account, initcode } = identityV2(pk)
+  const ip = clientIp(request)
   try {
     if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return json({ account, created: false })
-    const { created } = await serially(async () => {
+    const created = await serially(async () => {
       // Another request for this key may have finished while this one waited its turn.
       if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
-      return deployAndMint(operatorKey, account, initcode)
+      if ((await onboardingsToday(ip)) >= onboardLimit()) return null
+      const result = await deployAndMint(operatorKey, account, initcode)
+      if (result.created) await recordOnboarding(ip, account)
+      return result
     })
-    return json({ account, created })
+    if (!created) return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
+    return json({ account, created: created.created })
   } catch (err) {
     return json({ error: `account creation failed: ${(err as Error).message.split("\n")[0]}` }, 502)
   }

@@ -6,6 +6,7 @@ import { authorizeSponsoredProofs, needsSigner } from "../../packages/protocol/s
 import { sponsorDigest, SELECTOR } from "../../packages/protocol/src/hegota-account/v2.js"
 import { json } from "./_account-auth.js"
 import { chain, client } from "./_chain.js"
+import { limited, recordSponsored, SPONSOR_CAP_MESSAGE, sponsorHasRoom } from "./_limits.js"
 import { MAX_TX_BYTES, relayableTransaction } from "./hegota.js"
 
 /** The most one sponsored transaction may escrow, and the highest tip it may pay: the sponsor's own ETH is on the line. */
@@ -21,9 +22,12 @@ export async function GET(): Promise<Response> {
 
 class Refusal extends Error {
   status: number
-  constructor(message: string, status = 422) {
+  /** Set for the daily cap, so the UI can tell it from other refusals. */
+  code?: "sponsor-cap"
+  constructor(message: string, status = 422, code?: "sponsor-cap") {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -37,6 +41,8 @@ class Refusal extends Error {
  *   - the nonce is the sender's current one and the account holds the repay in USDC,
  *   - the sponsor holds the maximum fee in ETH.
  * The wallet fills the signature in with `fillSponsorProof` and sends the transaction itself.
+ * The sponsor also stops co-signing for the rest of the UTC day once the maximum fees it has co-signed add up to
+ * SPONSOR_DAILY_CAP_WEI (api/_limits.ts); then the answer is 503 `{ error, code: "sponsor-cap" }`.
  */
 export async function POST(request: Request): Promise<Response> {
   const key = process.env.SPONSOR_KEY as Hex | undefined
@@ -58,6 +64,7 @@ export async function POST(request: Request): Promise<Response> {
     return json({ error: (err as Error).message }, 400)
   }
 
+  const digest = sponsorDigest(tx)
   try {
     const { repay } = checkSponsored(tx, { ...terms, chainId: chain.chainId, maxFeeWei: MAX_FEE_WEI, maxTipWei: MAX_TIP_WEI })
     // The relay has the final say on what it forwards: do not co-sign what the wallet could not send.
@@ -93,12 +100,23 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (state.usdc < repay) throw new Refusal(`the account holds ${state.usdc} USDC base units, below the repay of ${repay}`)
     if (state.eth < tx.maxFee) throw new Refusal("the sponsor is out of ETH for this transaction", 503)
+    try {
+      if (!(await sponsorHasRoom(digest, tx.maxFee))) throw new Refusal(SPONSOR_CAP_MESSAGE, 503, "sponsor-cap")
+    } catch (err) {
+      throw err instanceof Refusal ? err : new Refusal("could not check the sponsor's budget for today", 502)
+    }
   } catch (err) {
-    if (err instanceof Refusal) return json({ error: err.message }, err.status)
+    if (err instanceof Refusal) return err.code ? limited(err.message, err.code, err.status) : json({ error: err.message }, err.status)
     return json({ error: (err as Error).message }, 422)
   }
 
-  const signature = await sponsor.sign({ hash: sponsorDigest(tx) })
+  // Count it before the signature leaves: an uncounted signature would be spend the cap cannot see.
+  try {
+    await recordSponsored(digest, tx.maxFee)
+  } catch {
+    return json({ error: "could not record the sponsor's spend for today" }, 502)
+  }
+  const signature = await sponsor.sign({ hash: digest })
   return json({ signature })
 }
 

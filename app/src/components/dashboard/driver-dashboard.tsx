@@ -18,6 +18,7 @@ import {
   WalletIcon,
   type LucideIcon,
 } from "lucide-react"
+import { DeveloperPreview } from "@/components/brand/developer-preview"
 import { LogoMark } from "@/components/brand/logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -197,6 +198,7 @@ export function DriverDashboard({
             <header className="flex flex-wrap items-center justify-between gap-4">
               <h1 className="text-2xl font-semibold tracking-tight">{TITLES[section]}</h1>
               <div className="flex items-center gap-2">
+                <DeveloperPreview />
                 {section === "hood" && wide && pinToggle}
                 {section === "portfolio" && (
                   <Button variant="outline" size="sm" onClick={receive}>
