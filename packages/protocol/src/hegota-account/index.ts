@@ -1,8 +1,8 @@
 // Hegotá devnet-0 leanSPHINCS account: counterfactual identity and unsigned payment builder.
 // Browser-safe: viem and the offline Hegotá codec only. No RPC, keys, signing or broadcast.
 // Rules follow ethereum/execution-specs 58942c65b3 (Bogotá, EIP-8141 proof frames).
-import { concat, fromRlp, getContractAddress, isAddress, isHex, keccak256, size, slice, toHex, toRlp, type Address, type Hex } from "viem";
-import { encodeHegota, leanProofFrame, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { concat, getContractAddress, isAddress, isHex, keccak256, size, toHex, type Address, type Hex } from "viem";
+import { LEANSPHINCS_PROOF_GAS, leanProofFrame, maxGas, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { hegotaFixture } from "../profiles.js";
 
 /** What the live devnet served on 15 December 2026 (read-only RPC). Check `chainId` and `genesis` before signing. */
@@ -16,7 +16,7 @@ export const hegotaDevnet0 = {
 export const CREATE2_DEPLOYER: Address = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
 export const CREATE2_DEPLOYER_RUNTIME: Hex =
   "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
-export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
+export { LEANSPHINCS_VERIFIER, maxGas } from "../hegota.js";
 /** The caller of every non-SENDER frame. */
 export const FRAME_ENTRY_POINT: Address = "0x00000000000000000000000000000000000000aa";
 export const SALT: Hex = toHex(0, { size: 32 });
@@ -28,8 +28,7 @@ const INIT_PREFIX: Hex = "0x600b380380600b5f395ff3";
  * charges (unused gas of either kind is refunded, so headroom only raises the escrow).
  */
 export const GAS = {
-  /** WARM_ACCESS 100 + PROTOCOL_VERIFIER_LEANSPHINCS 21,200. The full budget is always charged. */
-  proof: 21300n,
+  proof: LEANSPHINCS_PROOF_GAS,
   /** Measured 15,180 (cold deployer 3,000, CREATE2, initcode, 79-byte deposit). */
   deploy: 30000n,
   /** Measured 120,870 (79 code bytes x 1,530) for a funded address. Also covers NEW_ACCOUNT (183,600). */
@@ -100,9 +99,9 @@ export function build(p: BuildParams): HegotaTx {
   const tip = p.priorityFeePerGas ?? p.maxFeePerGas;
   if (tip < 0n || tip > p.maxFeePerGas) throw Error("The tip must be between zero and the max fee per gas.");
 
-  const zero = toHex(new Uint8Array(5646));
+  const zero = toHex(new Uint8Array(hegotaFixture.signatureBytes));
   const frames: ProofFrame[] = [
-    { ...leanProofFrame(pk, null, zero), execution: GAS.proof },
+    { ...leanProofFrame(pk, zero), execution: GAS.proof },
     ...(p.active
       ? []
       : [{ mode: 0, flags: 0, target: CREATE2_DEPLOYER, execution: GAS.deploy, state: GAS.deployState, value: 0n, data: concat([SALT, initCode(pk)]) } as const]),
@@ -121,30 +120,6 @@ export function build(p: BuildParams): HegotaTx {
   };
   tx.maxFee = p.maxFeePerGas * maxGas(tx);
   return tx;
-}
-
-function tokens(data: Hex) {
-  let n = 0n;
-  for (let i = 2; i < data.length; i += 2) n += data.slice(i, i + 2) === "00" ? 1n : 4n;
-  return n;
-}
-
-/** `validate_frame_transaction(tx).max_gas`: the gas the max fee must cover at the base fee. */
-export function maxGas(tx: HegotaTx): bigint {
-  const encoded = fromRlp(slice(encodeHegota(tx), 1)) as unknown as [unknown, unknown, unknown, unknown, Hex[][]];
-  let intrinsic = 12000n + 475n * BigInt(tx.frames.length);
-  let bytes = 0n;
-  let budget = 0n;
-  let state = 0n;
-  tx.frames.forEach((f, i) => {
-    intrinsic += 4n * (f.mode === 3 ? tokens(slice(f.data, 0, 64)) + 4n * BigInt(size(f.data) - 64) : tokens(f.data));
-    if (f.value > 0n && f.target !== null && f.target.toLowerCase() !== tx.sender.toLowerCase()) intrinsic += 6000n;
-    bytes += BigInt(size(toRlp(encoded[4][i])));
-    budget += f.execution + f.state;
-    state += f.state;
-  });
-  const floor = 12000n + 64n * bytes;
-  return intrinsic + budget > floor + state ? intrinsic + budget : floor + state;
 }
 
 /** Worst-case wei leaving the account: the escrowed fee plus the value. The account must hold this before sending. */

@@ -9,7 +9,7 @@ import {
   type FrameTx,
 } from "@qpay/frametx"
 import { decodeFunctionData, getAddress, isAddressEqual, keccak256, parseAbi, size, slice, type Address, type Hex } from "viem"
-import { decodeHegota, hegotaHashes } from "../../../../packages/protocol/src/hegota"
+import { decodeHegota, hegotaHashes, TX_HASH_IS_SIG_HASH } from "../../../../packages/protocol/src/hegota"
 import { daisugi, hegotaFixture } from "../../../../packages/protocol/src/profiles"
 import deployment from "../../../../deployments/701563864.json"
 
@@ -24,7 +24,7 @@ export const REVISIONS: Record<Revision, { label: string; envelope: string; summ
   hegota: {
     label: "Hegotá",
     envelope: hegotaFixture.envelope,
-    summary: "7 outer fields with proofs in leading PROOF frames. execution-specs 58942c65b3. Devnet-0.",
+    summary: "7 outer fields with proofs in leading PROOF frames. EIP-8141 d2bd6d42 with 160-bit leanSPHINCS. Devnet-1.",
   },
 }
 
@@ -396,12 +396,12 @@ export function decodeDaisugi(raw: Hex): Inspected {
 export function decodeHegotaTx(raw: Hex): Inspected {
   const tx = decodeHegota(raw)
   const h = hegotaHashes(tx)
-  const claims: ProofClaim[] = h.claims.map((c, i) => ({
+  const claims: ProofClaim[] = h.claims.map((c) => ({
     key: c.key,
     message: c.message,
-    messageIsSigHash: c.message === h.sigHash,
-    proofBytes: c.proof === "0x" ? 0 : size(c.proof),
-    proofDigest: h.proofDigests[i],
+    messageIsSigHash: c.messageIsSigHash,
+    proofBytes: size(c.proof),
+    proofDigest: keccak256(c.proof),
   }))
   const sender = getAddress(tx.sender)
   const inspected = finish({
@@ -418,10 +418,9 @@ export function decodeHegotaTx(raw: Hex): Inspected {
     priorityFee: tx.priorityFee,
     declaredGas: tx.frames.reduce((n, f) => n + f.execution + f.state, 0n),
     hashes: [
-      { label: "Transaction hash", value: h.txHash, source: "derived", note: "keccak256(0x06 || rlp([sigHash, witnessHash]))" },
-      { label: "Signature hash", value: h.sigHash, source: "derived", note: "PROOF frame data replaced by claim header and proof length" },
-      { label: "Witness hash", value: h.witnessHash, source: "derived", note: "keccak256 of the concatenated proof digests" },
-      { label: "Raw bytes hash", value: keccak256(raw), source: "derived", note: "keccak256 of the raw bytes. Not the identifier in this revision" },
+      { label: "Transaction hash", value: h.txHash, source: "derived", note: TX_HASH_IS_SIG_HASH ? "The signature hash, as JSON-RPC reports it" : "keccak256 of the raw bytes" },
+      { label: "Signature hash (40 bytes)", value: h.sigHash40, source: "derived", note: "shake256(0x06 || rlp(tx), 40), each proof elided to its claim and length. Secp256k1 signs the first 32 bytes" },
+      { label: "Full hash", value: h.fullHash, source: "derived", note: "keccak256 of the raw bytes, proofs included. Peers use it" },
     ],
   })
   for (const f of inspected.frames.filter((f) => f.proof)) {

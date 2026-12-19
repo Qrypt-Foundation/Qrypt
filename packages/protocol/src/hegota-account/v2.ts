@@ -267,7 +267,7 @@ export interface BuildV2Params {
 }
 
 const zeroSignature = toHex(new Uint8Array(5646));
-const leanProof = (pk: Hex): ProofFrame => ({ ...leanProofFrame(publicKey(pk), null, zeroSignature), execution: GAS_V2.proof });
+const leanProof = (pk: Hex): ProofFrame => ({ ...leanProofFrame(publicKey(pk), zeroSignature), execution: GAS_V2.proof });
 /** A secp256k1 PROOF frame claiming the signing hash for the address `signer`. `proof` defaults to a zero placeholder. */
 export const secp256k1ProofFrame = (signer: Address, proof: Hex = toHex(new Uint8Array(65))): ProofFrame => ({
   mode: 3,
