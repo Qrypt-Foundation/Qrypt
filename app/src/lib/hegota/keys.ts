@@ -318,11 +318,12 @@ export function keys(vault: VaultApi) {
       return seal(kek, fromHex(entropy ?? (await read()).wallet.entropy))
     },
     /**
-     * A signature by the first key of `account'` 0 of another phrase, for Qrypt's own APIs on behalf of that phrase's
-     * account (a replaced phrase's recovery). It counts against that key's limit like any other.
+     * A signature by the key at (`path`, `index`) of a phrase this device holds, for Qrypt's own APIs on behalf of an
+     * account other than the open one (a replaced phrase's recovery, or a co-signing member). It counts against that
+     * key's limit like any other.
      */
-    async signAsFirstKey(entropy: Hex, digest: Hex) {
-      const seed = await seedOf(entropy, 0, 0)
+    async signAs(entropy: Hex, path: number, index: number, digest: Hex) {
+      const seed = await seedOf(entropy, path, index)
       const { pk } = await derive(seed)
       count(pk.toLowerCase() as Hex)
       const { signature } = await derive(seed, { digest })

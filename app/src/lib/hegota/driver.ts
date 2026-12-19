@@ -14,6 +14,9 @@ import {
   type Hex,
 } from "viem"
 import {
+  SPONSOR_MAX_FEE_WEI,
+  STORAGE_SET_GAS,
+  TIP_WEI,
   approveHashCall,
   buildSweepV3,
   buildV3,
@@ -79,10 +82,8 @@ import {
   type AccountState,
 } from "./chain"
 
-/** 0.05 gwei. The base fee sits near 7 wei, so sponsored fees stay around 0.1 test USDC. */
-const TIP = 50_000_000n
-const FEE_CAP = 10n ** 16n
-const SLOT = 97_920n
+/** The sponsor co-signs nothing above its per-transaction cap, and the wallet holds every send to it. */
+const FEE_CAP = SPONSOR_MAX_FEE_WEI
 const mintCall = (asset: Address, to: Address, value: bigint): CallV3 => ({
   to: asset,
   value: 0n,
@@ -92,7 +93,7 @@ const mintCall = (asset: Address, to: Address, value: bigint): CallV3 => ({
     args: [to, value],
   }),
   execution: 80_000n,
-  state: 2n * SLOT,
+  state: 2n * STORAGE_SET_GAS,
 })
 const recoveryId = (credentialId: string) =>
   sha256(toHex(profile + "/" + credentialId))
@@ -456,12 +457,52 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     }
     const id = recoveryId(passkey.credentialId)
     const ts = Date.now()
-    const res = await fetch(API_BASE + "/api/recovery", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, record, ts, auth: await sign(recoveryMessage(id, record, ts)) }),
-    })
+    const message = recoveryMessage(id, record, ts)
+    const auth = await sign(message)
+    const put = (member?: { account: Address; auth: { pk: Hex; signature: Hex } }) =>
+      fetch(API_BASE + "/api/recovery", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, record, ts, auth, member }),
+      })
+    let res = await put()
+    // A passkey that already recovers other accounts takes a new one only with a co-signature from one of them.
+    if (res.status === 403) res = await put(await memberFor(passkey, id, account, message))
     if (!res.ok) throw Error("Recovery upload failed. Keep your recovery phrase.")
+  }
+  /**
+   * An account the passkey already recovers, signing `message` with its current key. The passkey opens its phrase, so any
+   * of them will do; the open account is asked first because its key is at hand.
+   */
+  async function memberFor(passkey: PasskeyKey, id: Hex, joining: Address, message: string) {
+    const res = await fetch(API_BASE + "/api/recovery?id=" + id)
+    const { records } = (res.ok ? await res.json() : { records: [] }) as { records: RecoveryRecord[] }
+    const others = records.filter((r) => !isAddressEqual(r.account, joining))
+    const open = (await store.current()).key
+    if (others.some((r) => isAddressEqual(r.account, open.account)))
+      return {
+        account: open.account,
+        auth: { pk: open.pk, signature: await store.signDigest(open, authMessage40(message)) },
+      }
+    const tip = await head()
+    for (const r of others) {
+      let entropy: Hex
+      try {
+        entropy = await store.openRecovery(passkey.kek, r)
+      } catch {
+        continue
+      }
+      const wallets = await store.wallets(entropy, MAX_ACCOUNTS)
+      const path = wallets.findIndex((w) => isAddressEqual(w.address, r.account))
+      if (path < 0) continue
+      const code = await read<Hex>("eth_getCode", r.account, tip.number)
+      const index = isAccountCode(code)
+        ? await store.locate(entropy, path, await signerOf(r.account, tip.number))
+        : 0
+      if (index === null) continue
+      return { account: r.account, auth: await store.signAs(entropy, path, index, authMessage40(message)) }
+    }
+    throw Error("This passkey already recovers other accounts, and none of them could co-sign. Keep your recovery phrase.")
   }
   /** Copies this vault's unlock wraps to every sibling vault of the same wallet (same data key). */
   async function shareProtection() {
@@ -599,7 +640,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         pk: key.pk,
         signature: await store.signDigest(key, authMessage40(message)),
       })
-      const price = state.base * 2n + TIP
+      const price = state.base * 2n + TIP_WEI
 
       const usdcHeld = state.holdings.find((h) => isAddressEqual(h.address, usdc.address))?.balance
       const unfunded =
@@ -639,7 +680,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         account: key.account,
         publicKey: key.pk,
         nonce: now.nonce,
-        fees: { maxFeePerGas: price, priorityFeePerGas: TIP },
+        fees: { maxFeePerGas: price, priorityFeePerGas: TIP_WEI },
         extraProofs,
       })
       const callsMaker =
@@ -655,7 +696,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           ? { ...now, funds: now.funds + topUpFor(now.funds, live.station) }
           : now
       function afford(now: AccountState, p: Planned) {
-        if (p.tx.maxFee > FEE_CAP)
+        if (p.tx.maxFee > (live.maxFeeWei ?? FEE_CAP))
           throw Error("Network fees are unusually high. Try again later.")
         const fee = p.payer === "sponsor" ? 0n : p.tx.maxFee
         if (now.funds < p.spend.eth + fee)
@@ -726,7 +767,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             now.nonce !== planned.tx.nonce ||
             !now.active ||
             now.signer !== state.signer ||
-            now.base + TIP > price
+            now.base + TIP_WEI > price
           )
             throw Error("Account or fees changed. Review again.")
           return now
@@ -795,7 +836,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
               try {
                 return await send(cosigned, planned)
               } catch (e) {
-                if (!(e instanceof Refused) || !refusesSponsorFrame(e.reason)) throw e
+                if (
+                  !(e instanceof Refused) ||
+                  !refusesSponsorFrame(e.reason) ||
+                  !live.station.enabled
+                )
+                  throw e
                 // The public mempool took no sponsor frame: this device moves to the gas station for an hour.
                 console.warn("Hegotá RPC refused the sponsor frame (" + e.reason + "). Using the gas station.")
                 localStorage.setItem(REFUSED, String(Date.now()))
@@ -897,7 +943,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             value: c.value ?? 0n,
             data: c.data ?? "0x",
             execution: c.gas?.execution ?? 120_000n,
-            state: SLOT * (i === raw.length - 1 ? 4n : 2n),
+            state: STORAGE_SET_GAS * (i === raw.length - 1 ? 4n : 2n),
           }))
           return review(
             {
@@ -1057,7 +1103,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                   await askPasskey(existing.credentialId),
                   target.address,
                   entropy,
-                  async (message) => store.signAsFirstKey(entropy, authMessage40(message))
+                  async (message) => store.signAs(entropy, 0, 0, authMessage40(message))
                 )
             } catch (e) {
               await slotVault.keyStore.clear()

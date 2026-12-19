@@ -11,6 +11,7 @@ import {
 } from "../app/src/lib/hegota/payment.ts";
 
 const now = 1_800_000_000_000;
+const on = parseTerms({ station: { enabled: true } });
 
 test("the sponsor's pay frame by default", () => {
   assert.equal(chooseSponsorship({ now }), "sponsor");
@@ -19,12 +20,18 @@ test("the sponsor's pay frame by default", () => {
 
 test("a build or device flag, or the service's terms, force the gas station", () => {
   assert.equal(chooseSponsorship({ now, forced: true }), "station");
-  assert.equal(chooseSponsorship({ now, terms: parseTerms({ mode: "station" }) }), "station");
+  assert.equal(chooseSponsorship({ now, terms: parseTerms({ mode: "station", station: { enabled: true } }) }), "station");
 });
 
 test("a refused sponsor frame keeps the device on the station for an hour, then it tries again", () => {
-  assert.equal(chooseSponsorship({ now, refusedAt: now - 1000 }), "station");
-  assert.equal(chooseSponsorship({ now, refusedAt: now - STATION_STICKY_MS - 1 }), "sponsor");
+  assert.equal(chooseSponsorship({ now, terms: on, refusedAt: now - 1000 }), "station");
+  assert.equal(chooseSponsorship({ now, terms: on, refusedAt: now - STATION_STICKY_MS - 1 }), "sponsor");
+});
+
+test("with the station off, nothing but a test flag moves the wallet off the sponsor", () => {
+  const off = parseTerms({ mode: "station", station: { enabled: false } });
+  assert.equal(chooseSponsorship({ now, terms: off, refusedAt: now - 1000 }), "sponsor");
+  assert.equal(chooseSponsorship({ now, refusedAt: now - 1000 }), "sponsor");
 });
 
 test("only a refusal of the transaction's shape counts, not its nonce or price", () => {
@@ -35,7 +42,11 @@ test("only a refusal of the transaction's shape counts, not its nonce or price",
 });
 
 test("terms: station amounts as decimal strings, defaults otherwise", () => {
-  assert.deepEqual(parseTerms({ station: { topUpWei: "5", belowWei: "2" } }), { mode: undefined, station: { topUpWei: 5n, belowWei: 2n } });
+  assert.deepEqual(parseTerms({ maxFeeWei: "200", station: { enabled: true, topUpWei: "5", belowWei: "2" } }), {
+    mode: undefined,
+    maxFeeWei: 200n,
+    station: { enabled: true, topUpWei: 5n, belowWei: 2n },
+  });
   assert.deepEqual(parseTerms(null), { mode: undefined, station: DEFAULT_STATION });
   assert.deepEqual(parseTerms({ mode: "both", station: { topUpWei: "0x10", belowWei: 3 } }), { mode: undefined, station: DEFAULT_STATION });
 });

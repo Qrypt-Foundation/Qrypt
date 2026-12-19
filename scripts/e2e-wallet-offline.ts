@@ -189,7 +189,7 @@ async function api(route: Route, path: string) {
     return json(route, { account, created: true });
   }
   if (path === "/api/sponsor" && request.method() === "GET")
-    return json(route, { sponsor: SPONSOR, usdc: USDC, usdcPerEth: deployment.usdcPerEth, station: { topUpWei: String(TOP_UP), belowWei: String(2n * 10n ** 14n) } });
+    return json(route, { sponsor: SPONSOR, usdc: USDC, usdcPerEth: deployment.usdcPerEth, maxFeeWei: String(2n * 10n ** 14n), station: { enabled: true, topUpWei: String(TOP_UP), belowWei: String(2n * 10n ** 14n) } });
   if (path === "/api/sponsor") {
     const tx = decodeHegota(body.tx);
     assert.equal(layout(tx), "lean,secp,verify2,verify1,usdc,usdc", "the sponsored payment's frames");

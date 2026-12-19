@@ -7,13 +7,13 @@ import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { network } from "../../packages/protocol/src/networks.ts";
 import { encodeHegota, fillSecpProof, fullHash, sigHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { signHegota, verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
-import { RUNTIME_V3, SIGNER_CALLDATA, buildV3, decodeSigner, identityV3, type CallV3, type PaymentV3 } from "../../packages/protocol/src/hegota-account/index.ts";
+import { RUNTIME_V3, SIGNER_CALLDATA, TIP_WEI, buildV3, decodeSigner, identityV3, type CallV3, type PaymentV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 
 export type Read = <T = Hex>(method: string, ...params: unknown[]) => Promise<T>;
 export type Payer = PaymentV3["kind"];
 
-export const TIP = 50_000_000n;
+export const TIP = TIP_WEI;
 export const USDC = deployment.usdc.toLowerCase() as Address;
 export const SPONSOR = deployment.sponsor.toLowerCase() as Address;
 export const terms = { sponsor: SPONSOR, usdc: USDC, usdcPerEth: BigInt(deployment.usdcPerEth) };

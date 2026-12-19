@@ -2,22 +2,33 @@
 
 export type Sponsorship = "sponsor" | "station"
 
-/** What `GET /api/sponsor` answers. `mode` lets the service send every wallet to the gas station at once. */
+/**
+ * What `GET /api/sponsor` answers: the most the sponsor co-signs per transaction, and the gas station, which serves only
+ * when `enabled`. `mode` lets the service send every wallet to the station at once.
+ */
 export type SponsorTerms = {
   mode?: Sponsorship
-  station: { topUpWei: bigint; belowWei: bigint }
+  maxFeeWei?: bigint
+  station: { enabled: boolean; topUpWei: bigint; belowWei: bigint }
 }
 
-/** The gas station's defaults in app/api/_limits.ts, for when the terms cannot be read. */
-export const DEFAULT_STATION = { topUpWei: 10n ** 15n, belowWei: 2n * 10n ** 14n }
+/** The gas station's defaults in app/api/_limits.ts, for when the terms cannot be read: off. */
+export const DEFAULT_STATION = { enabled: false, topUpWei: 10n ** 15n, belowWei: 2n * 10n ** 14n }
 
 export function parseTerms(body: unknown): SponsorTerms {
-  const b = (body ?? {}) as { mode?: unknown; station?: { topUpWei?: unknown; belowWei?: unknown } }
+  const b = (body ?? {}) as {
+    mode?: unknown
+    maxFeeWei?: unknown
+    station?: { enabled?: unknown; topUpWei?: unknown; belowWei?: unknown }
+  }
   const wei = (v: unknown, fallback: bigint) =>
     typeof v === "string" && /^\d{1,30}$/.test(v) ? BigInt(v) : fallback
+  const maxFeeWei = wei(b.maxFeeWei, -1n)
   return {
     mode: b.mode === "station" || b.mode === "sponsor" ? b.mode : undefined,
+    ...(maxFeeWei >= 0n && { maxFeeWei }),
     station: {
+      enabled: b.station?.enabled === true,
       topUpWei: wei(b.station?.topUpWei, DEFAULT_STATION.topUpWei),
       belowWei: wei(b.station?.belowWei, DEFAULT_STATION.belowWei),
     },
@@ -29,7 +40,8 @@ export const STATION_STICKY_MS = 60 * 60 * 1000
 
 /**
  * The sponsor's `pay` frame unless something says the public mempool will not take it: a build or device flag
- * (`forced`), the service's terms, or a refusal this device saw within the last hour.
+ * (`forced`, for tests), or, while the service runs its gas station, its terms or a refusal this device saw within the
+ * last hour.
  */
 export function chooseSponsorship(o: {
   forced?: boolean
@@ -37,7 +49,9 @@ export function chooseSponsorship(o: {
   refusedAt?: number | null
   now: number
 }): Sponsorship {
-  if (o.forced || o.terms?.mode === "station") return "station"
+  if (o.forced) return "station"
+  if (!o.terms?.station.enabled) return "sponsor"
+  if (o.terms.mode === "station") return "station"
   if (o.refusedAt != null && o.now - o.refusedAt < STATION_STICKY_MS) return "station"
   return "sponsor"
 }
