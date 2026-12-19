@@ -920,7 +920,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           const target = await store.wallet(entropy, 0)
           const [first] = await store.keysAt(entropy, 0, [0])
           const others = await otherHoldings(key.account, state.block)
-          const result = sweep(target.address, others)
+          const result = sweep(getAddress(target.address), others)
           // The new phrase is stored here before any funds move to its address.
           const slot = nextSlot()
           await store.adopt(ctx.vaultAt(slot), await store.share(), target)

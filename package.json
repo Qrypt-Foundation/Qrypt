@@ -26,6 +26,7 @@
     "test:lean:live": "tsx scripts/check-lean-live.ts",
     "test:lean": "pnpm test:profiles && tsx scripts/check-lean-payments.ts && pnpm test:daisugi:archive && pnpm test:hegota:wallet",
     "test:passkey": "tsx scripts/e2e-passkey.ts",
+    "test:replace-phrase": "tsx scripts/e2e-replace-phrase.ts",
     "test:pay-request": "tsx scripts/check-payment-request.ts",
     "test:mobile": "tsx scripts/e2e-mobile.ts",
     "test:signer-fallback": "tsx scripts/e2e-signer-fallback.ts",

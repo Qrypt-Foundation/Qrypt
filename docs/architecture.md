@@ -81,7 +81,20 @@ The sponsor cannot move a user's funds. Its signature only satisfies its own PRO
 
 Recovery and push requests carry `{ pk, signature }`. The signature is the account key's leanSPHINCS signature over the EIP-191 digest of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v2, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
 
-Passkey recovery stores the encrypted key in a private Vercel Blob store. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
+Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
+
+## Recovery phrase and accounts
+
+Every key comes from a 24-word BIP-39 phrase, by [lean-sphincs wallet/key-derivation.md](https://github.com/ethereum/lean-sphincs/blob/6d62508f2/wallet/key-derivation.md): PBKDF2-HMAC-SHA512 to B, HMAC-SHA512 under `leanSPHINCS seed` to the master node, then hardened SLIP-0010 steps along `m/44'/1272979177'/account'/0'/index'`. The 32-byte key at the last level is the signer's seed. [`phrase.ts`](../app/src/lib/hegota/phrase.ts) does this and `pnpm test:phrase` checks it against the standard's vectors. Only 24-word phrases are accepted.
+
+- **Account N** is `account' = N - 1`. Its address comes from its index 0 key, and a rotation never changes it.
+- **Rotate key** moves the account to the next index. No new backup is needed, because the phrase already contains it.
+- **Create** shows the words and asks for three of them before the wallet opens. **Add account** opens the next `account'` of the same phrase in a new slot that unlocks with the same password or passkey.
+- **Restore** (phrase or passkey) derives each account's index 0 key to get its address, reads the account's current signer, scans indexes 0 to 50 for the key that matches, and sends a sponsored rotation to the next index before payments. The vault marks the account as securing until that rotation lands.
+- **Replace recovery phrase** stores a new phrase as another account, then moves test ETH, test USDC and tEUR to it in one sponsored atomic transaction. Other tokens stay behind and are listed. The old account still opens from the old phrase.
+- The local signature counter is per key and reads its limit from the signer's profile.
+
+The vault keeps the phrase's entropy, `account'`, the key index, a securing flag and the address. The encrypted backup file is gone. Vaults from before recovery phrases hold a random seed and are not opened by this build.
 
 ## RPC relay
 

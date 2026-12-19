@@ -670,10 +670,31 @@ function Balance({
                   {securingError}
                 </AlertDescription>
               </Alert>
+              <p className="text-sm text-muted-foreground">
+                An account may need a little test ETH or test USDC for the
+                network fee. Send some to this address, then try again.
+              </p>
+              <p
+                aria-label="Account address"
+                className="font-mono text-xs break-all"
+              >
+                {view.account.address}
+              </p>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <a href={network.faucet} target="_blank" rel="noreferrer" />
+                }
+              >
+                Open {network.label} faucet
+                <ExternalLink data-icon="inline-end" />
+              </Button>
               <Button
                 onClick={() => {
                   setSecuringError("")
-                  setSecuringRun((n) => n + 1)
+                  // Read the balances again first: the account may have been funded since the view loaded.
+                  void refresh().then(() => setSecuringRun((n) => n + 1))
                 }}
               >
                 <RefreshCw data-icon="inline-start" />

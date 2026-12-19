@@ -19,6 +19,7 @@ import {
   create,
   deployed,
   evidence,
+  readPhrase,
   shot,
   signAndSettle,
   step,
@@ -36,7 +37,7 @@ try {
   const errors = watch(context);
   page = await context.newPage();
   const p = page;
-  const { address } = await create(p);
+  const { address, phrase } = await create(p);
   await deployed(address);
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   await p.reload();
@@ -74,8 +75,20 @@ try {
 
   await p.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
   await p.getByText("Rotate key").first().waitFor();
+  await p.getByText("Recovery phrase").first().waitFor();
+  assert.equal(await p.getByText(/encrypted backup|Download backup/i).count(), 0, "no backup file anywhere in settings");
   assert(await fits(p), "settings overflows the phone screen");
-  step("settings lists backup, key change and under the hood", { shot: await shot(p, "m4-settings") });
+  step("settings lists the recovery phrase, key rotation and under the hood", { shot: await shot(p, "m4-settings") });
+
+  // The phrase screen and the replace flow fit the phone, and the words read back as the ones the wallet was created with.
+  await p.getByRole("button", { name: /Recovery phrase/ }).click();
+  await click(p, "Show my recovery phrase");
+  assert.equal(await readPhrase(p), phrase);
+  assert(await fits(p), "the recovery phrase overflows the phone screen");
+  await click(p, "Replace recovery phrase");
+  await readPhrase(p);
+  assert(await fits(p), "the new phrase overflows the phone screen");
+  step("the recovery phrase and the replace screen fit the phone", { shot: await shot(p, "m5-phrase") });
   assert.deepEqual(errors, []);
   writeFileSync(join(SHOTS, "evidence-mobile.json"), JSON.stringify(evidence, null, 1));
   console.log("PASS live phone wallet; evidence in " + SHOTS);

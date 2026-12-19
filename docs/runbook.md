@@ -102,12 +102,14 @@ SPONSOR_KEY="$(cat .qpay/hegota-sponsor.key)" ONBOARD_KEY="$(cat .qpay/hegota-on
 Then, in another terminal:
 
 ```sh
-npx tsx scripts/e2e-hegota.ts   # onboard, sponsored USDC payment, mint, self-paid ETH, backup, rotation,
-                                # new-key payment, dapp signMessage, legacy v1 move
-pnpm test:web                   # desktop dashboard, activity, backup and restore in a fresh browser
+pnpm test:phrase                # recovery phrase derivation against the lean-sphincs #117 vectors (offline)
+npx tsx scripts/e2e-hegota.ts   # 24 words verified on create, onboard, sponsored USDC payment, mint, self-paid ETH,
+                                # Rotate key, new-key payment, dapp signMessage, legacy v1 move
+pnpm test:web                   # desktop dashboard, activity, restore from the phrase in a fresh browser, Add account
+pnpm test:replace-phrase        # Replace recovery phrase: atomic sweep, an unlisted token left behind, old phrase restored
 pnpm test:mobile                # phone viewport, pay link paid with the fee in test USDC
 pnpm test:swap                  # atomic USDC to tEUR swap, then a failing swap that rolls back
-pnpm test:passkey               # passkey recovery before and after a key rotation
+pnpm test:passkey               # passkey recovery (the phrase sealed under the passkey), before and after Rotate key
 pnpm test:push                  # notification subscription signed by the account key, forged one refused
 ```
 
@@ -277,6 +279,7 @@ Then the browser suites, with `pnpm app` running on port 5180:
 
 ```sh
 pnpm test:web
+pnpm test:replace-phrase   # needs `forge build --root contracts` for the throwaway token
 pnpm test:swap
 pnpm test:mobile
 pnpm test:passkey
