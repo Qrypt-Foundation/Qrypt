@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { concat, encodeFunctionResult, keccak256, toHex, type Address, type Hex } from "viem";
 import { LeanSphincs, signDigest } from "../../../lean/hegota/protocol.js";
-import { sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { FLOOR_GAS_PER_BYTE, maxGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { signHegota } from "../hegota-sign.js";
 import { authMessage40, authorizeAccount } from "./server.js";
 import { checkSponsoredV3, type SponsorPolicyV3 } from "./sponsor.js";
@@ -76,6 +76,11 @@ describe("buildV3", () => {
     assert.ok(repay >= repayUsdc(tx.maxFee, terms.usdcPerEth));
     assert.equal(prefixExecution(tx), GAS_V3.proof + GAS_V3.secpProof + GAS_V3.verify + GAS_V3.pay);
   });
+  it("escrows max_gas at the 64 gas/byte proof floor until #12973 is live, which covers the 48 floor too", () => {
+    const { tx } = buildV3(params());
+    assert.equal(tx.maxFee, 50_000_000n * maxGas(tx, FLOOR_GAS_PER_BYTE));
+    assert.ok(maxGas(tx, FLOOR_GAS_PER_BYTE) > maxGas(tx));
+  });
   it("lays out the station and self shapes", () => {
     const station = buildV3(params({ payment: { kind: "station", ...terms } }));
     assert.deepEqual(station.tx.frames.map((f) => [f.mode, f.flags]), [[3, 0], [1, 3], [2, 0], [2, 0]]);
@@ -98,6 +103,25 @@ describe("buildV3", () => {
     const station = buildSweepV3(params({ payment: { kind: "station", ...terms } }), TO, held);
     assert.ok(station.moved.eth + station.tx.maxFee <= held.eth);
     assert.equal(station.moved.tokens[0].amount + station.repay, 5_000_000n);
+  });
+  it("merges a token listed twice, so the repay comes off once", () => {
+    const s = buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 3_000_000n }, { token: USDC.toUpperCase().replace("0X", "0x") as Address, amount: 2_000_000n }, { token: TEUR, amount: 0n }] });
+    assert.deepEqual(s.moved.tokens, [{ token: USDC, amount: 5_000_000n - s.repay }]);
+    assert.equal(s.tx.frames.filter((f) => f.mode === 2).length, 2, "the repay and one transfer");
+  });
+  it("refuses a sweep that cannot pay its fee or would move nothing", () => {
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 10n ** 15n, tokens: [] }), /Not enough/);
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 1_000n }] }), /Not enough/);
+    const { repay } = buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 10_000_000n }] });
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: repay }] }), /Nothing would be left/);
+    assert.throws(() => buildSweepV3(params({ payment: { kind: "self" } }), TO, { eth: 1000n, tokens: [] }), /Not enough/);
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 1n, tokens: [{ token: USDC, amount: -1n }] }), /zero or more/);
+  });
+  it("self-paid, moves the ETH left after the maximum fee", () => {
+    const held = { eth: 10n ** 15n, tokens: [] };
+    const s = buildSweepV3(params({ payment: { kind: "self" } }), TO, held);
+    assert.ok(s.moved.eth > 0n && s.moved.eth + s.tx.maxFee <= held.eth);
+    assert.equal(s.repay, 0n);
   });
 });
 
@@ -122,6 +146,19 @@ describe("checkSponsoredV3", () => {
     refuses(withFrames(signedPayment, f), /repay below/);
     f[4] = { ...f[4], data: erc20TransferData(TO, 10n ** 9n) };
     refuses(withFrames(signedPayment, f), /repay USDC to the sponsor/);
+  });
+  it("rejects a repay frame starved of execution or state gas", () => {
+    const f = signedPayment.frames;
+    const starve = (repay: Partial<ProofFrame>) => signHegota(withFrames(buildV3(params()).tx, [...f.slice(0, 4), { ...f[4], ...repay }, f[5]]), A);
+    refuses(starve({ execution: 1n, state: 0n }), /less gas/);
+    refuses(starve({ execution: GAS_V3.erc20 - 1n }), /less gas/);
+    refuses(starve({ state: GAS_V3.erc20State - 1n }), /less gas/);
+    checkSponsoredV3(starve({ execution: GAS_V3.erc20 + 1n }), policy());
+  });
+  it("rejects a call before the repay and a batch flag on the pay frame", () => {
+    const f = signedPayment.frames;
+    refuses(signHegota(withFrames(buildV3(params()).tx, [...f.slice(0, 4), f[5], f[4]]), A), /first call must repay/);
+    refuses(signHegota(withFrames(buildV3(params()).tx, [f[0], f[1], f[2], { ...f[3], flags: 5 }, f[4], f[5]]), A), /pay frame/);
   });
   it("rejects the wrong order", () => {
     const f = signedPayment.frames;

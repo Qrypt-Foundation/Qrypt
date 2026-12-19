@@ -1,4 +1,6 @@
 import { isHex, size, type Hex } from "viem";
+import { MSG_LEN, PK_LEN, SIG_LEN } from "../../lean/hegota/protocol.js";
+import { CREATE2_DEPLOYER_CODE_HASH } from "./create2.js";
 
 function bytes(input: Hex, length: number) {
   if (!isHex(input) || input.length !== 2 + length * 2 || size(input) !== length) throw Error(`Expected ${length} bytes`);
@@ -24,7 +26,7 @@ export const daisugiLean = {
   signatureBytes: 7740,
   accountTemplate: "0x3bcef2998c0ebda70119e086b7e8035b98a938431aeda5c39bcec74e3ebac569",
   verifierHash: "0xcb1899cf8beccc7a966a04de3bdff0f24a4b32d6368fcfbb8c4d139b10b17aa9",
-  deployerHash: "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+  deployerHash: CREATE2_DEPLOYER_CODE_HASH,
   message: (digest: Hex) => bytes(digest, 32),
   publicKey: (key: Hex) => bytes(key, 32),
   proof: (signature: Hex) => bytes(signature, 7740),
@@ -35,11 +37,10 @@ export const hegotaFixture = {
   id: "hegota-devnet-1-d2bd6d42",
   envelope: "8141-shake256-40-d2bd6d42",
   signer: "lean-sphincs-27c690a4",
-  publicKeyBytes: 40,
-  messageBytes: 40,
-  signatureBytes: 6772,
-  /** Signing requests per standard key, repeats and failures included. */
-  signingLimit: 130_687,
+  /** The sizes of packages/lean/hegota, the one definition. */
+  publicKeyBytes: PK_LEN,
+  messageBytes: MSG_LEN,
+  signatureBytes: SIG_LEN,
 } as const;
 
 export function checkNetwork(network: { chainId: bigint; genesis: Hex }, chain: Hex, genesis: Hex) {

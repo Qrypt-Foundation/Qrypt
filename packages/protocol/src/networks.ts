@@ -1,7 +1,8 @@
 // The Hegotá network Qrypt runs on, as one record. `scripts/set-network.ts` flips `active` in networks.json and fills
 // `chainId` and `genesisHash` from the live RPC; everything else (app, API, extension, scripts) reads it from here.
 // Relative imports carry `.js` because the Vercel functions import this file under Node ESM.
-import { toHex, type Address, type Hex } from "viem";
+import { toHex, type Hex } from "viem";
+import { CREATE2_DEPLOYER, CREATE2_DEPLOYER_CODE_HASH } from "./create2.js";
 import raw from "./networks.json" with { type: "json" };
 
 export type NetworkName = keyof typeof raw.networks;
@@ -40,9 +41,9 @@ export const chainIdHex: Hex = toHex(network.chainId);
 /** "Hegotá devnet-0" */
 export const networkLabel = `Hegotá ${network.name}`;
 
-/** Arachnid's deterministic CREATE2 deployer, the same on every Hegotá devnet that carries it. */
-export const CREATE2_DEPLOYER_ADDRESS: Address = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
-export const CREATE2_DEPLOYER_CODE_HASH: Hex = "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989";
+/** Arachnid's deterministic CREATE2 deployer (create2.ts), the same on every Hegotá devnet that carries it. */
+export const CREATE2_DEPLOYER_ADDRESS = CREATE2_DEPLOYER;
+export { CREATE2_DEPLOYER_CODE_HASH };
 
 /** The shape the wallet, relay and scripts have always read; `genesis` is `genesisHash`. */
 export const hegota = {

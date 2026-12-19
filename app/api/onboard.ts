@@ -1,26 +1,16 @@
-import { createWalletClient, defineChain, encodeFunctionData, http, isHex, parseAbi, size, type Address, type Hex } from "viem"
+import { encodeFunctionData, isHex, parseAbi, size, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
-import { networkLabel } from "../../packages/protocol/src/networks.js"
 import { json } from "./_account-auth.js"
-import { chain, client } from "./_chain.js"
+import { chain, client, eoaFees, nonceRace, walletFor } from "./_chain.js"
 import { clientIp, limited, ONBOARD_LIMIT_MESSAGE, onboardLimit, onboardingsToday, recordOnboarding } from "./_limits.js"
 
 const STARTER_USDC = 100_000_000n
-/** The tip for the onboarding EOA's own transactions. The devnet's base fee is a few wei, so this is nearly all of the price. */
-const TIP_WEI = 50_000_000n
 /** The reference client measures a v3 deploy at 762,098 (703,800 of it state gas: code deposit and two fresh slots). */
 const DEPLOY_GAS_FLOOR = 1_200_000n
 const MINT_GAS_FLOOR = 300_000n
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
-
-const devnet = defineChain({
-  id: Number(chain.chainId),
-  name: networkLabel,
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: [chain.rpc] } },
-})
 
 /** One onboarding at a time per instance: they share the EOA's nonce. */
 let queue: Promise<unknown> = Promise.resolve()
@@ -32,7 +22,7 @@ const serially = <T>(job: () => Promise<T>): Promise<T> => {
 
 async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promise<{ created: boolean }> {
   const operator = privateKeyToAccount(operatorKey)
-  const wallet = createWalletClient({ account: operator, chain: devnet, transport: http(chain.rpc) })
+  const wallet = walletFor(operatorKey)
   const data = deployCalldataV3(pk)
   const mintData = encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] })
   const gasFor = async (to: Address, input: Hex, floor: bigint) => {
@@ -42,9 +32,7 @@ async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promi
   const [deployGas, mintGas] = await Promise.all([gasFor(CREATE2_DEPLOYER, data, DEPLOY_GAS_FLOOR), gasFor(chain.usdc, mintData, MINT_GAS_FLOOR)])
 
   for (let attempt = 0; ; attempt++) {
-    const [block, nonce] = await Promise.all([client.getBlock(), client.getTransactionCount({ address: operator.address, blockTag: "pending" })])
-    const maxFeePerGas = (block.baseFeePerGas ?? 0n) * 2n + TIP_WEI
-    const fees = { maxFeePerGas, maxPriorityFeePerGas: TIP_WEI, type: "eip1559" as const }
+    const [fees, nonce] = await Promise.all([eoaFees(), client.getTransactionCount({ address: operator.address, blockTag: "pending" })])
     try {
       // Both go out together and usually share a block; the mint is harmless if the deploy loses a race (open test token).
       const deployHash = await wallet.sendTransaction({ to: CREATE2_DEPLOYER, data, gas: deployGas, nonce, ...fees })
@@ -62,7 +50,7 @@ async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promi
       return { created: true }
     } catch (err) {
       // A nonce taken by another instance's onboarding: read it again and retry.
-      if (attempt < 2 && /nonce|already known|underpriced/i.test((err as Error).message)) continue
+      if (attempt < 2 && nonceRace(err)) continue
       throw err
     }
   }

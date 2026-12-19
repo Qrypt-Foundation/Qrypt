@@ -2,8 +2,9 @@
 //
 //   pnpm check:api
 //
-// Always (offline): the account-auth decision for account v3, the relay's allowlist on canned input, the request checks
-// of /api/onboard, /api/sponsor and /api/station that need no chain, and the abuse limits' bookkeeping.
+// Always (offline): the account-auth decision for account v3, the relay's allowlist on canned input, the sponsor's fee cap
+// against what the wallet builds, the abuse limits' bookkeeping (per-nonce keying, the per-account share, parallel requests
+// against the cap, the station's window and release), the station's off switch, and the recovery record checks.
 // Live, when the API's deployment (app/api/_chain.ts) is a network with v3 accounts and its RPC answers: onboarding
 // (deploy + 100 USDC, idempotent, the per-IP limit), sponsor refusals, a sponsored payment that lands with the sponsor as
 // payer and the repay paid, the gas station, the daily cap, and recovery and push with leanSPHINCS auth. SPONSOR_KEY and
@@ -16,7 +17,8 @@ import { del, get, list } from "@vercel/blob";
 import { encodeFunctionResult, toHex, type Address, type Hex } from "viem";
 import { encodeHegota, fillSecpProof, hegotaHashes, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { authMessage40, authorizeAccount } from "../packages/protocol/src/hegota-account/server.ts";
-import { buildV3, erc20TransferCall, repayUsdc, type BuildV3Params, type CallV3 } from "../packages/protocol/src/hegota-account/tx-v3.ts";
+import { SPONSOR_MAX_FEE_WEI } from "../packages/protocol/src/hegota-account/sponsor.ts";
+import { TIP_WEI, buildSweepV3, buildV3, erc20TransferCall, repayUsdc, rotationCallsV3, type BuildV3Params, type CallV3 } from "../packages/protocol/src/hegota-account/tx-v3.ts";
 import { ACCOUNT_V3_ABI, LEANSPHINCS_VERIFIER, RUNTIME_V3, identityV3 } from "../packages/protocol/src/hegota-account/v3.ts";
 import { signHegota } from "../packages/protocol/src/hegota-sign.ts";
 import { LeanSphincs, SEED_LEN, signDigest } from "../packages/lean/hegota/protocol.ts";
@@ -32,7 +34,7 @@ const { GET: sponsorInfo, POST: sponsorRoute } = await import("../app/api/sponso
 const { POST: stationRoute } = await import("../app/api/station.ts");
 const { POST: onboardRoute } = await import("../app/api/onboard.ts");
 const { POST: relayRoute, allowed } = await import("../app/api/hegota.ts");
-const { PUT: recoveryPut, GET: recoveryGet } = await import("../app/api/recovery.ts");
+const { PUT: recoveryPut, GET: recoveryGet, admit, cleanRecord, MAX_RECORDS } = await import("../app/api/recovery.ts");
 const { POST: pushRoute } = await import("../app/api/push.ts");
 const limits = await import("../app/api/_limits.ts");
 const { chain: cfg } = await import("../app/api/_chain.ts");
@@ -97,11 +99,104 @@ const sponsoredBy = (who: Key, over: Partial<BuildV3Params> = {}) =>
   check(allowed("eth_sendRawTransaction", [encodeHegota({ ...tx, chainId: cfg.chainId + 1n })]) === null, "relay refuses another chain");
   const info = await send(sponsorInfo, "GET");
   check(info.status === 200 && info.body.sponsor === cfg.sponsor && info.body.usdcPerEth === cfg.usdcPerEth.toString() && !!info.body.station?.topUpWei, `GET /api/sponsor -> sponsor ${info.body.sponsor}, station top-up ${info.body.station?.topUpWei} wei below ${info.body.station?.belowWei}`);
-  check(limits.onboardLimit() === 5 && limits.sponsorCapWei() === 5n * 10n ** 16n, "default limits: 5 new wallets per network a day, 0.05 ETH of sponsored fees a day");
-  await limits.recordTopUp(alice.address, 10n ** 15n);
-  check(await limits.toppedUpRecently(alice.address), "a top-up is remembered for its window");
-  check((await limits.sponsorSpentToday()) === 10n ** 15n, "and counts against the sponsor's daily cap");
+  check(
+    limits.onboardLimit() === 5 && limits.sponsorCapWei() === 5n * 10n ** 16n && limits.sponsorShareWei() === 5n * 10n ** 15n,
+    "default limits: 5 new wallets per network a day, 0.05 ETH of sponsor exposure a day, 0.005 ETH of it per account",
+  );
+  check(info.body.maxFeeWei === SPONSOR_MAX_FEE_WEI.toString() && info.body.station?.enabled === false, "GET /api/sponsor reports the per-transaction fee cap and the station off by default");
+  {
+    // The per-transaction cap must leave room for what the wallet builds: a rotation and a three-asset sweep at the wallet's price.
+    const walletFees = { maxFeePerGas: 2n * 7n + TIP_WEI, priorityFeePerGas: TIP_WEI };
+    const rotation = buildV3({ chainId: cfg.chainId, account: alice.address, publicKey: alice.pk, nonce: 1n, fees: walletFees, payment: { kind: "sponsor", ...terms }, ...rotationCallsV3(bob.pk) }).tx;
+    const sweep = buildSweepV3({ chainId: cfg.chainId, account: alice.address, publicKey: alice.pk, nonce: 1n, fees: walletFees, payment: { kind: "sponsor", ...terms } }, DEAD, {
+      eth: 10n ** 15n,
+      tokens: [{ token: cfg.usdc, amount: 50_000_000n }, { token: DEAD, amount: 1n }],
+    }).tx;
+    check(rotation.maxFee * 3n < SPONSOR_MAX_FEE_WEI && sweep.maxFee * 3n < SPONSOR_MAX_FEE_WEI, `the sponsor's fee cap (${SPONSOR_MAX_FEE_WEI} wei) is over 3x a rotation (${rotation.maxFee}) and a sweep (${sweep.maxFee})`);
+  }
+
+  const env = (vars: Record<string, string | undefined>) => {
+    for (const [k, v] of Object.entries(vars)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  };
+  const acct = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
+  const unit = 10n ** 13n;
   await limits.clearLimits();
+  {
+    const a = acct(1);
+    const r1 = await limits.reserveSponsored(a, 7n, 3n * unit);
+    const r2 = await limits.reserveSponsored(a, 7n, 2n * unit);
+    const r3 = await limits.reserveSponsored(a, 7n, 3n * unit);
+    check(r1.ok && r2.ok && r3.ok && (await limits.sponsorSpentToday()) === 3n * unit, "co-signing one account's nonce again (lower or equal fee) adds nothing to the day's exposure");
+    await limits.reserveSponsored(a, 7n, 4n * unit);
+    check((await limits.sponsorSpentToday()) === 4n * unit, "a higher fee at the same nonce counts once, at the highest");
+    await limits.reserveSponsored(a, 8n, unit);
+    check((await limits.sponsorSpentToday()) === 5n * unit, "the next nonce adds");
+  }
+  await limits.clearLimits();
+  {
+    env({ SPONSOR_DAILY_CAP_WEI: (100n * unit).toString(), SPONSOR_ACCOUNT_DAILY_WEI: (3n * unit).toString() });
+    const a = acct(2);
+    const ok = [await limits.reserveSponsored(a, 1n, unit), await limits.reserveSponsored(a, 2n, unit), await limits.reserveSponsored(a, 3n, unit)];
+    const over = await limits.reserveSponsored(a, 4n, unit);
+    const other = await limits.reserveSponsored(acct(3), 1n, unit);
+    check(ok.every((r) => r.ok) && !over.ok && over.code === "sponsor-account-limit" && other.ok, "one account's share of the day ends at SPONSOR_ACCOUNT_DAILY_WEI; other accounts go on");
+    const again = await limits.reserveSponsored(a, 3n, unit);
+    check(again.ok, "past its share, an account may still ask again at a nonce already counted");
+  }
+  await limits.clearLimits();
+  {
+    env({ SPONSOR_DAILY_CAP_WEI: (5n * unit).toString(), SPONSOR_ACCOUNT_DAILY_WEI: (5n * unit).toString() });
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => limits.reserveSponsored(acct(100 + i), 1n, unit)));
+    const passed = results.filter((r) => r.ok).length;
+    const spent = await limits.sponsorSpentToday();
+    check(passed <= 5 && spent === BigInt(passed) * unit && results.every((r) => r.ok || r.code === "sponsor-cap"), `12 parallel co-signatures against a cap of 5: ${passed} pass, the rest withdraw their records (${spent / unit} counted)`);
+    const late = await limits.reserveSponsored(acct(200), 1n, BigInt(6 - passed) * unit);
+    check(!late.ok && late.code === "sponsor-cap", "a co-signature over the daily cap is refused");
+  }
+  await limits.clearLimits();
+  {
+    env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined });
+    const a = acct(4);
+    const t0 = Date.UTC(2026, 11, 19, 23, 58);
+    const first = await limits.reserveTopUp(a, 10n ** 14n, t0);
+    check(first.ok && (await limits.toppedUpRecently(a, t0 + 1000)), "a top-up is remembered");
+    const second = await limits.reserveTopUp(a, 10n ** 14n, t0 + 5 * 60_000);
+    check(!second.ok && second.code === "station-recent", "a second top-up within the window is refused, across UTC midnight too");
+    check(!(await limits.toppedUpRecently(a, t0 + limits.STATION_WINDOW_MS + 1)), "and allowed once the window has passed");
+    if (first.ok) await first.release();
+    check(!(await limits.toppedUpRecently(a, t0 + 1000)), "a top-up whose send failed is released and does not block a retry");
+    const b = acct(5);
+    const both = await Promise.all([limits.reserveTopUp(b, 10n ** 14n, t0), limits.reserveTopUp(b, 10n ** 14n, t0 + 1)]);
+    check(both.filter((r) => r.ok).length === 1, "two parallel top-ups for one account: one goes through");
+    await limits.clearLimits();
+    const c = acct(6);
+    await limits.reserveSponsored(c, 1n, 10n ** 14n);
+    await limits.reserveTopUp(c, 2n * 10n ** 14n);
+    check((await limits.sponsorSpentToday()) === 3n * 10n ** 14n, "top-ups and co-signatures count against the same daily cap");
+  }
+  await limits.clearLimits();
+  {
+    env({ STATION_ENABLED: undefined });
+    const off = await post(stationRoute, { account: alice.address });
+    check(off.status === 503 && off.body.code === "station-off", `the gas station is off unless STATION_ENABLED (${off.status}: ${off.body.error})`);
+  }
+  {
+    const r = (account: Address) => ({ v: 2 as const, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) });
+    check(cleanRecord(r(alice.address)) !== null, "recovery: a record of the passkey-sealed entropy's sizes is accepted");
+    check(
+      cleanRecord({ ...r(alice.address), ct: toHex(randomBytes(4096)) }) === null && cleanRecord({ ...r(alice.address), iv: toHex(randomBytes(16)) }) === null && cleanRecord({ ...r(alice.address), v: 1 }) === null,
+      "recovery: an oversized or malformed record is refused",
+    );
+    check(!("extra" in (cleanRecord({ ...r(alice.address), extra: "x".repeat(10_000) }) ?? {})), "recovery: only the record's own fields are stored");
+    check(admit([], alice.address, null).ok, "recovery: the first account under a passkey needs only its own key");
+    check(admit([alice.address], alice.address, null).ok, "recovery: an account replaces its own record");
+    const stranger = admit([alice.address], bob.address, null);
+    check(!stranger.ok && stranger.status === 403, "recovery: another account cannot join a passkey's records on its own key");
+    check(admit([alice.address], bob.address, alice.address).ok, "recovery: it joins with a co-signature from an account already recorded");
+    const full = Array.from({ length: MAX_RECORDS }, (_, i) => acct(300 + i) as Address);
+    const capped = admit(full, bob.address, full[0]);
+    check(!capped.ok && capped.status === 409 && admit(full, full[3], null).ok, `recovery: at most ${MAX_RECORDS} accounts per passkey, and each may still replace its own`);
+  }
 }
 
 // ---- Live -----------------------------------------------------------------------------------------------------------------
@@ -151,6 +246,12 @@ if (skip) {
   await refusal("a stale nonce", sponsoredBy(alice, { nonce: nonce + 2n }), /stale nonce/, 409);
   await refusal("another key's signature", signHegota(buildV3({ chainId: cfg.chainId, account: alice.address, publicKey: bob.pk, nonce, calls: pay(), fees, payment: { kind: "sponsor", ...terms } }).tx, bob.signer), /current key/);
   await refusal("an undeployed account", sponsoredBy(bob, { nonce: 0n }), /not a Qrypt v3 account/);
+  await refusal("a maximum fee over the per-transaction cap", sponsoredBy(alice, { nonce, fees: { maxFeePerGas: 10n ** 12n, priorityFeePerGas: 1n } }), /maximum fee/);
+  {
+    const unsigned = buildV3({ chainId: cfg.chainId, account: alice.address, publicKey: alice.pk, nonce, calls: pay(), fees, payment: { kind: "sponsor", ...terms } }).tx;
+    const starved = { ...unsigned, frames: unsigned.frames.map((f, i) => (i === 4 ? { ...f, execution: 1n, state: 0n } : f)) };
+    await refusal("a repay frame starved of gas", signHegota(starved, alice.signer), /less gas/);
+  }
   const ok = await ask(good);
   check(ok.status === 200 && /^0x[0-9a-f]{130}$/i.test(ok.body.signature ?? ""), `sponsor co-signs (${ok.status}${ok.body.error ? ": " + ok.body.error : ""})`);
   if (ok.status === 200) {
@@ -171,17 +272,24 @@ if (skip) {
       check(repay >= repayUsdc(final.maxFee, cfg.usdcPerEth) && (await usdcOf(alice.address)) === 99_000_000n - repay, `the account paid the repay (${Number(repay) / 1e6} USDC) plus the 1 USDC it sent`);
     }
   }
+  process.env.STATION_ENABLED = "1";
   const station = await post(stationRoute, { account: alice.address });
   check(station.status === 200 && typeof station.body.sent === "boolean", `station: ${station.body.sent ? "topped up " + station.body.amount + " wei in " + station.body.hash : "no top-up: " + station.body.reason}`);
   const twice = await post(stationRoute, { account: alice.address });
   check(twice.status === 200 && twice.body.sent === false, `station sends nothing twice in one window (${twice.body.reason})`);
+  delete process.env.STATION_ENABLED;
   {
     const fresh = sponsoredBy(alice, { nonce: await nonceOf(alice.address) });
     const spent = await limits.sponsorSpentToday();
     process.env.SPONSOR_DAILY_CAP_WEI = (spent + fresh.maxFee - 1n).toString();
+    process.env.SPONSOR_ACCOUNT_DAILY_WEI = (10n ** 18n).toString();
     const capped = await ask(fresh);
     check(capped.status === 503 && capped.body.code === "sponsor-cap", `over the daily cap the sponsor does not co-sign (${capped.status}: ${capped.body.error})`);
     delete process.env.SPONSOR_DAILY_CAP_WEI;
+    process.env.SPONSOR_ACCOUNT_DAILY_WEI = (spent + fresh.maxFee - 1n).toString();
+    const share = await ask(fresh);
+    check(share.status === 429 && share.body.code === "sponsor-account-limit", `over its share of the day an account is not co-signed (${share.status}: ${share.body.error})`);
+    delete process.env.SPONSOR_ACCOUNT_DAILY_WEI;
   }
 
   const blob = await list({ prefix: "recovery/api-check-nothing", limit: 1 }).then(() => true, () => false);
@@ -202,15 +310,25 @@ if (skip) {
     check(got.status === 200 && got.body.records?.length === 1, "recovery GET returns the record");
     const wrong = await send(recoveryPut, "PUT", { id: toHex(randomBytes(32)), record, ts, auth: authFor(bob, message) });
     check(wrong.status === 401, `recovery PUT signed by another key is refused (${wrong.status})`);
+    const bobRecord: RecoveryRecord = { ...record, account: bob.address };
+    const bobMessage = recoveryMessage(id, bobRecord, ts);
+    const joinAlone = await send(recoveryPut, "PUT", { id, record: bobRecord, ts, auth: authFor(bob, bobMessage) });
+    check(joinAlone.status === 403, `recovery PUT of a new account under a passkey that recovers another needs a member's signature (${joinAlone.status})`);
+    const forged = await send(recoveryPut, "PUT", { id, record: bobRecord, ts, auth: authFor(bob, bobMessage), member: { account: alice.address, auth: authFor(bob, bobMessage) } });
+    check(forged.status === 401, `recovery PUT with a member signature by the wrong key is refused (${forged.status})`);
+    const joined = await send(recoveryPut, "PUT", { id, record: bobRecord, ts, auth: authFor(bob, bobMessage), member: { account: alice.address, auth: authFor(alice, bobMessage) } });
+    check(joined.status === 200 && (await send(recoveryGet, "GET", undefined, `http://localhost/api/recovery?id=${id}`)).body.records?.length === 2, `with alice's co-signature bob joins (${joined.status})`);
+    const huge = await send(recoveryPut, "PUT", { id, record: { ...record, ct: toHex(randomBytes(4096)) }, ts, auth: authFor(alice, message) });
+    check(huge.status === 400, `recovery PUT of an oversized record is refused (${huge.status})`);
     const pushTs = Date.now();
     const accepted = await post(pushRoute, { record: push, ts: pushTs, auth: authFor(alice, pushMessage(push, pushTs)) });
     check(accepted.status === 200, `push accepts the account's key (${accepted.status})`);
     const path = pushPath(push.account, push.subscription.endpoint);
     check((await get(path, { access: "private", useCache: false }))?.statusCode === 200, "the subscription was stored");
-    for (const p of [`recovery/${id}.json`, path]) await del(p).catch(() => undefined);
+    for (const p of [`recovery/${id}/${alice.address.toLowerCase()}.json`, `recovery/${id}/${bob.address.toLowerCase()}.json`, path]) await del(p).catch(() => undefined);
   }
   await limits.clearLimits().catch(() => undefined);
 }
 
-console.log(failed ? `FAIL ${failed} check(s)` : "PASS");
+console.log(failed ? `FAIL ${failed} check(s)` : skip ? "PASS offline checks only; the live API checks did not run" : "PASS");
 process.exit(failed ? 1 : 0);

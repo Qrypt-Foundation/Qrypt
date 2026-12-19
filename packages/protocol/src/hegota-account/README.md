@@ -26,6 +26,7 @@ What v3 keeps from v2:
 - `rotate` and `approveHash` run only when the account calls itself, through its own SENDER frame.
 - `isValidSignature` and `approveHash` work as in v2, with the approved-hash mapping at slot 2.
 - The account accepts plain ETH from any transaction type. A DEFAULT frame that calls the account stops.
+- Other callers get only `isValidSignature` and `signer()`. Any other selector reverts, including `onERC721Received` and `onERC1155Received`, so safe transfers of ERC-721 and ERC-1155 tokens to the account revert.
 - The address is CREATE2 through `0x4e59…956c` with a zero salt, and the initcode holds the first key, so the address depends only on that key and survives every rotation.
 
 What v3 changes:
@@ -99,7 +100,7 @@ How each path is authorized:
 | `approveHashCalldata(hash)`, `isValidSignatureCalldata(hash, sig?)`, `SIGNER_CALLDATA` | Calldata |
 | `decodeSigner(returnData)` → `{verifier, key}` | Decodes `signer()`. Throws unless the key is 40 nonzero bytes, so an undeployed account (`0x`) throws. |
 | `RUNTIME_V3`, `RUNTIME_V3_SOURCE`, `INIT_PREFIX_V3`, `ACCOUNT_V3_ABI`, `SELECTOR_V3`, `EVENT_V3`, `ERC1271_MAGIC`, `ERC1271_FAIL`, `approvedSlot(h)`, `assemble` | Code, ABI and helpers |
-| `LEANSPHINCS_VERIFIER`, `CREATE2_DEPLOYER`, `SALT`, `CLAIM_LENGTHS`, `KEY_BYTES`, `MSG_BYTES` | Pinned constants |
+| `LEANSPHINCS_VERIFIER`, `CREATE2_DEPLOYER`, `SALT`, `CLAIM_LENGTHS`, `KEY_BYTES`, `MSG_BYTES` | Pinned constants. The verifier and the sizes are re-exported from `packages/lean/hegota`, the deployer and the salt from [`../create2.ts`](../create2.ts); `pnpm test:profiles` checks that every copy agrees. |
 
 ### Account gas
 
@@ -135,7 +136,7 @@ The calldata floor sets every frame transaction's cost. The deployment includes 
 
 Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: onboarding deploys every account first. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
 
-`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
+`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × feeGas(tx)`. Two switches in [`../hegota.ts`](../hegota.ts) track EIPs #12973: `SIGNATURE_FLOOR_GAS_PER_BYTE` (48) is the spec reading behind `maxGas`, set it to 64 if #12973 is dropped; `PROOF_FLOOR_12973_LIVE` (false) says whether the network charges it, set it true once devnet-1 does, and `feeGas` drops to `maxGas`. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
 
 | Export | What it does |
 | --- | --- |
@@ -145,12 +146,12 @@ Extra lean proofs (a rotation's new key) follow the account's proof. There is no
 | `paymentCall`, `erc20TransferCall`, `erc20ApproveCall`, `approveHashCall` | Calls with measured budgets |
 | `rotationCallsV3(newPk)` → `{calls, extraProofs}` | `rotate(0x81a3, newPk)` and the new key's proof. Spread both into `buildV3` and sign with both keys. |
 | `sweepCalls(to, {eth, tokens})` | Replace recovery phrase: every token, then the ETH. Build with `atomic: true`. |
-| `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the fee out of the ETH, so the account ends empty of these assets. |
-| `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `MAX_VERIFY_GAS` | Pricing and budgets |
+| `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. A token listed twice is merged. The account ends with none of the tokens; when it pays its own gas it keeps the unused part of the maximum fee in ETH. Throws if the assets cannot cover the fee or nothing would be left to move. |
+| `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `REPAY_GAS`, `repayFrameV3`, `MAX_VERIFY_GAS`, `STORAGE_SET_GAS`, `TIP_WEI` | Pricing and budgets |
 
 ### Gas per shape
 
-From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The harness does not apply #12973 (48 gas per proof byte in the floor), so its `max_gas` and gas used run higher than `maxGas`, which applies it.
+From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The harness does not apply #12973 (48 gas per proof byte in the floor), so its `max_gas` and gas used run higher than `maxGas`, which applies it. `buildV3` escrows `feeGas`: `maxGas` with proof bytes at the full 64 per byte until `PROOF_FLOOR_12973_LIVE` is set, so the maximum fee covers a network with or without #12973. The run asserts that `feeGas` equals the harness's `max_gas`.
 
 | Shape | Frame statuses | Gas used | `maxGas` | Reference `max_gas` | Prefix execution |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -162,7 +163,7 @@ From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes
 | Self-paid ETH payment | 1 1 1 | 452,904 | 528,152 | 636,504 | 33,600 |
 | Sponsored sweep (USDC, tEUR, ETH) | 1 1 1 1 1 1 1 1 | 865,112 | 860,424 | 963,032 | 41,700 |
 
-Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows about 0.000032 ETH and repays about 0.097 test USDC.
+Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows `feeGas` × price, about 0.000038 ETH, and repays about 0.113 test USDC.
 
 ## Sponsorship
 
@@ -172,13 +173,15 @@ Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, s
 - the sender runs exactly `RUNTIME_V3` and `signer()` reports a leanSPHINCS key,
 - the frames are exactly `[lean proof by that key, at most one more lean proof, secp proof for the sponsor, only_verify, pay, repay, calls]`, each lean proof claims the 40-byte signing hash with the exact proof budget, and the secp proof claims the 32-byte hash,
 - `only_verify` (flags 2) targets the sender and `pay` (flags 1) the sponsor, both with no data, and the prefix is within `MAX_VERIFY_GAS`,
-- the repay is exactly `usdc.transfer(sponsor, amount)`, no flags, with `amount` at least `repayUsdc(maxFee)`,
+- the repay is exactly `usdc.transfer(sponsor, amount)`, no flags, with `amount` at least `repayUsdc(maxFee)` and at least the budgets `buildV3` gives it (`REPAY_GAS`: 60,000 execution, 97,920 state). A starved repay would halt on its own while the calls after it still ran on the sponsor's ETH,
 - every later frame is a SENDER call with flags 0 or ATOMIC_BATCH, none touches the sponsor, and the last opens no batch,
 - every leanSPHINCS proof verifies (`verifyHegota`).
 
-The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1. The API adds the nonce, the account's USDC, the sponsor's ETH and the daily cap.
+The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1. The API passes `maxFeeWei = SPONSOR_MAX_FEE_WEI` (0.0002 ETH, about four rotations at the wallet's price `TIP_WEI`) and `maxTipWei = SPONSOR_MAX_TIP_WEI`, and adds the nonce, the account's USDC, the sponsor's ETH and the daily limits (`app/api/_limits.ts`).
 
-**Gas station.** If the public pool refuses the `pay` frame, the wallet uses `payment.kind: "station"`. `POST /api/station { account }` sends a v3 account a fixed top-up of test ETH (0.001) when it holds less than 0.0002 and at least the USDC worth of the top-up, once per account per 10 minutes, counted against the sponsor's daily cap. The account then pays its own gas and repays the sponsor in USDC.
+**Daily limits.** The API records each co-signature by (account, nonce) at its maximum fee before the signature leaves. Asking again at the same nonce, with another digest or a higher fee, counts once at the highest fee, because only one transaction per nonce can land and the sponsor signs only at the account's current nonce. So a co-signature that is never broadcast holds one maximum fee of the day's cap, and one account holds at most one at a time. The day's total stays under `SPONSOR_DAILY_CAP_WEI` (0.05 ETH) and one account's under `SPONSOR_ACCOUNT_DAILY_WEI` (10% of the cap). A request writes its record, lists again and keeps it only if the records ranked up to its own fit. What can still overshoot: a write that lands after a later request listed, and per account one held co-signature broadcast on a later day.
+
+**Gas station.** If the public pool refuses the `pay` frame, the wallet uses `payment.kind: "station"`. The station is off unless `STATION_ENABLED` is set; reth's devnet-1 pool admits the sponsor's `pay` frame, so the wallet should not need it. When on, `POST /api/station { account }` sends a v3 account a fixed top-up of test ETH (0.0002) when its pending balance is under 0.0001 and it holds at least the USDC worth of the top-up. One top-up per account in any 10 minutes, across UTC midnight too. The top-up is reserved before the send and released if the send fails, and counts against the same daily cap and account share as co-signatures. The account then pays its own gas and repays the sponsor in USDC.
 
 ## Authorization for Qrypt's APIs
 

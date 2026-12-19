@@ -8,6 +8,8 @@ import {
   decodeClaim,
   decodeHegota,
   encodeClaim,
+  feeGas,
+  FLOOR_GAS_PER_BYTE,
   encodeHegota,
   fillLeanProof,
   fillSecpProof,
@@ -18,6 +20,7 @@ import {
   LEANSPHINCS_VERIFIER,
   leanProofFrame,
   maxGas,
+  PROOF_FLOOR_12973_LIVE,
   SECP_CLAIM_PREFIX,
   SECP256K1_PROOF_GAS,
   SECP256K1_VERIFIER,
@@ -26,6 +29,7 @@ import {
   sigHash,
   sigHash40,
   signingPreimage,
+  TX_HASH_IS_SIG_HASH,
   txHash,
   type HegotaTx,
 } from "../packages/protocol/src/hegota.ts";
@@ -56,14 +60,20 @@ function checkHashes(tx: HegotaTx, v: { rawTransaction: string; sigHash: string;
 for (const v of hashVectors.vectors) {
   const tx = decodeHegota(v.rawTransaction as Hex);
   const h = checkHashes(tx, v);
-  assert.equal(h.txHash, v.txHash, `${v.name}: transaction hash is the signature hash`);
+  // #12974 names a transaction by its signature hash. TX_HASH_IS_SIG_HASH says whether the network does (reth devnet-1 does not).
+  assert.equal(h.sigHash, v.txHash, `${v.name}: #12974's transaction hash is the signature hash`);
   assert.equal(h.fullHash, v.fullHash);
+  assert.equal(h.txHash, TX_HASH_IS_SIG_HASH ? v.txHash : v.fullHash, `${v.name}: transaction hash under TX_HASH_IS_SIG_HASH`);
   assert.throws(() => decodeTx(v.rawTransaction as Hex), /unsupported Daisugi/);
 }
 const byName = (name: string) => decodeHegota(hashVectors.vectors.find((v) => v.name === name)!.rawTransaction as Hex);
-assert.equal(hegotaHashes(byName("replace-sighash-proof")).txHash, hegotaHashes(byName("mixed")).txHash);
+assert.equal(hegotaHashes(byName("replace-sighash-proof")).sigHash, hegotaHashes(byName("mixed")).sigHash);
 assert.notEqual(hegotaHashes(byName("replace-sighash-proof")).fullHash, hegotaHashes(byName("mixed")).fullHash);
-console.log("PASS", hashVectors.vectors.length, "EIP-8141 signature, transaction and full hash vectors (#12974)");
+console.log(
+  "PASS",
+  hashVectors.vectors.length,
+  `EIP-8141 signature and full hash vectors (#12974); the transaction hash is the ${TX_HASH_IS_SIG_HASH ? "signature hash (#12974 on)" : "full hash keccak256(raw) (#12974 off, as reth devnet-1 runs)"}`,
+);
 
 // A real secp256k1 signature and a 160-bit leanSPHINCS proof frame, as the verifiers of #12932 take them.
 const mixed = mixedSignatures.vector;
@@ -95,10 +105,15 @@ assert.equal(sponsorKey.address.toLowerCase(), eels.sponsor);
 for (const v of eels.vectors) {
   const tx = decodeHegota(v.rawTransaction as Hex);
   const h = checkHashes(tx, v);
-  assert.equal(h.txHash, v.txHash);
+  assert.equal(h.sigHash, v.txHash);
   assert.equal(h.fullHash, v.fullHash);
+  assert.equal(h.txHash, TX_HASH_IS_SIG_HASH ? h.sigHash : h.fullHash);
   assert.deepEqual(intrinsicGas(tx), { execution: BigInt(v.intrinsicExecution), floor: BigInt(v.calldataFloor) }, v.name);
   assert.equal(maxGas(tx), BigInt(v.maxGas), v.name);
+  // Upstream: EELS computes the 64 gas/byte floor and max_gas. Derived here: the 48 floor above (#12973).
+  assert.equal(intrinsicGas(tx, FLOOR_GAS_PER_BYTE).floor, BigInt(v.calldataFloorAt64), `${v.name}: EELS calldata floor`);
+  assert.equal(maxGas(tx, FLOOR_GAS_PER_BYTE), BigInt(v.maxGasAt64), `${v.name}: EELS max_gas`);
+  assert.equal(feeGas(tx), PROOF_FLOOR_12973_LIVE ? maxGas(tx) : BigInt(v.maxGasAt64), `${v.name}: the builders' escrow`);
   const rebuilt = tx.frames.map((f) => {
     if (f.target === LEANSPHINCS_VERIFIER) {
       const c = decodeClaim(f.data);
@@ -132,9 +147,14 @@ assert.equal(rebuildHegota(rpc).raw, encodeHegota(onNetwork));
 const { from, frames, ...rest } = rpc;
 const devnet0Names = { ...rest, sender: from, frames: frames.map(({ executionGas, stateGas, ...f }) => ({ ...f, gasLimit: executionGas, stateGasLimit: stateGas })) };
 assert.equal(rebuildHegota(devnet0Names).raw, encodeHegota(onNetwork));
-assert.throws(() => rebuildHegota({ ...rpc, hash: hegotaHashes(onNetwork).fullHash }), /hash mismatch/);
+const otherHash = TX_HASH_IS_SIG_HASH ? hegotaHashes(onNetwork).fullHash : hegotaHashes(onNetwork).sigHash;
+assert.throws(() => rebuildHegota({ ...rpc, hash: otherHash }), /hash mismatch/);
 assert.throws(() => rebuildHegota({ ...rpc, nonceKeys: ["0x1"] }), /Unsupported/);
-console.log("PASS", eels.vectors.length, "Qrypt-shaped vectors from execution-specs #4209: hashes, claims, intrinsic gas, floor, max gas");
+console.log(
+  "PASS",
+  eels.vectors.length,
+  "Qrypt-shaped vectors from execution-specs #4209: signing hashes, claims, intrinsic execution gas, 64 gas/byte floor and max_gas from EELS; the 48 gas/byte floor (#12973) and the #12974 hash are derived by the fixture script, pending upstream vectors",
+);
 
 // The proof frame data cases of execution-apis #907. Any verifier's data must hold a claim. A protocol verifier's data
 // is its claim alone, or exactly what the builders make from its key and proof.

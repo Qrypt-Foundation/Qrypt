@@ -1,20 +1,20 @@
 import { erc20Abi, isHex, size, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { decodeHegota, type HegotaTx } from "../../packages/protocol/src/hegota.js"
-import { checkSponsoredV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
+import { SPONSOR_MAX_FEE_WEI, SPONSOR_MAX_TIP_WEI, checkSponsoredV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
 import { SIGNER_CALLDATA } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
 import { chain, client } from "./_chain.js"
-import { limited, recordSponsored, SPONSOR_CAP_MESSAGE, sponsorHasRoom, stationTerms } from "./_limits.js"
+import { limited, reserveSponsored, SPONSOR_CAP_MESSAGE, SPONSOR_SHARE_MESSAGE, stationTerms, type LimitCode } from "./_limits.js"
 import { MAX_TX_BYTES, relayableTransaction } from "./hegota.js"
 
-/** The most one sponsored transaction may escrow, and the highest tip it may pay: the sponsor's own ETH is on the line. */
-const MAX_FEE_WEI = 10n ** 16n
-const MAX_TIP_WEI = 10n ** 9n
+/** The most one sponsored transaction may escrow. `SPONSOR_MAX_FEE_WEI` overrides the protocol default. */
+const maxFeeWei = () => BigInt(process.env.SPONSOR_MAX_FEE_WEI ?? SPONSOR_MAX_FEE_WEI)
 
 /**
- * GET -> { sponsor, usdc, usdcPerEth, station: { topUpWei, belowWei } }: the terms for `buildV3`'s `sponsor` and `station`
- * payments, and when /api/station tops an account up.
+ * GET -> { sponsor, usdc, usdcPerEth, maxFeeWei, station: { enabled, topUpWei, belowWei } }: the terms for `buildV3`'s
+ * `sponsor` and `station` payments, the most one sponsored transaction may escrow, and whether and when /api/station tops
+ * an account up.
  */
 export async function GET(): Promise<Response> {
   const station = stationTerms()
@@ -22,15 +22,16 @@ export async function GET(): Promise<Response> {
     sponsor: chain.sponsor,
     usdc: chain.usdc,
     usdcPerEth: chain.usdcPerEth.toString(),
-    station: { topUpWei: station.topUpWei.toString(), belowWei: station.belowWei.toString() },
+    maxFeeWei: maxFeeWei().toString(),
+    station: { enabled: station.enabled, topUpWei: station.topUpWei.toString(), belowWei: station.belowWei.toString() },
   })
 }
 
 class Refusal extends Error {
   status: number
-  /** Set for the daily cap, so the UI can tell it from other refusals. */
-  code?: "sponsor-cap"
-  constructor(message: string, status = 422, code?: "sponsor-cap") {
+  /** Set for the daily limits, so the UI can tell them from other refusals. */
+  code?: LimitCode
+  constructor(message: string, status = 422, code?: LimitCode) {
     super(message)
     this.status = status
     this.code = code
@@ -46,8 +47,10 @@ class Refusal extends Error {
  *   - `checkSponsoredV3` accepts the layout, the fee caps, the repay, the account's v3 code and current key, and every
  *     leanSPHINCS proof verifies,
  *   - the nonce is the sender's current one and the account holds the repay in USDC,
- *   - the sponsor holds the maximum fee in ETH, and today's co-signed maximum fees stay under SPONSOR_DAILY_CAP_WEI
- *     (api/_limits.ts); past it the answer is 503 `{ error, code: "sponsor-cap" }`.
+ *   - the sponsor holds the maximum fee in ETH, today's exposure stays under SPONSOR_DAILY_CAP_WEI and this account's under
+ *     its share, SPONSOR_ACCOUNT_DAILY_WEI (api/_limits.ts). Past the cap the answer is 503 `{ error, code: "sponsor-cap" }`,
+ *     past the share 429 `{ error, code: "sponsor-account-limit" }`. Co-signatures count per (account, nonce) at the
+ *     highest maximum fee, so asking again at the same nonce costs nothing more.
  * The wallet fills the signature in with `fillSecpProof(tx, sponsor, signature)` and sends the transaction itself.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -95,8 +98,8 @@ export async function POST(request: Request): Promise<Response> {
         usdc: chain.usdc,
         usdcPerEth: chain.usdcPerEth,
         chainId: chain.chainId,
-        maxFeeWei: MAX_FEE_WEI,
-        maxTipWei: MAX_TIP_WEI,
+        maxFeeWei: maxFeeWei(),
+        maxTipWei: SPONSOR_MAX_TIP_WEI,
         code: state.code,
         signer: state.signer,
       }))
@@ -106,22 +109,20 @@ export async function POST(request: Request): Promise<Response> {
     if (tx.nonce !== state.nonce) throw new Refusal(`stale nonce: the account is at ${state.nonce}, the transaction uses ${tx.nonce}`, 409)
     if (state.usdc < repay) throw new Refusal(`the account holds ${state.usdc} USDC base units, below the repay of ${repay}`)
     if (state.eth < tx.maxFee) throw new Refusal("the sponsor is out of ETH for this transaction", 503)
+    // Counted before the signature leaves: an uncounted signature would be spend the cap cannot see.
+    let reserved
     try {
-      if (!(await sponsorHasRoom(digest, tx.maxFee))) throw new Refusal(SPONSOR_CAP_MESSAGE, 503, "sponsor-cap")
-    } catch (err) {
-      throw err instanceof Refusal ? err : new Refusal("could not check the sponsor's budget for today", 502)
+      reserved = await reserveSponsored(tx.sender, tx.nonce, tx.maxFee)
+    } catch {
+      throw new Refusal("could not record the sponsor's spend for today", 502)
     }
+    if (!reserved.ok && reserved.code === "sponsor-account-limit") throw new Refusal(SPONSOR_SHARE_MESSAGE, 429, "sponsor-account-limit")
+    if (!reserved.ok) throw new Refusal(SPONSOR_CAP_MESSAGE, 503, "sponsor-cap")
   } catch (err) {
     if (err instanceof Refusal) return err.code ? limited(err.message, err.code, err.status) : json({ error: err.message }, err.status)
     return json({ error: (err as Error).message }, 422)
   }
 
-  // Count it before the signature leaves: an uncounted signature would be spend the cap cannot see.
-  try {
-    await recordSponsored(digest, tx.maxFee)
-  } catch {
-    return json({ error: "could not record the sponsor's spend for today" }, 502)
-  }
   const signature = await sponsor.sign({ hash: digest })
   return json({ signature })
 }

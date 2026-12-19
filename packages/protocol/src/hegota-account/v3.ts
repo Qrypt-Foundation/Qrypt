@@ -20,11 +20,13 @@ import {
   type Hex,
 } from "viem";
 
-export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
-export const CREATE2_DEPLOYER: Address = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
-export const SALT: Hex = toHex(0, { size: 32 });
-export const KEY_BYTES = 40;
-export const MSG_BYTES = 40;
+import { LEANSPHINCS_VERIFIER, MSG_LEN, PK_LEN } from "../../../lean/hegota/protocol.js";
+import { CREATE2_DEPLOYER, ZERO_SALT } from "../create2.js";
+
+export { CREATE2_DEPLOYER, LEANSPHINCS_VERIFIER };
+export const SALT: Hex = ZERO_SALT;
+export const KEY_BYTES = PK_LEN;
+export const MSG_BYTES = MSG_LEN;
 /** `k ‖ m` of every claim the account accepts: a 40-byte key and the 40-byte signature hash. */
 export const CLAIM_LENGTHS: Hex = "0x2828";
 
