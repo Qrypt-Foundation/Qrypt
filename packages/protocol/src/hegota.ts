@@ -1,4 +1,4 @@
-// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932, #12973 and #12974.
+// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932 and #12973, with #12974 behind a switch.
 // Offline only. No signer, RPC or admission policy.
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
 import { shake256 } from "../../lean/hegota/shake.js";
@@ -39,8 +39,11 @@ export const TX_VALUE_COST = 6_000n;
 export const FLOOR_GAS_PER_BYTE = 64n;
 /** EIPs #12973 (open): proof bytes for the two protocol verifiers. Set to FLOOR_GAS_PER_BYTE if it does not land. */
 export const SIGNATURE_FLOOR_GAS_PER_BYTE = 48n;
-/** EIPs #12974 (open): JSON-RPC names a transaction by its 32-byte signature hash. Set false to use the full hash. */
-export const TX_HASH_IS_SIG_HASH: boolean = true;
+/**
+ * EIPs #12974 (open): JSON-RPC would name a transaction by its 32-byte signature hash. Off: reth hegota-devnet-1 at
+ * 8e77317 names it by `keccak256(raw)` and returns null for `eth_getTransactionByHash(sigHash)`. Set true if #12974 lands.
+ */
+export const TX_HASH_IS_SIG_HASH: boolean = false;
 
 type Item = Hex | Item[];
 function requireField(ok: boolean, field: string): asserts ok {
