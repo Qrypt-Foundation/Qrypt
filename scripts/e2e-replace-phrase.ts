@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { chromium, type Page } from "playwright";
 import { encodeDeployData, encodeFunctionData, getAddress, parseAbi, parseEther, toHex } from "viem";
 import { call, forgeBytecode, place } from "./lib/hegota-deploy.ts";
+import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
@@ -83,13 +84,16 @@ try {
   await p.getByText(unknown, { exact: false }).first().waitFor();
   step("the review lists the new account and the unlisted token left behind", { target, shot: await shot(p, "r1-review") });
 
-  // The wallet onboards the new account (deploy and 100 test USDC) when it stores the new phrase.
-  await deployed(target);
-  await until("the new account's 100 test USDC", async () => (await balanceOf(USDC, target)) === 100_000_000n);
+  // Nothing is stored or onboarded before approval: the new account does not exist yet.
+  assert.equal(await read("eth_getCode", target, "latest"), "0x", "no onboarding before approval");
   const before = { eur: await balanceOf(TEUR, old), usdc: await balanceOf(USDC, old), eth: await ethOf(old) };
-  const newBefore = { usdc: await balanceOf(USDC, target) };
   const sponsorBefore = await balanceOf(USDC, SPONSOR);
   const { attempt, receipt } = await signAndSettle(p, old);
+  // After the sweep the wallet onboards the new account: a deploy and 100 test USDC on top of what moved.
+  await deployed(target);
+  const GRANT = 100_000_000n;
+  await until("the new account's test USDC grant", async () => (await balanceOf(USDC, target)) >= GRANT);
+  const newBefore = { usdc: GRANT };
   assert(receipt.frameReceipts?.every((f) => (f.outcome ? f.outcome === "succeeded" : Number(f.status) === 1)), "every frame succeeded");
   assert.equal(receipt.payer?.toLowerCase(), feePayer(old), "sponsored");
   assert.equal(await balanceOf(TEUR, target), before.eur, "all tEUR moved");
