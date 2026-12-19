@@ -32,7 +32,7 @@
         window.postMessage({ channel: CHANNEL, dir: "to-extension", id, method, params }, target)
       }).then((result) => {
         if (method === "eth_requestAccounts") {
-          emit("connect", { chainId: "0x2a0f1895" })
+          emit("connect", { chainId: "__QRYPT_CHAIN_ID_HEX__" })
           emit("accountsChanged", result)
         }
         return result

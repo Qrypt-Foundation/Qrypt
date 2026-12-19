@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
+import { chainIdHex, network, networkLabel } from "../packages/protocol/src/networks"
 
 /**
  * Builds the extension's pages (popup, fullscreen dashboard, onboarding, dapp approval) from the same `src` as the
@@ -10,6 +11,29 @@ import { defineConfig, type Plugin } from "vite"
  */
 const PAGES = resolve(import.meta.dirname, "src/extension")
 const OUT = resolve(import.meta.dirname, "../extension/dist")
+
+/** Fills the network tokens of the static files (manifest, background worker, in-page provider) from the network record. */
+function networkTokens(): Plugin {
+  const tokens: Record<string, string> = {
+    __QRYPT_RPC_ORIGIN__: new URL(network.rpc).origin,
+    __QRYPT_RPC__: network.rpc,
+    __QRYPT_CHAIN_ID_HEX__: chainIdHex,
+    __QRYPT_CHAIN_ID__: String(network.chainId),
+    __QRYPT_NETWORK_LABEL__: networkLabel,
+  }
+  return {
+    name: "qrypt-extension-network",
+    closeBundle() {
+      for (const name of ["manifest.json", "background.js", "inpage.js"]) {
+        const file = resolve(OUT, name)
+        let text = readFileSync(file, "utf8")
+        for (const [token, value] of Object.entries(tokens)) text = text.replaceAll(token, value)
+        if (text.includes("__QRYPT_")) throw Error(`${name} has an unfilled network token`)
+        writeFileSync(file, text)
+      }
+    },
+  }
+}
 
 /**
  * The extension reaches Qrypt's API at VITE_API_BASE, www.qrypt.money unless set. A build pointed anywhere else is a test
@@ -35,7 +59,7 @@ export default defineConfig({
   root: PAGES,
   base: "",
   publicDir: resolve(import.meta.dirname, "../extension/static"),
-  plugins: [react(), tailwindcss(), testHost()],
+  plugins: [react(), tailwindcss(), networkTokens(), testHost()],
   resolve: { alias: { "@": resolve(import.meta.dirname, "./src") } },
   define: {
     "import.meta.env.VITE_API_BASE": JSON.stringify(process.env.VITE_API_BASE ?? "https://www.qrypt.money"),

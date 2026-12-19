@@ -122,7 +122,7 @@ The first Hegotá release created v1 accounts. Those have a 79-byte runtime with
 
 ## Contracts
 
-Addresses are in [`deployments/705632405.json`](../deployments/705632405.json), which the app and the API bundle.
+Addresses are in [`deployments/current.json`](../deployments/current.json), a copy of the active network's deployment file that the app and the API bundle. The network itself (chain ID, genesis, RPC, explorer, faucet) is one record in [`packages/protocol/src/networks.json`](../packages/protocol/src/networks.json).
 
 | Contract | Address | Notes |
 | --- | --- | --- |

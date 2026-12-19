@@ -1,11 +1,7 @@
 import { formatUnits, getAddress, isAddressEqual, type Address } from "viem"
-import deployment from "../../../../deployments/705632405.json"
-import { hegota } from "../../../../packages/protocol/src/hegota-network"
+import { deployment } from "../../../../packages/protocol/src/deployment"
 import type { UniswapDeployment } from "../uniswap-v4"
 import type { Currency } from "../wallet/intents"
-
-if (BigInt(deployment.chainId) !== hegota.chainId)
-  throw Error("Deployment network mismatch")
 
 export const usdc: Currency = {
   address: getAddress(deployment.usdc),

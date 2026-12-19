@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { links } from "@/lib/site"
+import { network, networkLabel } from "../../../../packages/protocol/src/networks"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
 const HEGOTA_FIRST = "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3"
@@ -33,7 +34,7 @@ const PANELS = [
   {
     id: "signature",
     label: "Signature",
-    body: "Hegotá devnet-0 checks a leanSPHINCS proof before the account approves a transfer. The private key stays in a local vault.",
+    body: `${networkLabel} checks a leanSPHINCS proof before the account approves a transfer. The private key stays in a local vault.`,
     rows: [
       { k: "Signature", v: "5,646 bytes" },
       { k: "Public key", v: "36 bytes" },
@@ -50,7 +51,7 @@ const PANELS = [
       { k: "Sponsored first payment", v: <>1,440,384 gas, <Block hash={HEGOTA_SPONSORED} n={3339} network="hegota" /></> },
       { k: "Later payments", v: <>408,352 gas, <Block hash={HEGOTA_LATER} n={3346} network="hegota" /></> },
       { k: "Swap past its limit", v: <>Undone whole, <Block hash={HEGOTA_ROLLBACK} n={3343} network="hegota" /></> },
-      { k: "Chain ID", v: "705632405" },
+      { k: "Chain ID", v: String(network.chainId) },
     ],
     link: { href: `/inspect?network=hegota&tx=${HEGOTA_SPONSORED}`, label: "Inspect a sponsored payment" },
   },

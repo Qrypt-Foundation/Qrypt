@@ -3,6 +3,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, SALT } from "../../packages/protocol/src/hegota-account/index.js"
 import { identityV2 } from "../../packages/protocol/src/hegota-account/v2.js"
+import { networkLabel } from "../../packages/protocol/src/networks.js"
 import { json } from "./_account-auth.js"
 import { chain, client } from "./_chain.js"
 import { clientIp, limited, ONBOARD_LIMIT_MESSAGE, onboardLimit, onboardingsToday, recordOnboarding } from "./_limits.js"
@@ -17,7 +18,7 @@ const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
 
 const devnet = defineChain({
   id: Number(chain.chainId),
-  name: "Hegotá devnet-0",
+  name: networkLabel,
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: [chain.rpc] } },
 })

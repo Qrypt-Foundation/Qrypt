@@ -3,7 +3,7 @@
   "name": "Qrypt",
   "version": "0.5.0",
   "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
-  "description": "A post-quantum wallet for Hegotá devnet-0 test ETH, test USDC and test tEUR, with gas paid in test USDC and local encrypted backups.",
+  "description": "A post-quantum wallet for __QRYPT_NETWORK_LABEL__ test ETH, test USDC and test tEUR, with gas paid in test USDC and local encrypted backups.",
   "icons": {
     "128": "icon-128.png"
   },
@@ -43,7 +43,7 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://rpc.hegota-devnet-0.ethpandaops.io/*",
+    "__QRYPT_RPC_ORIGIN__/*",
     "https://www.qrypt.money/*"
   ]
 }

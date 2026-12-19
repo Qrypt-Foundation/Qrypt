@@ -13,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { LIMITS, REVISIONS, type Revision } from "@/lib/inspect/decode"
 import { EXAMPLES, READ_METHODS } from "@/lib/inspect/lookup"
 import { VECTORS, type Vector } from "@/lib/inspect/vectors"
+import { networkLabel } from "../../../../packages/protocol/src/networks"
 
 const Upgrade = lazy(() => import("./upgrade"))
 
@@ -84,7 +85,7 @@ function Lookup({ network,onNetwork,hash, onHash, onLookup, looking, lookupError
         }}
       >
         <FieldGroup>
-          <select className="rounded-lg border bg-background p-2" aria-label="Network" value={network} disabled={looking} onChange={e=>onNetwork(e.target.value as Revision)}><option value="hegota">Hegotá devnet-0</option><option value="daisugi">Daisugi · retired</option></select>
+          <select className="rounded-lg border bg-background p-2" aria-label="Network" value={network} disabled={looking} onChange={e=>onNetwork(e.target.value as Revision)}><option value="hegota">{networkLabel}</option><option value="daisugi">Daisugi · retired</option></select>
           <Field data-invalid={lookupError ? true : undefined}>
             <FieldLabel htmlFor="inspect-hash">Transaction hash</FieldLabel>
             <InputGroup>

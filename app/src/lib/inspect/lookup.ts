@@ -1,5 +1,6 @@
 import { endpoint } from "../hegota/rpc"
 import { hegota, rebuildHegota, type HegotaRpcTx } from "../../../../packages/protocol/src/hegota-network"
+import { network } from "../../../../packages/protocol/src/networks"
 import { decodeHegotaTx, decodeDaisugi } from "./decode"
 // Read-only lookup. Four public JSON-RPC reads; nothing is signed or sent.
 import { keccak256, isAddressEqual, type Address, type Hex } from "viem"
@@ -17,16 +18,18 @@ export const READ_METHODS = [
 type Method = (typeof READ_METHODS)[number]
 
 /** The Daisugi hashes come from scripts/verify-lean-execution.ts and the offline archive; Qrypt's Hegotá payment from scripts/hegota-canary.ts. */
-export const EXAMPLES = [
+const ALL_EXAMPLES = [
   {
     hash: "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3" as Hex,
     network: "hegota",
+    devnet: "devnet-0",
     label: "Qrypt first payment",
     description: "Deploys the account and pays from it in one transaction. Block 3124.",
   },
   {
     hash: "0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8" as Hex,
     network: "hegota",
+    devnet: "devnet-0",
     label: "Hegotá payment",
     description: "Native leanSPHINCS proof in block 3000. Public network example.",
   },
@@ -43,6 +46,9 @@ export const EXAMPLES = [
     description: "Sponsor EOA pays gas and is repaid in USDC within the same transaction.",
   },
 ] as const
+
+/** A Hegotá example is a transaction of one devnet, so it is offered only while that devnet is the active network. */
+export const EXAMPLES = ALL_EXAMPLES.filter((e) => !("devnet" in e) || e.devnet === network.name)
 
 const TIMEOUT_MS = 15_000
 const MAX_RESPONSE_CHARS = 512 * 1024

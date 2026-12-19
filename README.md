@@ -67,7 +67,7 @@ The dev server also reads `.env.local`. Keys live in `.qpay/`, which is never co
 
 | Variable | Where | What |
 | --- | --- | --- |
-| `SPONSOR_KEY` | server | The gas sponsor's EOA. Its address must equal `sponsor` in `deployments/705632405.json`. |
+| `SPONSOR_KEY` | server | The gas sponsor's EOA. Its address must equal `sponsor` in `deployments/current.json`. |
 | `ONBOARD_KEY` | server | The EOA that deploys new accounts and mints their test USDC. Its address must equal `onboard`. |
 | `BLOB_READ_WRITE_TOKEN` | server | Vercel Blob store for passkey recovery and push subscriptions |
 | `QPAY_NODE_RPC` | server and scripts, optional | Node RPC. Defaults to `rpc` in the manifest. |
@@ -103,7 +103,8 @@ pnpm test:push
 | `packages/lean/hegota/` | The leanSPHINCS signer |
 | `extension/` | MV3 extension shell. Its pages are built from `app/src` into `extension/dist`. |
 | `scripts/deploy-hegota.ts` | Deploys test tokens and Uniswap v4 and writes the manifest |
-| `deployments/705632405.json` | Live Hegotá devnet-0 addresses, bundled into the app and the API |
+| `deployments/current.json` | The active network's contract addresses, bundled into the app and the API (`pnpm set-network` and `scripts/deploy-hegota.ts` write it) |
+| `packages/protocol/src/networks.json` | The Hegotá network record (chain id, genesis, RPC, explorer, faucet), one per devnet, and which is active |
 | `spikes/hegota-client/` | Reference-client checks, with evidence in `evidence/` |
 | `spikes/hegota-live/` | Live probes: the mempool cap, Falcon, sponsorship and every account v2 shape |
 | `.audit/hegota-port.tsv` | Decision log of the Hegotá port, with evidence |

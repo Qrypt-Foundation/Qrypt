@@ -19,6 +19,7 @@ import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
 import { reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
+import { networkLabel } from "../../../packages/protocol/src/networks"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
   const [request, setRequest] = useState<QryptRequest>()
@@ -56,7 +57,7 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
           <CardTitle className="flex items-center gap-2">
             <LogoMark className="size-5" />
             Qrypt
-            <Badge variant="outline">Hegotá devnet-0</Badge>
+            <Badge variant="outline">{networkLabel}</Badge>
           </CardTitle>
           <CardDescription>
             <span className="break-all">{request.origin}</span> is asking your
