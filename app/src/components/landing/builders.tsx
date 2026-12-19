@@ -7,11 +7,6 @@ import { links } from "@/lib/site"
 import { network, networkLabel } from "../../../../packages/protocol/src/networks"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
-const HEGOTA_FIRST = "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3"
-const HEGOTA_SPONSORED = "0x65970072eec57e54725e533bcbf1517cdaf0714cd29492673d8133c105f019dd"
-const HEGOTA_LATER = "0xe54b3f4bdb931e4e5dc7258897db023cb633c0f423c8ea987fcca89f0bff4e7b"
-const HEGOTA_ROLLBACK = "0x31ea15778617ae9c68b65172b2b2fa018ca01e3876f9d9f5627ed6ace2741859"
-const HEGOTA_ROTATE = "0xcfda18ddca854fb1f28cb13b0170eaa7a27517098d29756532a2b8ce5acfccde"
 const blob = (path: string) => `${links.repo}/blob/main/${path}`
 
 type Panel = {
@@ -22,23 +17,24 @@ type Panel = {
   link: { href: string; label: string }
 }
 
-function Block({ hash, n, network }: { hash: string; n: number; network?: "hegota" }) {
+function Block({ hash, n }: { hash: string; n: number }) {
   return (
-    <a href={`/inspect?${network ? `network=${network}&` : ""}tx=${hash}`} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
+    <a href={`/inspect?tx=${hash}`} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-4 hover:decoration-foreground">
       block {n}
     </a>
   )
 }
 
+// Gas from the devnet-1 reference client, spikes/hegota-client/evidence/tx-v3-report.json.
 const PANELS = [
   {
     id: "signature",
     label: "Signature",
-    body: `${networkLabel} checks a leanSPHINCS proof before the account approves a transfer. The private key stays in a local vault.`,
+    body: `${networkLabel} checks a leanSPHINCS proof of the transaction's 40-byte signing hash before your account approves it. The private key stays in a local vault.`,
     rows: [
-      { k: "Signature", v: "5,646 bytes" },
-      { k: "Public key", v: "36 bytes" },
-      { k: "Signatures per key", v: "340,000 (standard)" },
+      { k: "Signature", v: "6,772 bytes" },
+      { k: "Public key", v: "40 bytes" },
+      { k: "Signatures per key", v: "130,687 (standard)" },
       { k: "Hash", v: "SHAKE256" },
     ],
     link: { href: blob("packages/lean/hegota/scheme.ts"), label: "Read the signer" },
@@ -46,38 +42,38 @@ const PANELS = [
   {
     id: "transaction",
     label: "Transaction",
-    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. A sponsor can pay the gas and take test USDC back in the same transaction, so a new account needs no ETH. Swaps run as one atomic batch.",
+    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. A sponsor pays the gas and takes test USDC back in the same transaction, so a new account needs no ETH. Swaps run as one atomic batch.",
     rows: [
-      { k: "Sponsored first payment", v: <>1,440,384 gas, <Block hash={HEGOTA_SPONSORED} n={3339} network="hegota" /></> },
-      { k: "Later payments", v: <>408,352 gas, <Block hash={HEGOTA_LATER} n={3346} network="hegota" /></> },
-      { k: "Swap past its limit", v: <>Undone whole, <Block hash={HEGOTA_ROLLBACK} n={3343} network="hegota" /></> },
+      { k: "Sponsored payment", v: "569,960 gas" },
+      { k: "Validation prefix", v: "41,700 of 100,000 gas" },
+      { k: "Fee repaid", v: "about 0.097 test USDC" },
       { k: "Chain ID", v: String(network.chainId) },
     ],
-    link: { href: `/inspect?network=hegota&tx=${HEGOTA_SPONSORED}`, label: "Inspect a sponsored payment" },
+    link: { href: "/inspect", label: "Open the inspector" },
   },
   {
     id: "recovery",
     label: "Recovery",
-    body: "Your key is encrypted on your device and unlocks with a password or passkey. You can also keep a copy encrypted under your passkey, or rotate to a new key without changing your address.",
+    body: "Every key comes from your 24-word recovery phrase, which you confirm before the wallet opens. Your device unlocks with a password or passkey, a passkey can keep an encrypted copy of the phrase, and rotating to the next key keeps your address.",
     rows: [
+      { k: "Root", v: "24-word recovery phrase" },
       { k: "Unlock", v: "Password or passkey" },
-      { k: "Backup", v: "Encrypted file" },
       { k: "Cloud recovery", v: "Passkey encrypted" },
-      { k: "Key rotation", v: <>Same address, <Block hash={HEGOTA_ROTATE} n={3345} network="hegota" /></> },
+      { k: "Key rotation", v: "Same address, 921,960 gas" },
     ],
-    link: { href: blob("docs/research/hegota-transition.md#wallet-and-trust-boundaries"), label: "Wallet notes" },
+    link: { href: blob("docs/adr/0002-recovery-phrase-is-the-root.md"), label: "Why the phrase is the root" },
   },
   {
     id: "next",
     label: "What's next",
-    body: "Hegotá devnet-1 is planned next, and core devs are weighing larger leanSPHINCS parameters. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh profile. Daisugi retired on 14 December 2026, and its results are archived.",
+    body: "Qrypt runs its own account on Hegotá devnet-1 until the protocol's default account supports ERC-1271 app signatures. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh start. Daisugi retired on 14 December 2026, and its results are archived.",
     rows: [
-      { k: "Native verification", v: "21,300 gas incl. access" },
-      { k: "First Hegotá payment", v: <>699,766 gas, <Block hash={HEGOTA_FIRST} n={3124} network="hegota" /></> },
-      { k: "Proposed parameters", v: "160-bit, ~6.7 KB signatures" },
+      { k: "Native verification", v: "23,600 gas incl. access" },
+      { k: "Signing hash", v: "40 bytes" },
+      { k: "Status", v: "Developer preview" },
       { k: "Daisugi first payment", v: <>371,698 gas, <Block hash={FIRST_PAYMENT} n={180308} /></> },
     ],
-    link: { href: blob("docs/research/hegota-transition.md"), label: "Transition notes" },
+    link: { href: blob("docs/adr/0003-custom-account-v3-until-default-account-has-erc-1271.md"), label: "Why a custom account" },
   },
 ] as const satisfies readonly Panel[]
 
