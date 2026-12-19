@@ -1,9 +1,11 @@
+// Read-only: the network in networks.json answers with the recorded chain id and genesis, has a fresh head and the
+// CREATE2 deployer, and every contract in deployments/current.json has code.
 import assert from "node:assert/strict";
-import { keccak256, type Hex } from "viem";
+import { keccak256, type Address, type Hex } from "viem";
 import { rpc } from "@qpay/frametx";
-import { hegota as net, rebuildHegota, type HegotaRpcTx } from "../packages/protocol/src/hegota-network.ts";
+import { deployment } from "../packages/protocol/src/deployment.ts";
+import { hegota as net } from "../packages/protocol/src/hegota-network.ts";
 import { checkNetwork } from "../packages/protocol/src/profiles.ts";
-import { verifyHegota } from "../packages/lean/hegota/protocol.ts";
 
 const read = <T>(method: string, ...params: unknown[]) => rpc<T>(net.rpc, method, params);
 type Block = { hash: Hex; number: Hex; timestamp: Hex };
@@ -15,27 +17,16 @@ const [chain, genesis, head, code] = await Promise.all([
   read<Hex>("eth_getCode", net.deployer, "latest"),
 ]);
 checkNetwork(net, chain, genesis.hash);
-assert(Math.abs(Date.now() / 1000 - Number(head.timestamp)) < 120);
+assert(Math.abs(Date.now() / 1000 - Number(head.timestamp)) < 120, "the head is stale");
 assert.equal(keccak256(code), net.deployerHash);
-const hash = "0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8";
-const json = await read<HegotaRpcTx>("eth_getTransactionByHash", hash);
-assert.equal(json.hash, hash);
-const { tx } = rebuildHegota(json);
-assert.deepEqual(verifyHegota(tx), [true]);
-assert.deepEqual(verifyHegota({ ...tx, nonce: tx.nonce + 1n }), [false]);
-const receipt = await read<{
-  transactionHash: Hex;
-  blockNumber: Hex;
-  blockHash: Hex;
-  frameReceipts: { status: Hex }[];
-}>("eth_getTransactionReceipt", hash);
-assert.equal(receipt.transactionHash, hash);
-assert.equal((await block(receipt.blockNumber)).hash, receipt.blockHash);
-assert.equal(receipt.frameReceipts.length, tx.frames.length);
-assert(receipt.frameReceipts.every((f) => Number(f.status) === 1));
-console.log(
-  "PASS Hegotá head",
-  Number(head.number),
-  "genesis, deployer, public proof, mutated nonce and receipt",
-  hash,
-);
+
+const { pools: _pools, ...uniswap } = deployment.uniswap;
+const contracts: Record<string, Address> = {
+  usdc: deployment.usdc as Address,
+  ...Object.fromEntries(deployment.tokens.map((t) => [t.symbol, t.address as Address])),
+  ...(uniswap as Record<string, Address>),
+};
+for (const [name, address] of Object.entries(contracts)) {
+  assert.notEqual(await read<Hex>("eth_getCode", address, "latest"), "0x", `${name} has no code at ${address}`);
+}
+console.log("PASS", net.label, "head", Number(head.number), "genesis, CREATE2 deployer and", Object.keys(contracts).length, "contracts");

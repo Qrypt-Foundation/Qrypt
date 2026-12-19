@@ -1,10 +1,11 @@
-// A deployed site's API, live on Hegotá devnet-0: onboard a fresh account, then a sponsored test USDC payment whose
+// A deployed site's API, live on the Hegotá network in networks.json: onboard a fresh account, then a sponsored test USDC payment whose
 // sponsor signature comes from the deployment and which is submitted through its relay. Also an auth-protected
 // recovery write. QRYPT_BASE is the site (default https://www.qrypt.money); QRYPT_COOKIE passes a preview's share cookie.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { hashMessage, sha256, toHex, type Address, type Hex } from "viem";
-import deployment from "../deployments/705632405.json" with { type: "json" };
+import { deployment } from "../packages/protocol/src/deployment.ts";
+import { chainIdHex, network, networkLabel } from "../packages/protocol/src/networks.ts";
 import { encodeHegota, hegotaHashes } from "../packages/protocol/src/hegota.ts";
 import { erc20TransferCall, fillSponsorProof, RUNTIME_V2, identityV2 } from "../packages/protocol/src/hegota-account/v2.ts";
 import { buildSponsored } from "../packages/protocol/src/hegota-account/sponsor.ts";
@@ -28,7 +29,7 @@ const ok = (cond: unknown, what: string) => {
   console.log("ok  ", what);
 };
 
-ok((await relay("eth_chainId")) === "0x2a0f1895", `${BASE} relays Hegotá devnet-0`);
+ok((await relay("eth_chainId")) === chainIdHex, `${BASE} relays ${networkLabel}`);
 const signer = new LeanSphincs(randomBytes(SEED_LEN));
 const pk = toHex(signer.publicKey);
 const account = identityV2(pk).address;

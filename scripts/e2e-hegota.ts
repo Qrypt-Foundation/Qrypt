@@ -1,4 +1,4 @@
-// The Hegotá wallet, live on devnet-0, through the real UI on a desktop viewport:
+// The Hegotá wallet, live on the Hegotá network in networks.json, through the real UI on a desktop viewport:
 // create (24 words shown, three typed back, a wrong word refused) -> onboard (test USDC, no ETH) -> sponsored USDC payment
 // -> mint -> fund ETH -> self-paid ETH payment -> the phrase read back from Settings -> Rotate key to the next index ->
 // sponsored payment with the new key -> dapp signMessage (ERC-1271) -> a legacy v1 account with ETH, moved to the

@@ -1,4 +1,4 @@
-// Passkey recovery for the Hegotá wallet, live on devnet-0, with Chromium's virtual WebAuthn authenticator (PRF) as
+// Passkey recovery for the Hegotá wallet, live on the Hegotá network in networks.json, with Chromium's virtual WebAuthn authenticator (PRF) as
 // Face ID: create with Face ID, save passkey recovery (the phrase's entropy, sealed under the passkey), refuse a forged
 // upload, wipe the browser and recover the same account (the wallet finds the onchain key and secures a fresh one first),
 // then rotate the key, save recovery again, wipe, and recover once more at the same address and pay.

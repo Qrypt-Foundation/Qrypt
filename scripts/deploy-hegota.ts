@@ -1,26 +1,35 @@
-// Deploys Qrypt's test tokens and Uniswap v4 on Hegotá devnet-0 from the deployer EOA (plain type-2 transactions), seeds
-// the two pools and writes deployments/705632405.json. Every step checks the chain first, so reruns skip what exists.
-//   npx tsx scripts/deploy-hegota.ts            deploy, seed, write the manifest
-//   npx tsx scripts/deploy-hegota.ts --verify   also check code, pools and quotes (read-only)
-//   npx tsx scripts/deploy-hegota.ts --swap     also swap 10 USDC for tEUR through the Universal Router
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// Deploys everything Qrypt needs on the Hegotá network in packages/protocol/src/networks.json (pnpm set-network picks it)
+// from the deployer EOA with plain type-2 transactions: the Arachnid CREATE2 deployer if the chain lacks it, test USDC,
+// tEUR, Permit2, Uniswap v4 (PoolManager, PositionManager, UniversalRouter, V4Quoter, StateView) and the USDC/tEUR and
+// ETH/USDC pools with liquidity. It writes the network's deployment file and deployments/current.json. Every step checks
+// the chain first, so reruns skip what exists.
+//   npx tsx scripts/deploy-hegota.ts                 funding checklist, then deploy, seed and write the manifest
+//   npx tsx scripts/deploy-hegota.ts --funding       the checklist only, no transactions
+//   npx tsx scripts/deploy-hegota.ts --verify        also check code, pools and quotes (read-only when nothing is missing)
+//   npx tsx scripts/deploy-hegota.ts --swap          also swap 10 USDC for tEUR through the Universal Router
+//   --deployer-key PATH  --sponsor-key PATH  --onboard-key PATH     key files (default .qpay/hegota-<role>.key)
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  createPublicClient, encodeDeployData, encodeFunctionData, erc20Abi, formatEther, http, maxUint160, maxUint256, parseAbi,
-  parseEther, parseUnits, type Abi, type Address, type Hex,
+  createPublicClient, encodeDeployData, encodeFunctionData, erc20Abi, formatEther, getContractAddress, http, keccak256, maxUint160,
+  maxUint256, parseAbi, parseEther, parseUnits, type Abi, type Address, type Hex,
 } from "viem";
 import {
   NATIVE, PERMIT2, abis, encodeMint, encodeSwapExactIn, fullRangeLiquidity, fullRangeTicks, poolId, poolKey, priceFromSqrt,
   sqrtPriceX96, type PoolKey, type UniswapDeployment,
 } from "../app/src/lib/uniswap-v4.ts";
-import { call, forgeBytecode, place } from "./lib/hegota-deploy.ts";
-import { chain, checkLive, eoa, net, read } from "./lib/hegota-live.ts";
+import { network } from "../packages/protocol/src/networks.ts";
+import { CREATE2_DEPLOYER, ZERO_SALT, call, ensureCreate2Deployer, forgeBytecode, hasCreate2Deployer, place } from "./lib/hegota-deploy.ts";
+import { chain, checkLive, eoa, net, read, useKeyFile } from "./lib/hegota-live.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const MANIFEST = resolve(ROOT, "deployments", `${net.chainId}.json`);
-const POOL_MANAGER: Address = "0x256a5106Db1Bd7Cc957f982291dE029cAA909156"; // CREATE2 salt 0, owner = deployer, block 3193
-/** The PoolManager landed in block 3193, the first Qrypt contract on this chain. */
-const START_BLOCK = 3192;
+const MANIFEST = resolve(ROOT, network.deploymentFile);
+const CURRENT = resolve(ROOT, "deployments/current.json");
+const args = process.argv.slice(2);
+for (const role of ["deployer", "sponsor", "onboard"]) {
+  const i = args.indexOf(`--${role}-key`);
+  if (i >= 0) useKeyFile(role, args[i + 1]);
+}
 const USDC_PER_ETH = 3000n * 10n ** 6n;
 const ETH_IN_POOL = parseEther("1");
 const UNSUBSCRIBE_GAS_LIMIT = 300_000n;
@@ -53,28 +62,42 @@ const mock = (file: string) => {
 /** `salt || initcode` of Permit2's mainnet deployment through the same CREATE2 deployer (tx 0xf2f1fe96…d377). */
 const PERMIT2_INPUT = readFileSync(resolve(ROOT, "scripts/lib/permit2-mainnet-create2.hex"), "utf8").trim() as Hex;
 
-async function deployAll() {
-  const usdc = await place(initcodeOf(mock("MockUSDC"), []), undefined, "MockUSDC");
-  const tEUR = await place(initcodeOf(mock("MockToken"), [TEST_EURO.name, TEST_EURO.symbol, TEST_EURO.decimals]), undefined, "tEUR");
+const ARTIFACT_POOL_MANAGER = artifact("v4-core/out/PoolManager.sol/PoolManager.json");
 
-  const permit2 = await place(`0x${PERMIT2_INPUT.slice(66)}`, `0x${PERMIT2_INPUT.slice(2, 66)}`, "Permit2");
-  if (permit2.toLowerCase() !== PERMIT2.toLowerCase()) throw Error(`Permit2 replay landed at ${permit2}, not ${PERMIT2}`);
+type Step = { name: string; label: string; initcode: Hex; salt: Hex; address: Address };
+const step = (name: string, label: string, initcode: Hex, salt: Hex = ZERO_SALT): Step => ({
+  name, label, initcode, salt, address: getContractAddress({ opcode: "CREATE2", from: CREATE2_DEPLOYER, salt, bytecode: initcode }),
+});
 
-  if (!(await hasCode(POOL_MANAGER))) throw Error(`PoolManager is missing at ${POOL_MANAGER}`);
-  const positionManager = await place(initcodeOf(UNI.positionManager, [POOL_MANAGER, PERMIT2, UNSUBSCRIBE_GAS_LIMIT, NATIVE, NATIVE]), undefined, "PositionManager");
-  const universalRouter = await place(
+/** Every contract in deployment order. Addresses are CREATE2 results, so they are known before anything is sent. */
+function layout() {
+  const usdc = step("usdc", "MockUSDC", initcodeOf(mock("MockUSDC"), []));
+  const tEUR = step("tEUR", "tEUR", initcodeOf(mock("MockToken"), [TEST_EURO.name, TEST_EURO.symbol, TEST_EURO.decimals]));
+  const permit2 = step("permit2", "Permit2", `0x${PERMIT2_INPUT.slice(66)}`, `0x${PERMIT2_INPUT.slice(2, 66)}`);
+  if (permit2.address.toLowerCase() !== PERMIT2.toLowerCase()) throw Error(`Permit2 replay lands at ${permit2.address}, not ${PERMIT2}`);
+  // The deployer owns the PoolManager (its constructor argument), so another deployer key means another address.
+  const poolManager = step("poolManager", "PoolManager", initcodeOf(ARTIFACT_POOL_MANAGER, [deployer]));
+  const positionManager = step("positionManager", "PositionManager", initcodeOf(UNI.positionManager, [poolManager.address, PERMIT2, UNSUBSCRIBE_GAS_LIMIT, NATIVE, NATIVE]));
+  const universalRouter = step(
+    "universalRouter",
+    "UniversalRouter",
     initcodeOf(UNI.universalRouter, [
       {
         permit2: PERMIT2, weth9: NATIVE, v2Factory: NATIVE, v3Factory: NATIVE, pairInitCodeHash: ZERO32, poolInitCodeHash: ZERO32,
-        v4PoolManager: POOL_MANAGER, v3NFTPositionManager: NATIVE, v4PositionManager: positionManager, spokePool: NATIVE,
+        v4PoolManager: poolManager.address, v3NFTPositionManager: NATIVE, v4PositionManager: positionManager.address, spokePool: NATIVE,
       },
     ]),
-    undefined,
-    "UniversalRouter",
   );
-  const quoter = await place(initcodeOf(UNI.quoter, [POOL_MANAGER]), undefined, "V4Quoter");
-  const stateView = await place(initcodeOf(UNI.stateView, [POOL_MANAGER]), undefined, "StateView");
-  return { usdc, tEUR, poolManager: POOL_MANAGER, positionManager, universalRouter, quoter, stateView };
+  const quoter = step("quoter", "V4Quoter", initcodeOf(UNI.quoter, [poolManager.address]));
+  const stateView = step("stateView", "StateView", initcodeOf(UNI.stateView, [poolManager.address]));
+  return [usdc, tEUR, permit2, poolManager, positionManager, universalRouter, quoter, stateView];
+}
+
+async function deployAll() {
+  const out: Record<string, Address> = {};
+  for (const s of layout()) out[s.name] = await place(s.initcode, s.salt, s.label);
+  const { usdc, tEUR, poolManager, positionManager, universalRouter, quoter, stateView } = out;
+  return { usdc, tEUR, poolManager, positionManager, universalRouter, quoter, stateView };
 }
 
 type Deployed = Awaited<ReturnType<typeof deployAll>>;
@@ -86,12 +109,14 @@ const poolState = async (d: Deployed, key: PoolKey) => {
   return { sqrtP, liquidity };
 };
 
+// Each pool is priced as "`amountB` of B is worth `amountA` of A" and seeded with exactly those amounts.
+const poolSpecs = (usdc: Address, tEUR: Address) => [
+  { label: "USDC/tEUR 0.05%", a: tEUR, b: usdc, amountA: parseUnits("1000000", 6), amountB: parseUnits("1080000", 6), fee: 500, tickSpacing: 10 },
+  { label: "ETH/USDC 0.30%", a: NATIVE, b: usdc, amountA: ETH_IN_POOL, amountB: (ETH_IN_POOL * USDC_PER_ETH) / 10n ** 18n, fee: 3000, tickSpacing: 60 },
+];
+
 async function seedPools(d: Deployed) {
-  // Each pool is priced as "`amountB` of B is worth `amountA` of A" and seeded with exactly those amounts.
-  const specs = [
-    { label: "USDC/tEUR 0.05%", a: d.tEUR, b: d.usdc, amountA: parseUnits("1000000", 6), amountB: parseUnits("1080000", 6), fee: 500, tickSpacing: 10 },
-    { label: "ETH/USDC 0.30%", a: NATIVE, b: d.usdc, amountA: ETH_IN_POOL, amountB: (ETH_IN_POOL * USDC_PER_ETH) / 10n ** 18n, fee: 3000, tickSpacing: 60 },
-  ];
+  const specs = poolSpecs(d.usdc, d.tEUR);
   const keys: PoolKey[] = [];
   for (const p of specs) {
     const key = poolKey(p.a, p.b, p.fee, p.tickSpacing);
@@ -134,7 +159,7 @@ async function approve(token: Address, spender: Address, amount: bigint) {
     await call(PERMIT2, encodeFunctionData({ abi: abis.permit2, functionName: "approve", args: [token, spender, maxUint160, 2 ** 48 - 1] }), `permit2 ${token} to ${spender}`);
 }
 
-function writeManifest(d: Deployed, pools: PoolKey[]) {
+function writeManifest(d: Deployed, pools: PoolKey[], startBlock: number) {
   const previous = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, "utf8")) : {};
   const uniswap: UniswapDeployment = {
     poolManager: d.poolManager, positionManager: d.positionManager, universalRouter: d.universalRouter, quoter: d.quoter,
@@ -144,9 +169,7 @@ function writeManifest(d: Deployed, pools: PoolKey[]) {
   // set; Hegotá has no Qrypt account deployment yet.
   const manifest = {
     chainId: Number(net.chainId),
-    rpc: net.rpc,
-    explorer: net.explorer,
-    startBlock: previous.startBlock ?? START_BLOCK,
+    startBlock: previous.startBlock ?? startBlock,
     usdc: d.usdc,
     sponsor: eoa("sponsor").account.address,
     onboard: eoa("onboard").account.address,
@@ -155,7 +178,8 @@ function writeManifest(d: Deployed, pools: PoolKey[]) {
     uniswap,
   };
   writeFileSync(MANIFEST, JSON.stringify(manifest, null, 2) + "\n");
-  console.log("written", MANIFEST);
+  copyFileSync(MANIFEST, CURRENT);
+  console.log("written", MANIFEST, "and", CURRENT);
 }
 
 async function verify(d: Deployed, pools: PoolKey[]) {
@@ -193,15 +217,72 @@ async function swap(d: Deployed, pools: PoolKey[]) {
   console.log(`USDC ${Number(after.usdc - before.usdc) / 1e6}, tEUR +${Number(after.tEUR - before.tEUR) / 1e6}, ETH ${formatEther(after.eth - before.eth)}`);
 }
 
+const SPONSOR_ETH = parseEther("2");
+const ONBOARD_ETH = parseEther("1");
+/** Rough gas units for one contract deployment and for seeding one pool, state gas included. */
+const DEPLOY_GAS = 6_000_000n;
+const SEED_GAS = 12_000_000n;
+
+/** What is not on the chain yet, read-only. The pool check needs StateView, so without it both pools are pending. */
+async function pending() {
+  const steps = layout();
+  const missing: Step[] = [];
+  for (const s of steps) if (!(await hasCode(s.address))) missing.push(s);
+  const [usdc, tEUR] = steps;
+  const stateView = steps.find((s) => s.name === "stateView")!;
+  const pools: string[] = [];
+  for (const p of poolSpecs(usdc.address, tEUR.address)) {
+    const seeded =
+      !missing.some((s) => s.name === "stateView" || s.name === "poolManager") &&
+      (await poolState({ stateView: stateView.address } as Deployed, poolKey(p.a, p.b, p.fee, p.tickSpacing))).liquidity > 0n;
+    if (!seeded) pools.push(p.label);
+  }
+  return { missing, pools };
+}
+
+const eth = (wei: bigint) => `${formatEther(wei)} ETH`;
+
+/** Prints who needs how much test ETH and returns whether the deployer can finish the work. Keys are never printed. */
+async function fundingChecklist() {
+  const { missing, pools } = await pending();
+  const arachnid = !(await hasCreate2Deployer());
+  const price = BigInt(await read("eth_gasPrice")) * 2n;
+  const ethPool = pools.includes("ETH/USDC 0.30%") ? ETH_IN_POOL : 0n;
+  const gas = ((BigInt(missing.length) * DEPLOY_GAS + BigInt(pools.length) * SEED_GAS) * price * 125n) / 100n;
+  const deployerNeeds = missing.length + pools.length + Number(arachnid) === 0 ? 0n : gas + ethPool + (arachnid ? parseEther("0.01") : 0n);
+  const rows = [
+    { role: "deployer", needs: deployerNeeds, note: `${missing.length} contracts and ${pools.length} pools to go${arachnid ? ", plus the Arachnid CREATE2 deployer" : ""}${ethPool ? `; ${eth(ETH_IN_POOL)} of it seeds the ETH/USDC pool` : ""}` },
+    { role: "sponsor", needs: SPONSOR_ETH, note: "pays the gas of sponsored transactions, up to 0.01 ETH each; /api/sponsor answers 503 when empty" },
+    { role: "onboard", needs: ONBOARD_ETH, note: "deploys and funds each new account, about 0.003 ETH each" },
+  ];
+  console.log(`\nFunding checklist for ${network.name} (chain ${net.chainId}). Faucet: ${net.faucet}`);
+  let short = false;
+  for (const r of rows) {
+    const address = eoa(r.role).account.address;
+    const balance = BigInt(await read("eth_getBalance", address, "latest"));
+    const lack = r.needs > balance ? r.needs - balance : 0n;
+    if (r.role === "deployer" && lack > 0n) short = true;
+    console.log(`${r.role.padEnd(9)} ${address}  has ${eth(balance)}, wants ${eth(r.needs)}${lack > 0n ? `, send ${eth(lack)}` : ", funded"}`);
+    console.log(`          ${r.note}`);
+  }
+  if (missing.length) console.log(`\nto deploy: ${missing.map((s) => s.label).join(", ")}${pools.length ? `; to seed: ${pools.join(", ")}` : ""}`);
+  console.log("");
+  return { short, done: missing.length + pools.length === 0 && !arachnid };
+}
+
 async function main() {
   const tip = await checkLive();
-  console.log("head", Number(tip.number), "deployer", deployer, formatEther(BigInt(await read("eth_getBalance", deployer, "latest"))), "ETH");
+  console.log(`${network.name}: head ${Number(tip.number)}, ${net.rpc}`);
+  const { short } = await fundingChecklist();
+  if (args.includes("--funding")) return;
+  if (short) throw Error("The deployer is short of test ETH. Fund it from the list above and run this again.");
+  console.log(`Arachnid CREATE2 deployer: ${await ensureCreate2Deployer()}`);
   const d = await deployAll();
   const pools = await seedPools(d);
-  writeManifest(d, pools);
-  if (process.argv.includes("--verify") || process.argv.includes("--swap")) await verify(d, pools);
-  if (process.argv.includes("--swap")) await swap(d, pools);
-  for (const n of ["deployer", "onboard", "sponsor"]) console.log(n, eoa(n).account.address, formatEther(BigInt(await read("eth_getBalance", eoa(n).account.address, "latest"))), "ETH");
+  writeManifest(d, pools, Number(tip.number) - 1);
+  if (args.includes("--verify") || args.includes("--swap")) await verify(d, pools);
+  if (args.includes("--swap")) await swap(d, pools);
+  for (const n of ["deployer", "onboard", "sponsor"]) console.log(n, eoa(n).account.address, eth(BigInt(await read("eth_getBalance", eoa(n).account.address, "latest"))));
 }
 
 main().catch((err) => {

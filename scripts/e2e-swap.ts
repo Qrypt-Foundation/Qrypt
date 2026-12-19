@@ -1,4 +1,4 @@
-// Uniswap v4 swaps in the Hegotá wallet, live on devnet-0 through the real UI, from a zero-ETH account:
+// Uniswap v4 swaps in the Hegotá wallet, live on the network in networks.json through the real UI, from a zero-ETH account:
 // USDC -> tEUR as one atomic batch with the fee repaid in USDC, then a swap whose quote is inflated tenfold so the swap
 // frame fails: the approvals roll back with it, and only the sponsor repay (outside the batch) lands.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { encodeFunctionData, erc20Abi, getAddress, toHex, type Address } from "viem";
-import deployment from "../deployments/705632405.json" with { type: "json" };
+import { deployment } from "../packages/protocol/src/deployment.ts";
 import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,

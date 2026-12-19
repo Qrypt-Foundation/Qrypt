@@ -33,6 +33,8 @@
     "test:signer-fallback": "tsx scripts/e2e-signer-fallback.ts",
     "icons": "tsx scripts/make-icons.ts",
     "push-watcher": "tsx scripts/push-watcher.ts",
+    "set-network": "tsx scripts/set-network.ts",
+    "deploy:hegota": "tsx scripts/deploy-hegota.ts",
     "test:push": "tsx scripts/e2e-push.ts",
     "check:atomic": "tsx scripts/check-atomic.ts",
     "deploy:uniswap": "tsx scripts/deploy-uniswap.ts",

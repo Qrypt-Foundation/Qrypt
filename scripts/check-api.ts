@@ -1,4 +1,4 @@
-// Qrypt's serverless API against the live Hegotá devnet-0, without a browser. The route handlers run in-process (they are
+// Qrypt's serverless API against the live Hegotá network in networks.json, without a browser. The route handlers run in-process (they are
 // plain `Request -> Response` functions) with SPONSOR_KEY and ONBOARD_KEY loaded from the devnet keys under .qpay/, which are
 // never printed. Everything uses fresh leanSPHINCS keys whose seeds go to .qpay/hegota-api-check/<time>/ (disposable).
 //

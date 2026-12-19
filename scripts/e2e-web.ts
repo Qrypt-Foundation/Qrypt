@@ -1,4 +1,4 @@
-// The website wallet's desktop dashboard, live on Hegotá devnet-0: create and onboard, pin the inspector, check the
+// The website wallet's desktop dashboard, live on the Hegotá network in networks.json: create and onboard, pin the inspector, check the
 // signing key against the account, pay, load onchain activity (token and EIP-7708 ETH transfers), restore from the 24
 // words in a fresh browser (the wallet finds the onchain key, rotates to the next index, then pays), and keep the Daisugi
 // archive readable.

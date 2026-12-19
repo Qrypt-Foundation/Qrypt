@@ -1,4 +1,4 @@
-// Replace recovery phrase, live on Hegotá devnet-0 through the real UI: a wallet holding test USDC, tEUR, test ETH and a
+// Replace recovery phrase, live on the Hegotá network in networks.json through the real UI: a wallet holding test USDC, tEUR, test ETH and a
 // token Qrypt does not list. It gets a new 24-word phrase, which becomes a new account in the same wallet, and one
 // sponsored atomic transaction moves test ETH, test USDC and tEUR to it. The unknown token is listed as left behind and
 // stays in the old account, which still opens from the old phrase (restored in a fresh browser, funded for its fee).

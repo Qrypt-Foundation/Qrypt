@@ -1,11 +1,11 @@
 // Shared steps for the live Hegotá wallet e2e scripts. They drive the real UI at QRYPT_WALLET (a `vite` dev server with
-// SPONSOR_KEY and ONBOARD_KEY set, so /api/* runs locally) against live Hegotá devnet-0. Keys never print.
+// SPONSOR_KEY and ONBOARD_KEY set, so /api/* runs locally) against the live Hegotá network in networks.json. Keys never print.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
 import { erc20Abi, encodeFunctionData, getAddress, parseAbi, toHex, type Address, type Hex } from "viem";
-import deployment from "../../deployments/705632405.json" with { type: "json" };
+import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { RUNTIME_V2, identityV2 } from "../../packages/protocol/src/hegota-account/v2.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";

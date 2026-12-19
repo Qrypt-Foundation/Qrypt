@@ -1,4 +1,4 @@
-// The Chrome extension as a Hegotá wallet, live on devnet-0, in a fresh Chromium profile: create and onboard through the
+// The Chrome extension as a Hegotá wallet, live on the Hegotá network in networks.json, in a fresh Chromium profile: create and onboard through the
 // local /api/onboard, a sponsored payment from the toolbar popup, a dapp connecting over EIP-6963, a personal_sign and an
 // eth_signTypedData_v4 whose signatures the account accepts through ERC-1271, a dapp eth_sendTransaction, and a request
 // that arrives while the wallet is locked.
@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import { encodeFunctionData, getAddress, hashMessage, hashTypedData, hexToString, parseAbi, stringToHex, type Address, type Hex } from "viem";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
+import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
 import {
   SHOTS,
@@ -108,8 +109,8 @@ try {
   await qrypt.waitFor({ timeout: 15_000 });
   await approveIn(context, "Connect", () => qrypt.getByRole("button", { name: "Connect" }).click(), { shotName: "x4-approve-connect" });
   await dapp.getByText("Connected through Qrypt").waitFor({ timeout: 30_000 });
-  assert.equal(await dapp.evaluate(() => (window as unknown as { qrypt: { request(a: { method: string }): Promise<string> } }).qrypt.request({ method: "eth_chainId" })), "0x2a0f1895");
-  step("dapp found Qrypt through EIP-6963, connected, and eth_chainId is 0x2a0f1895", { shot: await shot(dapp, "x5-dapp-connected") });
+  assert.equal(await dapp.evaluate(() => (window as unknown as { qrypt: { request(a: { method: string }): Promise<string> } }).qrypt.request({ method: "eth_chainId" })), chainIdHex);
+  step("dapp found Qrypt through EIP-6963, connected, and eth_chainId is " + chainIdHex, { shot: await shot(dapp, "x5-dapp-connected") });
 
   // 4. personal_sign through the dapp's own button: the dapp checks it with ERC-1271 over the extension's RPC.
   const signApproval = await approveIn(context, "Sign message", () => dapp.getByRole("button", { name: "Sign a message" }).click(), {
@@ -138,7 +139,7 @@ try {
   step("personal_sign signature accepted by isValidSignature at the node", { message, signature: personal!.slice(0, 18) + "…" });
 
   const typed = {
-    domain: { name: "Qrypt e2e", version: "1", chainId: 705632405 },
+    domain: { name: "Qrypt e2e", version: "1", chainId: Number(network.chainId) },
     types: { Mail: [{ name: "to", type: "address" }, { name: "contents", type: "string" }] },
     primaryType: "Mail",
     message: { to: TIP_JAR, contents: "hello " + Date.now() },

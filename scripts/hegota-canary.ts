@@ -46,7 +46,7 @@ const active = code !== "0x";
 assert(!active || code.toLowerCase() === sender.runtime.toLowerCase());
 assert.equal(active, BigInt(nonce) > 0n);
 console.log(
-  "Hegotá devnet-0",
+  net.label,
   sender.address,
   formatEther(BigInt(funds)),
   "test ETH",

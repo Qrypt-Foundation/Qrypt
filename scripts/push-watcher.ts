@@ -2,14 +2,17 @@
 //   nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 //
 // Every minute it reloads the push subscriptions that accounts registered through /api/push (private Vercel Blob).
-// Every few seconds it reads new `Transfer` logs to those accounts on Hegotá devnet-0 (USDC, tEUR, and ETH through the
+// Every few seconds it reads new `Transfer` logs to those accounts on the Hegotá network in networks.json (USDC, tEUR, and ETH through the
 // EIP-7708 log from 0xff…fe) and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { del, get, list } from "@vercel/blob";
 import webpush, { WebPushError } from "web-push";
-import { createPublicClient, formatUnits, getAddress, http, parseAbiItem, zeroAddress, type Address } from "viem";
-import deployment from "../deployments/705632405.json" with { type: "json" };
+import { createPublicClient, formatUnits, getAddress, http, parseAbiItem, toHex, zeroAddress, type Address } from "viem";
+import { deployment } from "../packages/protocol/src/deployment.ts";
+import { hegota } from "../packages/protocol/src/hegota-network.ts";
+import { network } from "../packages/protocol/src/networks.ts";
+import { checkNetwork } from "../packages/protocol/src/profiles.ts";
 import { isPushEndpoint, PUSH_PREFIX, type PushRecord } from "../app/src/lib/push-format.ts";
 import { ROOT, STATE_DIR } from "./lib/config.ts";
 
@@ -20,7 +23,7 @@ for (const name of ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "BLOB_READ_WRITE_TO
 }
 webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "https://qrypt.money", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
 
-const RPC = process.env.QPAY_NODE_RPC ?? deployment.rpc;
+const RPC = process.env.QPAY_NODE_RPC ?? network.rpc;
 const STATE_FILE = process.env.QRYPT_PUSH_STATE ?? resolve(STATE_DIR, "push-watcher.json");
 const POLL_MS = 4_000;
 const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 60_000);
@@ -147,6 +150,7 @@ async function poll(last: bigint): Promise<bigint> {
 
 async function main() {
   chainId = await client.getChainId();
+  checkNetwork(hegota, toHex(chainId), (await client.getBlock({ blockNumber: 0n })).hash);
   const head = await client.getBlockNumber();
   const saved = loadCursor();
   let last = saved === null || saved > head || head - saved > MAX_CATCH_UP ? head : saved;

@@ -1,9 +1,10 @@
 // Deterministic CREATE2 deploys on Hegotá from the devnet deployer EOA (type-2 txs, gas from eth_estimateGas).
 import { readFileSync } from "node:fs";
-import { concat, getContractAddress, toHex, type Address, type Hex } from "viem";
+import { concat, formatEther, getContractAddress, keccak256, toHex, type Address, type Hex } from "viem";
+import { CREATE2_DEPLOYER_ADDRESS, CREATE2_DEPLOYER_CODE_HASH } from "../../packages/protocol/src/networks.ts";
 import { eoa, read, waitReceipt, walletOf } from "./hegota-live.ts";
 
-export const CREATE2_DEPLOYER: Address = "0x4e59b44847b379578588920ca78fbf26c0b4956c";
+export const CREATE2_DEPLOYER: Address = CREATE2_DEPLOYER_ADDRESS;
 export const ZERO_SALT = toHex(0, { size: 32 });
 
 export function forgeBytecode(root: string, file: string, name = file.replace(/\.(sol|yul)$/, "")): Hex {
@@ -40,4 +41,42 @@ export async function call(to: Address, data: Hex, label: string, { value = 0n, 
   if (Number(r.status) !== 1) throw Error(`${label} reverted in ${hash}`);
   console.log(`sent ${label} block ${Number(r.blockNumber)} gas ${Number(r.gasUsed)} ${hash}`);
   return r;
+}
+
+/**
+ * Arachnid's pre-EIP-155 deployment transaction (100 gwei x 100,000 gas, signed with r = s = 0x22..22). Its signer's
+ * nonce-0 CREATE2 address is `CREATE2_DEPLOYER`, so it works on any chain that accepts a transaction without a chain id.
+ */
+const ARACHNID_SIGNER: Address = "0x3fab184622dc19b6109349b94811493bf2a45362";
+const ARACHNID_FUNDING = 10n ** 16n;
+const ARACHNID_RAW: Hex =
+  "0xf8a58085174876e800830186a08080b853604580600e600039806000f350fe7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf31ba02222222222222222222222222222222222222222222222222222222222222222a02222222222222222222222222222222222222222222222222222222222222222";
+
+export const hasCreate2Deployer = async () => {
+  const code = await read<Hex>("eth_getCode", CREATE2_DEPLOYER, "latest");
+  return code !== "0x" && keccak256(code) === CREATE2_DEPLOYER_CODE_HASH;
+};
+
+/** Present on devnet-0's genesis. On another chain, replays the presigned transaction, or throws with what to ask for. */
+export async function ensureCreate2Deployer() {
+  if (await hasCreate2Deployer()) return "present";
+  const deployer = eoa("deployer").account.address;
+  try {
+    const balance = BigInt(await read("eth_getBalance", ARACHNID_SIGNER, "latest"));
+    if (balance < ARACHNID_FUNDING) {
+      const hash = await walletOf(eoa("deployer").key).sendTransaction({ to: ARACHNID_SIGNER, value: ARACHNID_FUNDING - balance });
+      await waitReceipt(hash);
+    }
+    const hash = await read<Hex>("eth_sendRawTransaction", ARACHNID_RAW);
+    await waitReceipt(hash);
+    if (!(await hasCreate2Deployer())) throw Error("the transaction landed but the deployer has the wrong code");
+  } catch (e) {
+    throw Error(
+      `There is no Arachnid CREATE2 deployer at ${CREATE2_DEPLOYER} and its presigned deployment transaction did not work (${(e as Error).message}). ` +
+        `Every Qrypt contract and account address is CREATE2 through it. Ask the devnet operators for it in the genesis alloc or an allowance for a transaction without a chain id; ` +
+        `${ARACHNID_SIGNER} may hold up to ${formatEther(ARACHNID_FUNDING)} ETH from the funding step, and ${deployer} paid for it.`,
+    );
+  }
+  console.log(`deployed the Arachnid CREATE2 deployer at ${CREATE2_DEPLOYER}`);
+  return "deployed";
 }

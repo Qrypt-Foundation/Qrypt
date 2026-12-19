@@ -1,4 +1,4 @@
-// The Hegotá wallet on a phone viewport, live on devnet-0: create and onboard, the five-tab bar with Swap, the page
+// The Hegotá wallet on a phone viewport, live on the Hegotá network in networks.json: create and onboard, the five-tab bar with Swap, the page
 // fits the screen, a pay link opens the wallet with the payment filled in and pays it with the fee in test USDC, and
 // Receive builds a pay link that parses back to the same request.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
