@@ -23,7 +23,7 @@ export async function checkLive() {
   return tip;
 }
 
-export type FrameReceipt = { status: Hex; gasUsed: Hex; logs: unknown[] };
+export type FrameReceipt = { status: Hex; outcome?: string; gasUsed: Hex; logs: unknown[] };
 export type Receipt = {
   transactionHash: Hex;
   blockNumber: Hex;
@@ -46,7 +46,8 @@ export async function waitReceipt(hash: Hex, timeoutMs = 180_000): Promise<Recei
   throw Error("No receipt within " + timeoutMs / 1000 + " s for " + hash);
 }
 
-const QPAY = ".qpay";
+/** Where the devnet keys live. QRYPT_QPAY points a worktree at the main checkout's keys. */
+const QPAY = process.env.QRYPT_QPAY ?? ".qpay";
 
 const keyPaths = new Map<string, string>();
 /** Reads the EOA `name` from `path` instead of .qpay/hegota-<name>.key (a fresh network wants a fresh deployer key). */

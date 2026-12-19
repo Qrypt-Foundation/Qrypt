@@ -7,12 +7,11 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
-import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
-import { read } from "./lib/hegota-live.ts";
+import type { Address } from "viem";
+import { PK_LEN, SIG_LEN } from "../packages/lean/hegota/protocol.ts";
 import {
   RECIPIENT,
   SHOTS,
-  SPONSOR,
   USDC,
   WALLET,
   balanceOf,
@@ -22,7 +21,9 @@ import {
   deployed,
   evidence,
   faceId,
+  feePayer,
   go,
+  keyOf,
   shot,
   signAndSettle,
   step,
@@ -52,8 +53,7 @@ async function wipeAndRecover(p: Page) {
   await p.getByText("Securing your wallet").waitFor({ timeout: 300_000 });
   return (await button(p, "Copy wallet address").getAttribute("title", { timeout: 600_000 }))!;
 }
-const keyHash = async (account: Address): Promise<Hex> =>
-  ("0x" + (await read<Hex>("eth_call", { to: account, data: encodeFunctionData({ abi: parseAbi(["function signer() view returns (address, bytes32)"]), functionName: "signer" }) }, "latest")).slice(66, 130)) as Hex;
+const keyHash = keyOf;
 async function pay(p: Page, address: `0x${string}`) {
   await go(p, "Send");
   await p.locator("#asset").getByRole("button", { name: "USDC", exact: true }).click();
@@ -84,14 +84,14 @@ try {
   assert.equal((saved.record as { v?: number }).v, 2);
   step("saved passkey recovery; the record names the account", { id: saved.id });
 
-  const forged = await p.evaluate(async (record) => {
+  const forged = await p.evaluate(async ({ record, pkLen, sigLen }) => {
     const res = await fetch("/api/recovery", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "0x" + "ab".repeat(32), record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(36), signature: "0x" + "00".repeat(5646) } }),
+      body: JSON.stringify({ id: "0x" + "ab".repeat(32), record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(pkLen), signature: "0x" + "00".repeat(sigLen) } }),
     });
     return res.status;
-  }, saved.record);
+  }, { record: saved.record, pkLen: PK_LEN, sigLen: SIG_LEN });
   assert(forged === 401 || forged === 403, "forged upload answered " + forged);
   step("a recovery upload not signed by the account's key is refused", { status: forged });
 
@@ -119,7 +119,7 @@ try {
   assert.equal(await wipeAndRecover(p), address);
   assert.notEqual(await keyHash(address as Address), hash2);
   r = await pay(p, address);
-  assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal(r.receipt.payer?.toLowerCase(), feePayer(address));
   step("saved recovery again, wiped, recovered at the same address (the scan found the rotated key) and paid", {
     ...summary(r.receipt),
     shot: await shot(p, "p2-recovered-rotated"),

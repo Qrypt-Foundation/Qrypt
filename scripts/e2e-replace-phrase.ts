@@ -12,6 +12,8 @@ import { call, forgeBytecode, place } from "./lib/hegota-deploy.ts";
 import {
   SHOTS,
   SPONSOR,
+  STATION,
+  feePayer,
   TEUR,
   USDC,
   WALLET,
@@ -88,15 +90,21 @@ try {
   const newBefore = { usdc: await balanceOf(USDC, target) };
   const sponsorBefore = await balanceOf(USDC, SPONSOR);
   const { attempt, receipt } = await signAndSettle(p, old);
-  assert(receipt.frameReceipts?.every((f) => Number(f.status) === 1), "every frame succeeded");
-  assert.equal(receipt.payer?.toLowerCase(), SPONSOR.toLowerCase(), "sponsored");
+  assert(receipt.frameReceipts?.every((f) => (f.outcome ? f.outcome === "succeeded" : Number(f.status) === 1)), "every frame succeeded");
+  assert.equal(receipt.payer?.toLowerCase(), feePayer(old), "sponsored");
   assert.equal(await balanceOf(TEUR, target), before.eur, "all tEUR moved");
   assert.equal(await balanceOf(TEUR, old), 0n);
   assert.equal(await balanceOf(USDC, old), 0n, "all USDC moved or repaid");
   const repaid = (await balanceOf(USDC, SPONSOR)) - sponsorBefore;
   assert.equal(before.usdc - repaid, (await balanceOf(USDC, target)) - newBefore.usdc, "USDC moved minus the sponsor repay");
-  assert.equal(await ethOf(old), 0n, "all test ETH moved");
-  assert.equal(await ethOf(target), before.eth, "the new account holds the old account's ETH");
+  if (STATION) {
+    // Through the gas station the account pays its own fee in test ETH, so the sweep keeps the maximum fee back.
+    const moved = await ethOf(target);
+    assert(moved > 0n && moved <= before.eth, "the new account holds the old account's ETH less the fee");
+  } else {
+    assert.equal(await ethOf(old), 0n, "all test ETH moved");
+    assert.equal(await ethOf(target), before.eth, "the new account holds the old account's ETH");
+  }
   assert.equal(await balanceOf(unknown, old), 7_000_000n, "the unlisted token stayed");
   step("one sponsored atomic transaction moved test ETH, USDC and tEUR; the unlisted token stayed", {
     ...summary(receipt),

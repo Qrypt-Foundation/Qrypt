@@ -12,6 +12,7 @@ import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
+  feePayer,
   TEUR,
   USDC,
   balanceOf,
@@ -68,7 +69,7 @@ try {
   const ok = await signAndSettle(p, address);
   const gained = (await balanceOf(TEUR, address)) - eur0;
   assert(gained > 4_000_000n, "received tEUR");
-  assert.equal(ok.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal(ok.receipt.payer?.toLowerCase(), feePayer(address));
   assert.equal(await allowance(address), 0n);
   step("swapped 5 test USDC for test tEUR in one atomic batch, fee in USDC", {
     ...summary(ok.receipt),
@@ -91,8 +92,8 @@ try {
   await quote(p, "5");
   const bad = await signAndSettle(p, address, "failed");
   await p.unroute("**/api/hegota");
-  const statuses = bad.receipt.frameReceipts!.map((f) => Number(f.status));
-  assert.equal(statuses.at(-1), 0, "the swap frame failed");
+  const last = bad.receipt.frameReceipts!.at(-1)!;
+  assert(last.outcome ? last.outcome === "failed" : Number(last.status) === 0, "the swap frame failed");
   assert.equal(await allowance(address), 0n, "the Permit2 approval rolled back");
   const repaid = (await balanceOf(USDC, SPONSOR)) - sponsor1;
   assert(repaid > 0n, "the repay outside the batch landed");

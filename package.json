@@ -45,6 +45,9 @@
     "test:swap-encoding": "tsx scripts/check-swap.ts",
     "swap": "tsx scripts/swap.ts",
     "test:swap": "tsx scripts/e2e-swap.ts",
+    "test:station": "tsx scripts/e2e-station.ts",
+    "test:payment": "tsx --test scripts/check-payment-mode.ts",
+    "test:wallet:offline": "pnpm --filter app build && tsx scripts/e2e-wallet-offline.ts",
     "check:api": "tsx scripts/check-api.ts",
     "check:deployed": "tsx scripts/check-deployed-api.ts"
   },

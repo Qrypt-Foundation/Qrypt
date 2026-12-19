@@ -1,16 +1,15 @@
 // The Hegotá wallet, live on the Hegotá network in networks.json, through the real UI on a desktop viewport:
-// create (24 words shown, three typed back, a wrong word refused) -> onboard (test USDC, no ETH) -> sponsored USDC payment
-// -> mint -> fund ETH -> self-paid ETH payment -> the phrase read back from Settings -> Rotate key to the next index ->
-// sponsored payment with the new key -> dapp signMessage (ERC-1271) -> a legacy v1 account with ETH, moved to the
-// upgraded account. Restoring from the phrase in a fresh browser is in e2e-web.ts.
-// Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180. QRYPT_ONLY=legacy runs one part.
+// create (24 words shown, three typed back, a wrong word refused) -> onboard (a deployed v3 account, test USDC, no ETH)
+// -> sponsored USDC payment -> mint -> fund ETH -> ETH payment, still sponsored -> the phrase read back from Settings ->
+// Rotate key to the next index -> sponsored payment with the new key -> dapp signMessage (ERC-1271) -> spend the USDC
+// down, so the next payment pays its own fee in test ETH. Restoring from the phrase in a fresh browser is in e2e-web.ts.
+// The gas-station path is e2e-station.ts.
+// Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
-import { encodeFunctionData, getAddress, keccak256, parseAbi, parseEther, type Address, type Hex } from "viem";
-import { identity } from "../packages/protocol/src/hegota-account/index.ts";
-import { read } from "./lib/hegota-live.ts";
+import { formatUnits, parseEther, type Address } from "viem";
 import {
   RECIPIENT,
   SHOTS,
@@ -27,6 +26,7 @@ import {
   evidence,
   fundEth,
   go,
+  keyOf,
   readPhrase,
   shot,
   signAndSettle,
@@ -36,16 +36,14 @@ import {
   watch,
 } from "./lib/hegota-wallet-e2e.ts";
 
-const only = process.env.QRYPT_ONLY;
 const browser = await chromium.launch({ channel: "chromium", headless: true });
 let page: Page | undefined;
 
-async function pay(p: Page, address: Address, opts: { to?: Address; amount: string; asset: string; usdcFee?: boolean }) {
+async function pay(p: Page, address: Address, opts: { to?: Address; amount: string; asset: string }) {
   await go(p, "Send");
   await p.locator("#asset").getByRole("button", { name: opts.asset, exact: true }).click();
   await p.locator("#send-to").fill(opts.to ?? RECIPIENT);
   await p.locator("#send-amount").fill(opts.amount);
-  if (opts.usdcFee) await p.getByRole("switch", { name: "Pay the network fee in test USDC" }).click();
   await click(p, "Review payment");
   await p.getByText(/Network fee [0-9.]+ test USDC|Maximum network fee/).waitFor();
   return signAndSettle(p, address);
@@ -57,8 +55,8 @@ try {
   page = await context.newPage();
   const p = page;
 
-  if (!only || only === "main") {
-    // 1. Create and onboard: a deployed v2 account with 100 test USDC and no ETH.
+  {
+    // 1. Create and onboard: a deployed v3 account with 100 test USDC and no ETH.
     const { pk, address, phrase, onboard } = await create(p, { wrongFirst: true });
     step("created a wallet from a 24-word phrase (a wrong word was refused first); onboarding answered", { address, onboard });
     await deployed(address);
@@ -71,6 +69,7 @@ try {
     const sponsorBefore = await balanceOf(USDC, SPONSOR);
     let r = await pay(p, address, { amount: "1", asset: "USDC" });
     assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+    assert.equal(r.attempt.via, "sponsor");
     assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "sponsor repaid in USDC");
     step("sponsored 1 test USDC payment from a zero-ETH account", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-sponsored-payment") });
 
@@ -83,14 +82,14 @@ try {
     assert.equal((await balanceOf(TEUR, address)) - eurBefore, 100_000_000n);
     step("minted 100 test tEUR (sponsored)", summary(r.receipt));
 
-    // 4. Fund test ETH, then a self-paid ETH payment.
+    // 4. Fund test ETH, then an ETH payment. The fee is still the sponsor's, repaid in test USDC.
     const funded = await fundEth(address, parseEther("0.01"));
     step("funded 0.01 test ETH from the devnet deployer", { tx: funded.transactionHash, block: Number(funded.blockNumber) });
     await p.reload();
     await button(p, "Copy wallet address").waitFor();
     r = await pay(p, address, { amount: "0.001", asset: "ETH" });
-    assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");
-    step("self-paid 0.001 test ETH payment", { ...summary(r.receipt), fee: r.attempt.fee });
+    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase(), "sponsored by default");
+    step("0.001 test ETH payment, fee sponsored", { ...summary(r.receipt), fee: r.attempt.fee });
 
     // 5. Rotation: read the phrase back, then move to the next key index. No backup step.
     await go(p, "Recovery phrase");
@@ -99,20 +98,20 @@ try {
     await go(p, "Rotate key");
     await click(p, "Rotate to the next key");
     await p.getByText("Review key change").waitFor();
-    const [, before] = (await readSigner(address)) as [Address, Hex];
+    const before = await keyOf(address);
     r = await signAndSettle(p, address);
-    const [, after] = (await readSigner(address)) as [Address, Hex];
+    const after = await keyOf(address);
     assert.notEqual(after, before);
-    assert.equal(before, keccak256(pk));
-    step("rotated to the next key index at the same address", { ...summary(r.receipt), keyHashBefore: before, keyHashAfter: after });
+    assert.equal(before, pk.toLowerCase());
+    step("rotated to the next key index at the same address", { ...summary(r.receipt), keyBefore: before, keyAfter: after });
     await until("the wallet to adopt the new key", async () => {
       await p.reload();
       await button(p, "Copy wallet address").waitFor();
       return (await p.getByText("This key no longer controls").count()) === 0;
     });
-    r = await pay(p, address, { amount: "0.5", asset: "USDC", usdcFee: true });
+    r = await pay(p, address, { amount: "0.5", asset: "USDC" });
     assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
-    step("paid 0.5 test USDC with the new key (fee in USDC by choice)", summary(r.receipt));
+    step("paid 0.5 test USDC with the new key", summary(r.receipt));
 
     // 6. A dapp asks for personal_sign; the account approves the hash onchain and the dapp's ERC-1271 check passes.
     await p.goto(WALLET + "/dapp");
@@ -133,40 +132,19 @@ try {
     step("dapp personal_sign: the account accepted the signature (ERC-1271)", { signLog, shot: await shot(p, "06-dapp-signed") });
     await p.goto(WALLET + "/app");
     await button(p, "Copy wallet address").waitFor();
+
+    // 7. Spend the test USDC down below one repay: the next payment pays its own fee in test ETH.
+    const left = await balanceOf(USDC, address);
+    r = await pay(p, address, { amount: formatUnits(left - 150_000n, 6), asset: "USDC" });
+    assert((await balanceOf(USDC, address)) < 100_000n, "under 0.1 test USDC left");
+    await p.reload();
+    await button(p, "Copy wallet address").waitFor();
+    r = await pay(p, address, { amount: "0.0001", asset: "ETH" });
+    assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");
+    assert.equal(r.attempt.via, "self");
+    step("with too little test USDC for the repay, the account paid its own fee in test ETH", { ...summary(r.receipt), fee: r.attempt.fee });
     await go(p, "Activity");
     step("activity after the main run", { shot: await shot(p, "07-activity") });
-  }
-
-  if (!only || only === "legacy") {
-    // 7. A first-release (v1) account of a fresh key holds test ETH: the wallet shows it and moves it to v2.
-    const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const q = await fresh.newPage();
-    const { pk, address } = await create(q);
-    const v1 = getAddress(identity(pk).address);
-    const funded = await fundEth(v1, parseEther("0.005"));
-    step("funded the key's v1 address", { v1, upgraded: address, tx: funded.transactionHash });
-    await q.reload();
-    await q.getByText("Your account has an upgrade").waitFor({ timeout: 60_000 });
-    assert.equal(await button(q, "Copy wallet address").getAttribute("title"), v1);
-    step("the wallet shows the earlier account with a move action", { shot: await shot(q, "08-legacy") });
-    await click(q, "Move to your upgraded account");
-    await q.getByText("Everything except the network fee moves").waitFor();
-    const before = await ethOf(address);
-    const r = await signAndSettle(q, v1);
-    assert(r.receipt.frameReceipts?.every((f) => Number(f.status) === 1));
-    const moved = (await ethOf(address)) - before;
-    assert(moved > parseEther("0.0049"), "moved almost everything");
-    await until("the upgraded account view", async () => {
-      await q.reload();
-      return (await button(q, "Copy wallet address").getAttribute("title")) === address;
-    });
-    step("moved the v1 ETH to the upgraded account, which the wallet now shows", {
-      ...summary(r.receipt),
-      moved: moved.toString(),
-      dust: (await ethOf(v1)).toString(),
-      shot: await shot(q, "09-after-move"),
-    });
-    await fresh.close();
   }
   assert.deepEqual(errors, []);
   writeFileSync(join(SHOTS, "evidence.json"), JSON.stringify(evidence, null, 1));
@@ -182,7 +160,3 @@ try {
   await browser.close();
 }
 
-async function readSigner(account: Address) {
-  const out = await read<Hex>("eth_call", { to: account, data: encodeFunctionData({ abi: parseAbi(["function signer() view returns (address, bytes32)"]), functionName: "signer" }) }, "latest");
-  return [getAddress("0x" + out.slice(26, 66)), ("0x" + out.slice(66, 130)) as Hex];
-}

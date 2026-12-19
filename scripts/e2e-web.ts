@@ -7,8 +7,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
-import { encodeFunctionData, parseAbi, parseEther, type Hex } from "viem";
-import { read } from "./lib/hegota-live.ts";
+import { parseEther } from "viem";
 import {
   RECIPIENT,
   SHOTS,
@@ -21,6 +20,7 @@ import {
   evidence,
   fundEth,
   go,
+  keyOf,
   addressOfPhrase,
   openedWallet,
   restoreWithPhrase,
@@ -70,8 +70,7 @@ try {
   step("onchain activity lists USDC and EIP-7708 ETH transfers", { shot: await shot(p, "w1-activity") });
 
   // Restore in a fresh browser from the 24 words. The account holds key 0; the wallet finds it, then rotates to key 1.
-  const keyHash = async (): Promise<Hex> =>
-    ("0x" + (await read<Hex>("eth_call", { to: address, data: encodeFunctionData({ abi: parseAbi(["function signer() view returns (address, bytes32)"]), functionName: "signer" }) }, "latest")).slice(66, 130)) as Hex;
+  const keyHash = () => keyOf(address);
   const before = await keyHash();
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const q = await fresh.newPage();

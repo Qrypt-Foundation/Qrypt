@@ -17,6 +17,7 @@ import { read, waitReceipt } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
+  feePayer,
   USDC,
   balanceOf,
   button,
@@ -97,7 +98,7 @@ try {
   }, 300_000);
   assert.equal(sent.status, "included", JSON.stringify(sent));
   const payment = await waitReceipt(sent.hash);
-  assert.equal(payment.payer?.toLowerCase(), SPONSOR.toLowerCase(), "the sponsor paid the gas");
+  assert.equal(payment.payer?.toLowerCase(), feePayer(address), "the sponsor paid the gas, or the account with the station's ETH");
   assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "the sponsor was repaid in test USDC");
   step("popup sent 1 test USDC, gas sponsored and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
   await popup.close();
@@ -167,7 +168,7 @@ try {
   await included.waitFor({ timeout: 300_000 });
   const tip = (await journal(tab, address))[0];
   const tipReceipt = await waitReceipt(tip.hash);
-  assert.equal(tipReceipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal(tipReceipt.payer?.toLowerCase(), feePayer(address));
   assert.equal((await balanceOf(USDC, TIP_JAR)) - tipBefore, 10_000n, "the tip arrived");
   step("dapp eth_sendTransaction: tip of 0.01 test USDC, gas sponsored", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
 

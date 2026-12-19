@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
-import { erc20Abi, encodeFunctionData, getAddress, parseAbi, toHex, type Address, type Hex } from "viem";
+import { erc20Abi, encodeFunctionData, getAddress, toHex, type Address, type Hex } from "viem";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
-import { RUNTIME_V2, identityV2 } from "../../packages/protocol/src/hegota-account/v2.ts";
+import { RUNTIME_V3, SIGNER_CALLDATA, decodeSigner, identityV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
 import { eoa, read, waitReceipt, walletOf, type Receipt } from "./hegota-live.ts";
@@ -68,7 +68,15 @@ export async function faceId(page: Page) {
   });
 }
 
+/** Every page of the context pays through the gas station, as when the pool refuses the sponsor's pay frame. */
+export const forceStation = (context: BrowserContext) => context.addInitScript(() => localStorage.setItem("qrypt.payment", "station"));
+/** QRYPT_PAYMENT=station runs a suite through the gas station instead of the sponsor's pay frame. */
+export const STATION = process.env.QRYPT_PAYMENT === "station";
+/** Who a sponsored send's receipt names as payer: the sponsor, or the account itself after a gas-station top-up. */
+export const feePayer = (account: Address) => (STATION ? account : SPONSOR).toLowerCase();
+
 export function watch(context: BrowserContext) {
+  if (STATION) void forceStation(context);
   const errors: string[] = [];
   context.on("page", (page) => page.on("pageerror", (e) => errors.push(e.message)));
   context.setDefaultTimeout(45_000);
@@ -81,7 +89,7 @@ export async function addressOfPhrase(phrase: string, path = 0) {
   const d = await phraseDeriver(phraseToEntropy(phrase));
   const seed = Uint8Array.from(Buffer.from(d.at(path, 0).slice(2), "hex"));
   d.wipe();
-  return getAddress(identityV2(toHex(new LeanSphincs(seed).publicKey)).address);
+  return getAddress(identityV3(toHex(new LeanSphincs(seed).publicKey)).address);
 }
 /** Reads the 24 words the create or replace screen shows. */
 export async function readPhrase(page: Page) {
@@ -168,9 +176,13 @@ export async function until<T>(what: string, fn: () => Promise<T | undefined | f
   }
   throw Error("Timed out waiting for " + what);
 }
-export const deployed = (who: Address) => until("deployment", async () => (await read("eth_getCode", who, "latest")) === RUNTIME_V2);
+export const deployed = (who: Address) =>
+  until("deployment", async () => (await read<Hex>("eth_getCode", who, "latest")).toLowerCase() === RUNTIME_V3.toLowerCase());
+/** The account's current key, the raw 40 bytes `signer()` returns. */
+export const keyOf = async (account: Address) => decodeSigner(await read<Hex>("eth_call", { to: account, data: SIGNER_CALLDATA }, "latest")).key;
 
-type Attempt = { hash: Hex; kind: string; status: string; label: string; block?: number; fee?: string };
+
+type Attempt = { hash: Hex; kind: string; status: string; label: string; block?: number; fee?: string; via?: "self" | "sponsor" | "station" };
 const journal = (page: Page, address: Address) =>
   page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]") as Attempt[], "qrypt-hegota-0-58942c65b3-5646-v1.activity." + getAddress(address));
 /** Signs the open review and waits for the wallet to settle the new transaction from its receipt. */
@@ -189,7 +201,7 @@ export async function signAndSettle(page: Page, address: Address, expect: "inclu
   const receipt = await waitReceipt(attempt.hash, 60_000);
   return { attempt, receipt };
 }
-export const frames = (r: Receipt) => r.frameReceipts?.map((f) => Number(f.status)).join(",");
+export const frames = (r: Receipt) => r.frameReceipts?.map((f) => f.outcome ?? Number(f.status)).join(",");
 export const summary = (r: Receipt) => ({
   tx: r.transactionHash,
   block: Number(r.blockNumber),
@@ -205,5 +217,4 @@ export async function fundEth(to: Address, value: bigint) {
   return r;
 }
 
-export const signerAbi = parseAbi(["function signer() view returns (address, bytes32)"]);
 export const readFileBuffer = (path: string) => readFileSync(path);
