@@ -1,5 +1,7 @@
-// Offline only, execution-specs 58942c65b3. No signer, RPC or admission policy.
-import { concat, fromRlp, keccak256, size, slice, toHex, toRlp, type Address, type Hex } from "viem";
+// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932, #12973 and #12974.
+// Offline only. No signer, RPC or admission policy.
+import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
+import { shake256 } from "../../lean/hegota/shake.js";
 import { hegotaFixture } from "./profiles.js";
 
 export interface ProofFrame {
@@ -21,6 +23,24 @@ export interface HegotaTx {
   priorityFee: bigint;
   blobs: Hex[];
 }
+
+export const SECP256K1_VERIFIER: Address = "0x00000000000000000000000000000000000081a1";
+export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
+export const SECP_CLAIM_PREFIX: Hex = "0x2020";
+export const LEAN_CLAIM_PREFIX: Hex = toHex(new Uint8Array([hegotaFixture.publicKeyBytes, hegotaFixture.messageBytes]));
+
+const WARM_ACCESS = 100n;
+/** EIPs #12932: 23,500 for the native verifier, plus warm access to it. */
+export const LEANSPHINCS_PROOF_GAS = 23_500n + WARM_ACCESS;
+export const SECP256K1_PROOF_GAS = 3_000n + WARM_ACCESS;
+export const FRAME_TX_INTRINSIC_COST = 9_000n;
+export const FRAME_TX_PER_FRAME_COST = 475n;
+export const TX_VALUE_COST = 6_000n;
+export const FLOOR_GAS_PER_BYTE = 64n;
+/** EIPs #12973 (open): proof bytes for the two protocol verifiers. Set to FLOOR_GAS_PER_BYTE if it does not land. */
+export const SIGNATURE_FLOOR_GAS_PER_BYTE = 48n;
+/** EIPs #12974 (open): JSON-RPC names a transaction by its 32-byte signature hash. Set false to use the full hash. */
+export const TX_HASH_IS_SIG_HASH: boolean = true;
 
 type Item = Hex | Item[];
 function requireField(ok: boolean, field: string): asserts ok {
@@ -46,6 +66,58 @@ function integer(n: bigint, bits = 256): Hex {
   requireField(n >= 0n && n < 1n << BigInt(bits), "integer range");
   return n === 0n ? "0x" : toHex(n);
 }
+const part = (data: Hex, start: number, end?: number) =>
+  `0x${data.slice(2 + 2 * start, end === undefined ? undefined : 2 + 2 * end)}` as Hex;
+const isZero = (data: Hex) => /^0x0*$/.test(data);
+const same = (a: Address | null, b: Address) => a !== null && a.toLowerCase() === b.toLowerCase();
+
+/** `claim_length`: the claim `k ‖ m ‖ key ‖ msg` leading a PROOF frame's data. Throws when there is none. */
+export function claimLength(data: Hex) {
+  bytes(data);
+  const k = Number.parseInt(data.slice(2, 4), 16);
+  const m = Number.parseInt(data.slice(4, 6), 16);
+  requireField(size(data) >= 2 && k >= 32 && k <= 64 && m >= 32 && m <= 64, "proof claim lengths");
+  requireField(size(data) >= 2 + k + m && !isZero(part(data, 2, 2 + k)), "proof claim");
+  return 2 + k + m;
+}
+
+export interface Claim {
+  key: Hex;
+  msg: Hex;
+}
+
+export function encodeClaim({ key, msg }: Claim): Hex {
+  const claim = concat([toHex(new Uint8Array([size(bytes(key)), size(bytes(msg))])), key, msg]).toLowerCase() as Hex;
+  requireField(claimLength(claim) === size(claim), "proof claim");
+  return claim;
+}
+
+/** Split PROOF frame data into its claim, as encoded, and its proof. */
+export function decodeClaim(data: Hex): Claim & { claim: Hex; proof: Hex } {
+  const end = claimLength(data);
+  const keyEnd = 2 + Number.parseInt(data.slice(2, 4), 16);
+  return { key: part(data, 2, keyEnd), msg: part(data, keyEnd, end), claim: part(data, 0, end), proof: part(data, end) };
+}
+
+/** A zero `msg` of 32 or 40 bytes stands for that many leading bytes of the 40-byte signature hash. */
+const claimsSigHash = (msg: Hex) => (size(msg) === 32 || size(msg) === 40) && isZero(msg);
+
+function frameItem(f: ProofFrame, signing: boolean): Item {
+  const data = bytes(f.data);
+  let elided: Item = data;
+  if (signing && f.mode === 3) {
+    const { claim, proof } = decodeClaim(data);
+    elided = [claim, integer(BigInt(size(proof)))];
+  }
+  return [
+    integer(BigInt(f.mode)),
+    integer(BigInt(f.flags)),
+    f.target === null ? "0x" : bytes(f.target, 20),
+    [integer(f.execution, 64), integer(f.state, 64)],
+    integer(f.value),
+    elided,
+  ];
+}
 
 function encode(tx: HegotaTx, signing: boolean) {
   requireField(tx.revision === hegotaFixture.envelope && !("signatures" in tx), "revision");
@@ -60,19 +132,11 @@ function encode(tx: HegotaTx, signing: boolean) {
     requireField(f.mode === 2 || f.value === 0n, "value");
     total += f.execution + f.state;
     requireField(total < 1n << 64n, "gas sum");
-    const data = bytes(f.data);
     if (f.mode === 3) {
       requireField((!i || tx.frames[i - 1].mode === 3) && f.flags === 0 && f.state === 0n, "proof position or limits");
-      requireField(size(data) >= 64 && BigInt(slice(data, 0, 32)) !== 0n, "proof claim");
+      claimLength(f.data);
     }
-    return [
-      integer(BigInt(f.mode)),
-      integer(BigInt(f.flags)),
-      f.target === null ? ("0x" as const) : bytes(f.target, 20),
-      [integer(f.execution, 64), integer(f.state, 64)],
-      integer(f.value),
-      signing && f.mode === 3 ? [slice(data, 0, 64), integer(BigInt(size(data) - 64))] : data,
-    ];
+    return frameItem(f, signing);
   });
   const blobs = tx.blobs.map((hash) => {
     requireField(bytes(hash, 32).startsWith("0x01"), "blob version");
@@ -96,7 +160,7 @@ export const encodeHegota = (tx: HegotaTx) => encode(tx, false);
 
 export function decodeHegota(raw: Hex): HegotaTx {
   requireField(bytes(raw).startsWith("0x06"), "type");
-  const [chain, keys, nonce, sender, frames, fees, blobs] = list(fromRlp(slice(raw, 1)) as Item, 7);
+  const [chain, keys, nonce, sender, frames, fees, blobs] = list(fromRlp(part(raw, 1)) as Item, 7);
   list(keys, 0);
   const [max, tip] = list(fees, 2);
   const tx: HegotaTx = {
@@ -125,41 +189,165 @@ export function decodeHegota(raw: Hex): HegotaTx {
   return tx;
 }
 
-export function hegotaHashes(tx: HegotaTx) {
-  const sigHash = keccak256(encode(tx, true));
-  const claims = tx.frames
-    .filter((f) => f.mode === 3)
-    .map(({ data }) => {
-      const message = slice(data, 32, 64);
-      return {
-        key: slice(data, 0, 32),
-        message: BigInt(message) === 0n ? sigHash : message,
-        proof: size(data) === 64 ? ("0x" as const) : slice(data, 64),
-      };
-    });
-  const proofDigests = claims.map((c) => keccak256(c.proof));
-  const witnessHash = keccak256(concat(proofDigests));
-  const txHash = keccak256(concat(["0x06", toRlp([sigHash, witnessHash])]));
-  return { sigHash, claims, proofDigests, witnessHash, txHash };
+/** `0x06 ‖ rlp(tx)` with each proof elided to `[claim, len(proof)]`, the claim as encoded. */
+export const signingPreimage = (tx: HegotaTx) => encode(tx, true);
+/** `compute_sig_hash_40`. */
+export const sigHash40 = (tx: HegotaTx): Hex => bytesToHex(shake256(hexToBytes(signingPreimage(tx)), 40));
+/** What a secp256k1 key signs: the first 32 bytes of `sigHash40`, not a Keccak hash. */
+export const sigHash = (tx: HegotaTx): Hex => part(sigHash40(tx), 0, 32);
+/** The hash peers use for the exact bytes, proofs included. */
+export const fullHash = (tx: HegotaTx): Hex => keccak256(encodeHegota(tx));
+export const txHash = (tx: HegotaTx): Hex => (TX_HASH_IS_SIG_HASH ? sigHash(tx) : fullHash(tx));
+
+export interface ResolvedClaim {
+  verifier: Address;
+  key: Hex;
+  /** The resolved `msg`: the signature hash of its length when the wire message is zero. */
+  message: Hex;
+  messageIsSigHash: boolean;
+  proof: Hex;
+  /** `k ‖ m ‖ key ‖ message`, which `HASCLAIM` compares. */
+  claim: Hex;
+  /** `claim ‖ proof`, the protocol verifier's input. */
+  verifierInput: Hex;
 }
 
-// The wire claim uses zero for the canonical signing digest. Explicit messages
-// are distinct, and the verifier input always carries the resolved digest.
-export function leanProofFrame(publicKey: Hex, message: Hex | null, signature: Hex): ProofFrame {
-  requireField(message === null || BigInt(bytes(message, 32)) !== 0n, "explicit message");
-  const { verifierInput } = hegotaFixture.proof(
-    bytes(publicKey, 36),
-    message ?? toHex(0, { size: 32 }),
-    bytes(signature, 5646),
-  );
+export function hegotaHashes(tx: HegotaTx) {
+  const wide = sigHash40(tx);
+  const claims = tx.frames
+    .filter((f) => f.mode === 3)
+    .map((f): ResolvedClaim => {
+      const { key, msg, claim, proof } = decodeClaim(f.data);
+      const messageIsSigHash = claimsSigHash(msg);
+      const message = messageIsSigHash ? part(wide, 0, size(msg)) : msg;
+      const resolved = concat([part(claim, 0, 2), key, message]);
+      return {
+        verifier: (f.target ?? tx.sender).toLowerCase() as Address,
+        key,
+        message,
+        messageIsSigHash,
+        proof,
+        claim: resolved,
+        verifierInput: concat([resolved, proof]),
+      };
+    });
+  const full = fullHash(tx);
+  const narrow = part(wide, 0, 32);
+  return { sigHash40: wide, sigHash: narrow, txHash: TX_HASH_IS_SIG_HASH ? narrow : full, fullHash: full, claims };
+}
+
+function tokens(data: Hex) {
+  let n = 0n;
+  for (let i = 2; i < data.length; i += 2) n += data.slice(i, i + 2) === "00" ? 1n : 4n;
+  return n;
+}
+
+/** `calculate_frame_transaction_intrinsic_cost`, with the proof floor of EIPs #12973. */
+export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint } {
+  let execution = FRAME_TX_INTRINSIC_COST + FRAME_TX_PER_FRAME_COST * BigInt(tx.frames.length);
+  let floor = FRAME_TX_INTRINSIC_COST;
+  for (const f of tx.frames) {
+    const frameBytes = BigInt(size(toRlp(frameItem(f, false))));
+    if (f.mode === 3) {
+      const { claim, proof } = decodeClaim(f.data);
+      const proofBytes = BigInt(size(proof));
+      execution += 4n * (tokens(claim) + 4n * proofBytes);
+      const signature = same(f.target, SECP256K1_VERIFIER) || same(f.target, LEANSPHINCS_VERIFIER) ? proofBytes : 0n;
+      floor += FLOOR_GAS_PER_BYTE * (frameBytes - signature) + SIGNATURE_FLOOR_GAS_PER_BYTE * signature;
+    } else {
+      execution += 4n * tokens(f.data);
+      floor += FLOOR_GAS_PER_BYTE * frameBytes;
+    }
+    if (f.value > 0n && f.target !== null && !same(f.target, tx.sender)) execution += TX_VALUE_COST;
+  }
+  return { execution, floor };
+}
+
+/** `validate_frame_transaction(tx).max_gas`: the gas the max fee must cover at the base fee. */
+export function maxGas(tx: HegotaTx): bigint {
+  const { execution, floor } = intrinsicGas(tx);
+  const budget = tx.frames.reduce((s, f) => s + f.execution + f.state, 0n);
+  const state = tx.frames.reduce((s, f) => s + f.state, 0n);
+  return execution + budget > floor + state ? execution + budget : floor + state;
+}
+
+/**
+ * A leanSPHINCS PROOF frame. With no `message`, the 40 zero bytes on the wire stand for the 40-byte signature hash,
+ * which is what `signature` must sign.
+ */
+export function leanProofFrame(publicKey: Hex, signature: Hex, message?: Hex): ProofFrame {
+  requireField(message === undefined || !isZero(bytes(message, hegotaFixture.messageBytes)), "explicit message");
   return {
     mode: 3,
     flags: 0,
-    target: "0x00000000000000000000000000000000000081a3",
-    // The pinned revision charges 100 for warm access before 21,200 for the verifier.
-    execution: 21300n,
+    target: LEANSPHINCS_VERIFIER,
+    execution: LEANSPHINCS_PROOF_GAS,
     state: 0n,
     value: 0n,
-    data: verifierInput,
+    data: concat([
+      encodeClaim({ key: bytes(publicKey, hegotaFixture.publicKeyBytes), msg: message ?? toHex(new Uint8Array(hegotaFixture.messageBytes)) }),
+      bytes(signature, hegotaFixture.signatureBytes),
+    ]).toLowerCase() as Hex,
   };
 }
+
+const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+/** The 0x81a1 proof `v ‖ r ‖ s` from a 65-byte `r ‖ s ‖ v` signature (viem's `sign`), v 0, 1, 27 or 28, low s. */
+export function secpProof(signature: Hex): Hex {
+  bytes(signature, 65);
+  const r = BigInt(part(signature, 0, 32));
+  const s = BigInt(part(signature, 32, 64));
+  const v = Number(BigInt(part(signature, 64, 65)));
+  const parity = v >= 27 ? v - 27 : v;
+  requireField(parity === 0 || parity === 1, "secp256k1 recovery id");
+  requireField(r > 0n && r < SECP256K1_N && s > 0n && s <= SECP256K1_HALF_N, "secp256k1 signature");
+  return concat([toHex(parity, { size: 1 }), part(signature, 0, 64)]);
+}
+
+/**
+ * A secp256k1 PROOF frame for `signer` over the 32-byte signature hash: `0x2020 ‖ leftpad32(signer) ‖ zero32 ‖ v ‖ r ‖ s`.
+ * Without `signature` the proof is a zero placeholder of the final length.
+ */
+export function secpProofFrame(signer: Address, signature?: Hex): ProofFrame {
+  return {
+    mode: 3,
+    flags: 0,
+    target: SECP256K1_VERIFIER,
+    execution: SECP256K1_PROOF_GAS,
+    state: 0n,
+    value: 0n,
+    data: concat([
+      encodeClaim({ key: pad(bytes(signer, 20), { size: 32 }), msg: toHex(new Uint8Array(32)) }),
+      signature === undefined ? toHex(new Uint8Array(65)) : secpProof(signature),
+    ]).toLowerCase() as Hex,
+  };
+}
+
+/** Replace the proof of every frame of `verifier` whose claim, as encoded, is `claim`. Budgets stay as built. */
+function fillProof(tx: HegotaTx, verifier: Address, claim: Hex, proof: Hex): HegotaTx {
+  let filled = 0;
+  const frames = tx.frames.map((f) => {
+    if (f.mode !== 3 || !same(f.target, verifier) || decodeClaim(f.data).claim.toLowerCase() !== claim) return f;
+    requireField(size(decodeClaim(f.data).proof) === size(proof), "proof length");
+    filled++;
+    return { ...f, data: concat([claim, proof]).toLowerCase() as Hex };
+  });
+  if (!filled) throw Error("No proof frame for this claim");
+  const out = { ...tx, frames };
+  if (sigHash40(out) !== sigHash40(tx)) throw Error("Signing hash changed");
+  return out;
+}
+
+export const fillLeanProof = (tx: HegotaTx, publicKey: Hex, signature: Hex) => {
+  const { data } = leanProofFrame(publicKey, signature);
+  const { claim, proof } = decodeClaim(data);
+  return fillProof(tx, LEANSPHINCS_VERIFIER, claim, proof);
+};
+
+export const fillSecpProof = (tx: HegotaTx, signer: Address, signature: Hex) => {
+  const { data } = secpProofFrame(signer, signature);
+  const { claim, proof } = decodeClaim(data);
+  return fillProof(tx, SECP256K1_VERIFIER, claim, proof);
+};

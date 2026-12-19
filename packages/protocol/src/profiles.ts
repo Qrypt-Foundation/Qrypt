@@ -1,4 +1,4 @@
-import { concat, isHex, keccak256, size, type Hex } from "viem";
+import { isHex, size, type Hex } from "viem";
 
 function bytes(input: Hex, length: number) {
   if (!isHex(input) || input.length !== 2 + length * 2 || size(input) !== length) throw Error(`Expected ${length} bytes`);
@@ -30,17 +30,16 @@ export const daisugiLean = {
   proof: (signature: Hex) => bytes(signature, 7740),
 } as const;
 
-// Offline encoding only. No RPC, private key, chain identity or broadcasting capability.
+// EIP-8141 master d2bd6d42 with EIPs #12932, #12973 and #12974 (open on 19 Dec), leanSPHINCS at lean-sphincs 27c690a4.
 export const hegotaFixture = {
-  id: "hegota-devnet-0-58942c65b3",
-  envelope: "8141-proof-frames-58942c65b3",
-  signer: "lean-sphincs-e03316d",
-  message: (digest: Hex) => concat([bytes(digest, 32), "0x00000000"]),
-  proof(publicKey: Hex, digest: Hex, signature: Hex) {
-    const key = keccak256(bytes(publicKey, 36));
-    const proof = concat([publicKey, bytes(signature, 5646)]);
-    return { key, proof, verifierInput: concat([key, bytes(digest, 32), proof]) };
-  },
+  id: "hegota-devnet-1-d2bd6d42",
+  envelope: "8141-shake256-40-d2bd6d42",
+  signer: "lean-sphincs-27c690a4",
+  publicKeyBytes: 40,
+  messageBytes: 40,
+  signatureBytes: 6772,
+  /** Signing requests per standard key, repeats and failures included. */
+  signingLimit: 130_687,
 } as const;
 
 export function checkNetwork(network: { chainId: bigint; genesis: Hex }, chain: Hex, genesis: Hex) {
