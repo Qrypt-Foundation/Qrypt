@@ -1,8 +1,7 @@
-import { concat, createWalletClient, defineChain, encodeFunctionData, http, isHex, parseAbi, size, type Address, type Hex } from "viem"
+import { createWalletClient, defineChain, encodeFunctionData, http, isHex, parseAbi, size, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
-import { CREATE2_DEPLOYER, SALT } from "../../packages/protocol/src/hegota-account/index.js"
-import { identityV2 } from "../../packages/protocol/src/hegota-account/v2.js"
+import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { networkLabel } from "../../packages/protocol/src/networks.js"
 import { json } from "./_account-auth.js"
 import { chain, client } from "./_chain.js"
@@ -11,7 +10,7 @@ import { clientIp, limited, ONBOARD_LIMIT_MESSAGE, onboardLimit, onboardingsToda
 const STARTER_USDC = 100_000_000n
 /** The tip for the onboarding EOA's own transactions. The devnet's base fee is a few wei, so this is nearly all of the price. */
 const TIP_WEI = 50_000_000n
-/** `eth_estimateGas` of a v2 deploy is about 880,000 (code deposit and two fresh slots are state gas); this is the floor. */
+/** The reference client measures a v3 deploy at 762,098 (703,800 of it state gas: code deposit and two fresh slots). */
 const DEPLOY_GAS_FLOOR = 1_200_000n
 const MINT_GAS_FLOOR = 300_000n
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
@@ -31,10 +30,10 @@ const serially = <T>(job: () => Promise<T>): Promise<T> => {
   return run
 }
 
-async function deployAndMint(operatorKey: Hex, account: Address, initcode: Hex): Promise<{ created: boolean }> {
+async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promise<{ created: boolean }> {
   const operator = privateKeyToAccount(operatorKey)
   const wallet = createWalletClient({ account: operator, chain: devnet, transport: http(chain.rpc) })
-  const data = concat([SALT, initcode])
+  const data = deployCalldataV3(pk)
   const mintData = encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] })
   const gasFor = async (to: Address, input: Hex, floor: bigint) => {
     const estimate = await client.estimateGas({ account: operator.address, to, data: input }).catch(() => 0n)
@@ -70,10 +69,11 @@ async function deployAndMint(operatorKey: Hex, account: Address, initcode: Hex):
 }
 
 /**
- * POST { pk: 0x<36-byte leanSPHINCS public key> } -> { account, created }.
- * The v2 account's address is fixed by the key (CREATE2 through the Arachnid deployer), so the wallet already knows it. This
- * deploys it and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the
- * account pays its gas in USDC through /api/sponsor. Idempotent: an address that already has code returns `created: false`
+ * POST { pk: 0x<40-byte leanSPHINCS public key> } -> { account, created }.
+ * The v3 account's address is fixed by its first key (CREATE2 through the Arachnid deployer, `identityV3`), so the wallet
+ * already knows it. This deploys it with a plain EIP-1559 transaction (the devnet-1 public mempool admits no deploy frame)
+ * and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the account pays
+ * its gas in USDC through /api/sponsor, or /api/station when the sponsor's pay frame is not admitted. Idempotent: an address that already has code returns `created: false`
  * and mints nothing. A network (IP address) may create ONBOARD_IP_LIMIT (default 5) new wallets a UTC day; the next one gets
  * 429 `{ error, code: "onboard-limit" }`. Accounts that already exist never count against it.
  */
@@ -91,7 +91,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
 
-  const { address: account, initcode } = identityV2(pk)
+  const { address: account } = identityV3(pk)
   const ip = clientIp(request)
   try {
     if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return json({ account, created: false })
@@ -99,7 +99,7 @@ export async function POST(request: Request): Promise<Response> {
       // Another request for this key may have finished while this one waited its turn.
       if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
       if ((await onboardingsToday(ip)) >= onboardLimit()) return null
-      const result = await deployAndMint(operatorKey, account, initcode)
+      const result = await deployAndMint(operatorKey, account, pk)
       if (result.created) await recordOnboarding(ip, account)
       return result
     })

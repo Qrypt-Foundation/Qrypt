@@ -127,7 +127,7 @@ In the last 60 blocks, 2,119 of 2,149 transactions were frame transactions. An a
 
 ## Devnet-1 account v3
 
-**19 December 2026 · Offline.** [`devnet1/`](devnet1) runs [account v3](../../packages/protocol/src/hegota-account/README.md#account-v3-devnet-1) in the reference client at the rules devnet-1 targets: EIP-8141 master `d2bd6d42` plus EIPs #12932. It uses a separate pin, cache and Python driver, and leaves the devnet-0 harness above unchanged.
+**19 December 2026 · Offline.** [`devnet1/`](devnet1) runs [account v3](../../packages/protocol/src/hegota-account/README.md#account-v3) in the reference client at the rules devnet-1 targets: EIP-8141 master `d2bd6d42` plus EIPs #12932. It uses a separate pin, cache and Python driver, and leaves the devnet-0 harness above unchanged.
 
 ```sh
 pnpm test:hegota:client:devnet1     # spikes/hegota-client/devnet1/run.sh, about 10 seconds once cached
@@ -182,7 +182,23 @@ The prestate holds the canonical deployer, a funded operator EOA, ETH at the cou
 | is-valid-signature-other | isValidSignature(other) returns 0xffffffff. |
 | receive-eth | Plain ETH from an EIP-1559 tx: accepted. |
 
-The measured gas is in the [account README](../../packages/protocol/src/hegota-account/README.md#gas-1).
+The measured gas is in the [account README](../../packages/protocol/src/hegota-account/README.md#account-gas).
+
+### Qrypt-built transactions
+
+`devnet1/tx-v3.ts` runs second. Here Qrypt builds and signs everything: `buildV3` and `buildSweepV3` build the frames, the TypeScript signer in `packages/lean/hegota` signs with keys from the same seeds (A, B, and C for the new phrase's account), viem signs the sponsor's secp256k1 proof over `sigHash` and the EIP-1559 deploy, mint and top-up. Before each sponsored transaction is sent, `checkSponsoredV3` judges it against the reference chain's own `eth_getCode` and `signer()` reads, as `/api/sponsor` would. [`devnet1/frames_v3.py`](devnet1/frames_v3.py) is a line-oriented driver around `account_v3.py`'s `Chain`: it decodes the raw bytes with the reference client, executes them, and returns receipts, the reference signing hash and gas. The driver asserts that the reference `sigHash40` and intrinsic execution gas equal the codec's, then checks frame statuses, payer and balances. It writes [`evidence/tx-v3-report.json`](evidence/tx-v3-report.json).
+
+| Step | Verdict |
+|---|---|
+| onboarding | Operator EIP-1559 deploy with `deployCalldataV3(A)` and a 100 USDC mint: `RUNTIME_V3`, `signer()` is A. |
+| sponsored-payment | `[lean, secp, only_verify, pay, repay, ETH]`: statuses all 1, payer is the sponsor, the repay moves to the sponsor. |
+| sponsored-usdc-transfer | The same with a USDC transfer. |
+| sponsored-atomic-revert | Approve (ATOMIC_BATCH) then a reverting tEUR transfer: `[1,1,1,1,1,1,0]`, the allowance is 0, the repay persists. |
+| sponsored-rotation | Two lean proofs, `rotate(B)`: all 1, `SignerRotated`, `signer()` is B. |
+| old-key-after-rotation | Key A after it: `checkSponsoredV3` refuses it and the reference client rejects it. |
+| station | Sponsor tops the account up with 0.001 ETH, then `[lean, self_verify, repay, USDC]`: payer is the account, the repay moves. |
+| self | `[lean, self_verify, ETH]`: payer is the account. |
+| sponsored-sweep | USDC, tEUR and ETH to the new account in one batch: the old account ends with none of them. |
 
 ## Findings for the codec
 

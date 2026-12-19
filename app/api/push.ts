@@ -7,7 +7,7 @@ import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
  * Payment-notification subscriptions, read by the push watcher (scripts/push-watcher.ts).
  *
  * POST { record, ts, auth } -> stores the browser's push subscription for the account, if `auth` is { pk, signature }
- *                              with the account's current leanSPHINCS key signing the EIP-191 digest of
+ *                              with the account's current leanSPHINCS key signing authMessage40 of
  *                              pushMessage(record, ts).
  *
  * Turning notifications off just unsubscribes in the browser: the push service then answers 410 and the watcher

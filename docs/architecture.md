@@ -13,73 +13,74 @@ The extension toolbar and wallet tab use the extension origin's leanSPHINCS vaul
 ## What happens when you press Send
 
 ```
-browser (app/)                          Qrypt API (Vercel)                        Hegotá devnet-0
+browser (app/)                          Qrypt API (Vercel)                        Hegotá devnet-1
 ──────────────                          ──────────────────                        ───────────────
-buildSponsored: frames + USDC repay
+buildV3: frames + USDC repay
 sign the signing hash with leanSPHINCS
-  ── POST /api/sponsor { tx } ────────▶ checkSponsored (frame layout, caps, repay)
-                                        chain checks: nonce, key, USDC, sponsor ETH
-  ◀── { signature } ─────────────────── secp256k1 signature of the signing hash
-fillSponsorProof
-  ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: PROOF and
-                                                                                  VERIFY frames under 100,000
-                                                                                  gas, then included
+  ── POST /api/sponsor { tx } ────────▶ checkSponsoredV3 (layout, caps, repay,
+                                        v3 code, current key, proofs verify)
+                                        chain checks: nonce, USDC, sponsor ETH, cap
+  ◀── { signature } ─────────────────── secp256k1 signature of sigHash(tx)
+fillSecpProof
+  ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: a recognized
+                                                                                  prefix within 100,000
+                                                                                  execution gas, then included
 ```
 
-The sponsor only returns a signature. The wallet submits the transaction itself. A self-paid transaction skips `/api/sponsor`, and the account's VERIFY approves both execution and payment.
+The sponsor only returns a signature. The wallet submits the transaction itself. A self-paid transaction skips `/api/sponsor`, and the account's VERIFY approves both execution and payment. If the pool refuses the sponsor's `pay` frame, the wallet falls back to the [gas station](#gas-sponsorship).
 
 ## The frames
 
-A sponsored transaction from account v2 has these frames, in order. [`buildV2`](../packages/protocol/src/hegota-account/v2.ts) builds them and [`buildSponsored`](../packages/protocol/src/hegota-account/sponsor.ts) adds the sponsor and the repay.
+A sponsored transaction from account v3 has these frames, in order. [`buildV3`](../packages/protocol/src/hegota-account/tx-v3.ts) builds them in the mempool's "Canonical Paymaster, Basic Transaction" shape: proofs, `only_verify`, `pay`. There is no deploy frame; onboarding deploys every account first.
 
 | Mode | Target | Execution budget | What it does |
 | --- | --- | ---: | --- |
-| PROOF | `0x…81a3` | 21,300 | The account key's leanSPHINCS signature of the signing hash. A rotation adds a second one for the new key. |
-| PROOF | `0x…81a1` | 3,100 | The sponsor's secp256k1 signature of the same hash |
-| DEFAULT | CREATE2 deployer | 46,000 | Deploys the account. Only on the first spend. |
-| VERIFY | account | 6,000 | HASCLAIM for the stored signer, then APPROVE execution (flags 2) |
-| VERIFY | sponsor | 5,000 | The sponsor approves payment (flags 1) |
-| SENDER | test USDC | 45,000 | `transfer(sponsor, repay)`. Outside any atomic batch. |
+| PROOF | `0x…81a3` | 23,600 | The account key's leanSPHINCS signature of the 40-byte signing hash. A rotation adds a second one for the new key. |
+| PROOF | `0x…81a1` | 3,100 | The sponsor's secp256k1 signature of the hash's first 32 bytes |
+| VERIFY | account | 10,000 | HASCLAIM for the stored key, then APPROVE execution (flags 2) |
+| VERIFY | sponsor | 5,000 | The sponsor's default code approves payment (flags 1) |
+| SENDER | test USDC | 60,000 | `transfer(sponsor, repay)`. Outside any atomic batch. |
 | SENDER | anything | per call | One frame per call. An atomic batch marks every call but the last. |
 
-The signing hash commits only to proof lengths, so the account and the sponsor can sign in either order. The live mempool caps the PROOF and VERIFY budgets at 100,000 gas in total ([probe](../spikes/hegota-live/p5-prefix-cap.ts)). A sponsored payment declares 35,400, and a sponsored rotation 56,700. `buildV2` refuses anything at or over the cap. Live gas for every shape is in the [account README](../packages/protocol/src/hegota-account/README.md#live-gas).
+The signing hash commits only to proof lengths, so the account and the sponsor can sign in either order. The mempool caps the prefix's execution budgets at 100,000 gas (`MAX_VERIFY_GAS`; data costs do not count). A sponsored payment declares 41,700 and a sponsored rotation 65,300. `buildV3` refuses anything over the cap. Gas for every shape is in the [account README](../packages/protocol/src/hegota-account/README.md#gas-per-shape).
 
-## Account v2
+## Account v3
 
-Each user's account is a 280-byte, hand-assembled runtime. It has no factory and no Solidity. Slot 0 holds the verifier and slot 1 the key hash. A mapping at slot 2 holds approved hashes.
+Each user's account is a 332-byte, hand-assembled runtime. It has no factory and no Solidity. Slots 0 and 1 hold the verifier and the raw 40-byte key, packed so VERIFY can write the claim `0x2828 ‖ key ‖ zero40` to memory without shuffling. A mapping at slot 2 holds approved hashes.
 
-- VERIFY checks HASCLAIM for `(verifier, keyHash)` over the signing hash, then APPROVEs the scope the frame allows.
-- `rotate(verifier, keyHash)` can only be called by the account, through its own SENDER frame. The same transaction must carry a proof by the new key.
+- VERIFY calls `HASCLAIM(verifier, 20, 82)` for the stored key over the 40-byte signing hash, then APPROVEs the scope the frame allows.
+- `rotate(verifier, key)` can only be called by the account, through its own SENDER frame. The same transaction must carry a proof by the new key.
 - `approveHash(hash)` can only be called by the account. `isValidSignature(hash, sig)` then returns the ERC-1271 magic value for that hash and ignores `sig`.
-- `signer()` returns `(verifier, keyHash)`.
+- `signer()` returns `(verifier, key)`.
 - Empty calldata accepts ETH from anyone.
 
-The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, over the initial signer. The browser knows the address before the account exists, and a rotation keeps it. The [account README](../packages/protocol/src/hegota-account/README.md#account-v2) has the bytecode, the API and the gas.
+The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, over the first key. The browser knows the address before the account exists, and a rotation keeps it. The [account README](../packages/protocol/src/hegota-account/README.md#account-v3) has the bytecode, the API and the gas.
 
 ## Gas sponsorship
 
-[`checkSponsored`](../packages/protocol/src/hegota-account/sponsor.ts) is the pure policy. The wallet's builder imports the same file. [`app/api/sponsor.ts`](../app/api/sponsor.ts) runs it, then adds the checks that need the chain:
+[`checkSponsoredV3`](../packages/protocol/src/hegota-account/sponsor.ts) is the pure policy, and the wallet's builder lives in the same package. [`app/api/sponsor.ts`](../app/api/sponsor.ts) reads the sender's code and `signer()`, runs the policy, then adds the checks that need the chain:
 
 - the relay would forward the raw transaction,
 - the nonce is the sender's current one (HTTP 409 if stale),
-- the transaction carries a valid leanSPHINCS proof from the key that controls the sender, per `authorizeSponsoredProofs`,
-- the transaction deploys the account exactly when the account has no code,
 - the account holds the repay in test USDC,
-- the sponsor holds `maxFee` in ETH (HTTP 503 if not).
+- the sponsor holds `maxFee` in ETH (HTTP 503 if not),
+- today's co-signed maximum fees stay under the daily cap (HTTP 503 `{ error, code: "sponsor-cap" }`).
 
-The API caps `maxFee` at 0.01 test ETH and the tip at 1 gwei. `GET /api/sponsor` returns `{sponsor, usdc, usdcPerEth}`. `POST { tx }` returns `{ signature }`, 65 bytes over `sponsorDigest(tx)`, or an HTTP 422 with the reason.
+The policy requires exactly the layout above, the sender running account v3, the first proof by its current key, every leanSPHINCS proof verifying, and exact proof budgets (a proof frame is charged its whole budget). The API caps `maxFee` at 0.01 test ETH and the tip at 1 gwei. `GET /api/sponsor` returns `{sponsor, usdc, usdcPerEth, station}`. `POST { tx }` returns `{ signature }`, 65 bytes over `sigHash(tx)` with no prefix, or an HTTP 422 with the reason.
 
-The repay is the whole maximum fee at 3,000 USDC per ETH, rounded up. Unused gas is not refunded in USDC. The policy also refuses any DEFAULT frame other than the account's own deploy, because a DEFAULT frame runs before the repay and could spend the account's USDC.
+The repay is the whole maximum fee at 3,000 USDC per ETH, rounded up. Unused gas is not refunded in USDC.
 
 The sponsor cannot move a user's funds. Its signature only satisfies its own PROOF and VERIFY frames. Only the account's key approves execution. If the sponsor is down, an account that holds test ETH can still pay for itself.
 
+**Gas station.** Devnet-1's first mempool may refuse any `pay` frame. Then `POST /api/station { account }` sends a v3 account 0.001 test ETH in a plain EIP-1559 transfer, if it holds less than 0.0002 test ETH and at least the top-up's worth in test USDC, at most once per account per 10 minutes, counted against the same daily cap. The wallet then builds with `payment.kind: "station"`: `[proof, self_verify, repay, calls]`, so the account pays its own gas and repays the sponsor in USDC.
+
 ## Onboarding
 
-`POST /api/onboard { pk }` takes a 36-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v2 address, returns `created: false` if it already has code, and otherwise sends two type-2 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce.
+`POST /api/onboard { pk }` takes a 40-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v3 address, returns `created: false` if it already has code, and otherwise sends two EIP-1559 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer with `deployCalldataV3(pk)`. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce. A network may create 5 new wallets a day; the next gets HTTP 429 `{ error, code: "onboard-limit" }`.
 
 ## Recovery and push authorization
 
-Recovery and push requests carry `{ pk, signature }`. The signature is the account key's leanSPHINCS signature over the EIP-191 digest of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v2, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
+Recovery and push requests carry `{ pk, signature }`. The signature is the account's current key's leanSPHINCS signature of `authMessage40(message)`: SHAKE256 with a 40-byte output over the EIP-191 preimage of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v3, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
 
 Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
 
