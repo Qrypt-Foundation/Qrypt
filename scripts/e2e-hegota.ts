@@ -118,7 +118,10 @@ try {
     let popup = p.waitForEvent("popup");
     await p.getByRole("button", { name: "Connect" }).last().click();
     let approval = await popup;
+    // The approval window closes a moment after it answers; a request before then would land in that same window.
+    const closed = approval.waitForEvent("close");
     await click(approval, "Connect");
+    await closed;
     await p.getByText("Hegotá test ETH ·").waitFor();
     popup = p.waitForEvent("popup");
     await click(p, "Sign a message");

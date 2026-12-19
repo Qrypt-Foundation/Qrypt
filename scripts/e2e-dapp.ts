@@ -25,7 +25,10 @@ try {
   let popup = p.waitForEvent("popup");
   await p.getByRole("button", { name: "Connect" }).last().click();
   let approval = await popup;
+  // The approval window closes a moment after it answers; a request before then would land in that same window.
+  const closed = approval.waitForEvent("close");
   await click(approval, "Connect");
+  await closed;
   await p.getByText("Hegotá test ETH ·").waitFor();
   assert.equal(await p.getByText("eth_chainId").count(), 1);
   step("popup provider connected on chain " + chainIdHex, { address, shot: await shot(p, "d1-connected") });

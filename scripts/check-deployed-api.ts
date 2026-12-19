@@ -68,7 +68,7 @@ const payer = (STATION ? account : SPONSOR) as Address;
 ok(receipt.payer?.toLowerCase() === payer.toLowerCase(), `${STATION ? "the account" : "the sponsor"} paid the gas; the account repaid ${Number(sent.repay) / 1e6} test USDC`);
 
 const rid = sha256(toHex("qrypt-deployed-check/" + toHex(randomBytes(16))));
-const record = { v: 1, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(64)), prfSalt: toHex(randomBytes(32)) } as unknown as RecoveryRecord;
+const record: RecoveryRecord = { v: 2, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) };
 const ts = Date.now();
 const auth = { pk, signature: signDigest(signer, authMessage40(recoveryMessage(rid, record, ts))) };
 const recovery = await fetch(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth }) });

@@ -145,6 +145,8 @@ export async function create(page: Page, opts: { passkey?: boolean; url?: string
   const response = await onboarded;
   const body = await bodyOf(response).then((t) => JSON.parse(t)).catch(() => ({}));
   const address = getAddress(await button(page, "Copy wallet address").getAttribute("title", { timeout: 180_000 }) ?? "");
+  // Nothing can be sent until onboarding has deployed the account and the wallet has seen it.
+  await page.getByText("Setting up your account").waitFor({ state: "detached", timeout: 240_000 });
   return { pk, address, phrase, onboard: { status: response.status(), ...body } };
 }
 /** Restores from the 24 words on a page with no wallet. Waits for the wallet, through "Securing your wallet" when it shows. */
