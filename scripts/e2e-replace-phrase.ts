@@ -29,7 +29,6 @@ import {
   evidence,
   fundEth,
   go,
-  openedWallet,
   readPhrase,
   restoreWithPhrase,
   shot,
@@ -123,22 +122,17 @@ try {
   assert.equal(getAddress((await button(p, "Copy wallet address").getAttribute("title", { timeout: 180_000 }))!), target);
   step("Account 2 is the new phrase's account, opened without another password", { shot: await shot(p, "r3-account-2") });
 
-  // The old account still opens from the old phrase. It is empty, so it asks for a little ETH for its securing rotation.
+  // The old account still opens from the old phrase. It is empty, so onboarding grants it test USDC again, which pays for
+  // the securing rotation to a fresh key without any manual funding.
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const q = await fresh.newPage();
   await q.goto(WALLET + "/app");
-  void restoreWithPhrase(q, oldPhrase).catch(() => undefined);
-  await q.getByText("Could not secure your wallet").waitFor({ timeout: 600_000 });
-  await q.getByText(old, { exact: true }).waitFor();
-  step("the old phrase restores the old account; it is empty, so it asks for a fee", { shot: await shot(q, "r4-old-needs-fee") });
-  const funded = await fundEth(old, parseEther("0.002"));
-  await click(q, "Try again");
-  assert.equal(await openedWallet(q), old);
+  assert.equal(await restoreWithPhrase(q, oldPhrase), old);
   assert.equal(await balanceOf(unknown, old), 7_000_000n);
-  step("funded the old account; it moved to a fresh key and opens, still holding the unlisted token", {
-    funding: funded.transactionHash,
+  assert((await balanceOf(USDC, old)) > 0n, "the empty old account got the starter grant again");
+  step("the old phrase restores the old account; the starter grant pays for its securing rotation, and the unlisted token is still there", {
     unknownBalance: (await balanceOf(unknown, old)).toString(),
-    shot: await shot(q, "r5-old-opened"),
+    shot: await shot(q, "r4-old-opened"),
   });
   await fresh.close();
 
