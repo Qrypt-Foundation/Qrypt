@@ -16,8 +16,15 @@ import { KEY_BYTES, approveHashCalldata, rotateCalldata } from "./v3.js";
 
 /** EIP-8141 mempool rule 6: the validation prefix's `limits.execution`, proofs included, may not exceed this. */
 export const MAX_VERIFY_GAS = 100_000n;
-const STORAGE_SET = 97_920n;
+/** State gas for one fresh storage slot. */
+export const STORAGE_SET_GAS = 97_920n;
+const STORAGE_SET = STORAGE_SET_GAS;
 const NEW_ACCOUNT = 183_600n;
+/**
+ * The tip per gas Qrypt pays, the wallet and the API's own EIP-1559 transactions alike. The devnet's base fee is a few wei,
+ * so `2 x base fee + TIP_WEI` is nearly all of the price: 0.05 gwei.
+ */
+export const TIP_WEI = 50_000_000n;
 
 /**
  * Frame budgets. Measured in the reference client (spikes/hegota-client/devnet1) with headroom; unused VERIFY and

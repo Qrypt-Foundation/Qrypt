@@ -146,7 +146,7 @@ Extra lean proofs (a rotation's new key) follow the account's proof. There is no
 | `rotationCallsV3(newPk)` → `{calls, extraProofs}` | `rotate(0x81a3, newPk)` and the new key's proof. Spread both into `buildV3` and sign with both keys. |
 | `sweepCalls(to, {eth, tokens})` | Replace recovery phrase: every token, then the ETH. Build with `atomic: true`. |
 | `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the fee out of the ETH, so the account ends empty of these assets. |
-| `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `MAX_VERIFY_GAS` | Pricing and budgets |
+| `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `REPAY_GAS`, `repayFrameV3`, `MAX_VERIFY_GAS`, `STORAGE_SET_GAS`, `TIP_WEI` | Pricing and budgets |
 
 ### Gas per shape
 
@@ -162,7 +162,7 @@ From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes
 | Self-paid ETH payment | 1 1 1 | 452,904 | 528,152 | 636,504 | 33,600 |
 | Sponsored sweep (USDC, tEUR, ETH) | 1 1 1 1 1 1 1 1 | 865,112 | 860,424 | 963,032 | 41,700 |
 
-Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows about 0.000032 ETH and repays about 0.097 test USDC.
+Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows `feeGas` × price, about 0.000038 ETH, and repays about 0.113 test USDC.
 
 ## Sponsorship
 
@@ -176,9 +176,11 @@ Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, s
 - every later frame is a SENDER call with flags 0 or ATOMIC_BATCH, none touches the sponsor, and the last opens no batch,
 - every leanSPHINCS proof verifies (`verifyHegota`).
 
-The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1. The API adds the nonce, the account's USDC, the sponsor's ETH and the daily cap.
+The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1. The API passes `maxFeeWei = SPONSOR_MAX_FEE_WEI` (0.0002 ETH, about four rotations at the wallet's price `TIP_WEI`) and `maxTipWei = SPONSOR_MAX_TIP_WEI`, and adds the nonce, the account's USDC, the sponsor's ETH and the daily limits (`app/api/_limits.ts`).
 
-**Gas station.** If the public pool refuses the `pay` frame, the wallet uses `payment.kind: "station"`. `POST /api/station { account }` sends a v3 account a fixed top-up of test ETH (0.001) when it holds less than 0.0002 and at least the USDC worth of the top-up, once per account per 10 minutes, counted against the sponsor's daily cap. The account then pays its own gas and repays the sponsor in USDC.
+**Daily limits.** The API records each co-signature by (account, nonce) at its maximum fee before the signature leaves. Asking again at the same nonce, with another digest or a higher fee, counts once at the highest fee, because only one transaction per nonce can land and the sponsor signs only at the account's current nonce. So a co-signature that is never broadcast holds one maximum fee of the day's cap, and one account holds at most one at a time. The day's total stays under `SPONSOR_DAILY_CAP_WEI` (0.05 ETH) and one account's under `SPONSOR_ACCOUNT_DAILY_WEI` (10% of the cap). A request writes its record, lists again and keeps it only if the records ranked up to its own fit. What can still overshoot: a write that lands after a later request listed, and per account one held co-signature broadcast on a later day.
+
+**Gas station.** If the public pool refuses the `pay` frame, the wallet uses `payment.kind: "station"`. The station is off unless `STATION_ENABLED` is set; reth's devnet-1 pool admits the sponsor's `pay` frame, so the wallet should not need it. When on, `POST /api/station { account }` sends a v3 account a fixed top-up of test ETH (0.0002) when its pending balance is under 0.0001 and it holds at least the USDC worth of the top-up. One top-up per account in any 10 minutes, across UTC midnight too. The top-up is reserved before the send and released if the send fails, and counts against the same daily cap and account share as co-signatures. The account then pays its own gas and repays the sponsor in USDC.
 
 ## Authorization for Qrypt's APIs
 

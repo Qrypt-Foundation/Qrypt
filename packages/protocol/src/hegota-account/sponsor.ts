@@ -36,6 +36,14 @@ export interface Sponsorable {
   digest: Hex;
 }
 
+/**
+ * The most one sponsored transaction may escrow, and the highest tip per gas: the sponsor's own ETH is on the line.
+ * 0.0002 ETH is about 4,000,000 gas at the wallet's price (`TIP_WEI`), four times a rotation or a sweep. Keeping it near
+ * real fees keeps one account's share of the daily cap from going in a few co-signatures that are never sent.
+ */
+export const SPONSOR_MAX_FEE_WEI = 2n * 10n ** 14n;
+export const SPONSOR_MAX_TIP_WEI = 10n ** 9n;
+
 /** Lean keys a sponsored transaction may prove besides the account's: one, a rotation's new key. */
 const MAX_EXTRA_PROOFS = 1;
 
