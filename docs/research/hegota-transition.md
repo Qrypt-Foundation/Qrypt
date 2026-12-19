@@ -2,6 +2,8 @@
 
 [Research index](README.md) · 15 December 2026 IST · Experimental test ETH only
 
+**Upstream changes ahead (updated 19 December 2026).** EIP-8141 master already makes account v2 invalid, and Hegotá devnet-1 (cut 21 December, launch 21 to 23 December) regenerates every key and the genesis. Qrypt is moving every surface to devnet-1 with a hard switch, a 24-word recovery phrase and a custom account v3. See the [19 December update](pq-roadmap-dec-2026.md#19-december-update) and the decision records in [docs/adr](../adr/).
+
 ## Network identity and evidence
 
 The [operator configuration](https://github.com/ethpandaops/hegota-devnets/tree/7a37676bf9506939c377f4cfefbcde9575bde2dd/network-configs/devnet-0/metadata) and [service list](https://github.com/ethpandaops/hegota-devnets/blob/7a37676bf9506939c377f4cfefbcde9575bde2dd/kubernetes/devnet-0/homepage/values.yaml) identify the new network. [ACDT 107](https://forkcast.org/artifacts/acdt/2026-12-14_107/notes.json) records the launch. The [Daisugi retirement commit](https://github.com/ethpandaops/daisugi-devnets/commit/4501c56a6218f8cdd2cdb74c7e8ab99224e66008) removed its inventory and archived its services.
