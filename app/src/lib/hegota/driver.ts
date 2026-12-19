@@ -31,6 +31,7 @@ import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import {
   encodeHegota,
   fillSecpProof,
+  fullHash,
   sigHash,
   txHash,
   type HegotaTx,
@@ -44,15 +45,15 @@ import type {
   View,
 } from "../wallet/driver"
 import type { Currency } from "../wallet/intents"
-import { random, type VaultApi } from "../vault/core"
+import { random, type PasskeyKey, type VaultApi } from "../vault/core"
 import { askPasskey, createPasskey } from "../passkey"
 import { recoveryMessage, type RecoveryRecord } from "../recovery-format"
 import { API_BASE } from "../site"
 import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
-import { keys, exclusive, phraseId, profile, type Key, type Wallet } from "./keys"
+import { keys, exclusive, phraseId, profile, SCAN_LIMIT, type Key, type Wallet } from "./keys"
 import { phraseToEntropy } from "./phrase"
-import { readMeta, writeMeta } from "./slots"
+import { prefix, readMeta, writeMeta } from "./slots"
 import { read, RpcRejection } from "./rpc"
 import { amount, sponsorTerms, token, uniswap, usdc } from "./assets"
 import {
@@ -102,7 +103,19 @@ const display = (address: Address, pk: Hex) => ({
 const message = (e: unknown, fallback: string) =>
   e instanceof Error && e.message ? e.message : fallback
 
-type Attempt = Activity & { frames: number; payer?: Address }
+type Attempt = Activity & {
+  frames: number
+  payer?: Address
+  /** The transaction's nonce and when it was sent, to tell a dropped transaction from a slow one. */
+  nonce?: string
+  at?: number
+  /** The other name a node may give it: the full hash when `hash` is the signing hash, or the reverse. */
+  alt?: Hex
+  /** A rotation's new key, so the wallet adopts only rotations this device made. */
+  next?: Hex
+}
+/** How long a transaction with no receipt by either hash stays pending while the account's nonce stands still. */
+const PENDING_MS = 10 * 60 * 1000
 const journal = (address: Address) =>
   profile + ".activity." + getAddress(address)
 function history(address: Address): Attempt[] {
@@ -125,12 +138,42 @@ function forget(address: Address, hash: Hex) {
   )
 }
 
-/** Settles the newest pending attempt from its receipt: every frame must succeed, paid by the expected payer. */
-async function settle(address: Address, at: number): Promise<Attempt | null> {
+/**
+ * Settles the newest pending attempt from its receipt, looked up by both names a node may give it: every frame must
+ * succeed, paid by the expected payer. Without a receipt it is dropped once the account's nonce (`nonce`, at block `at`)
+ * has passed it or the wait has run out, so a transaction that never propagates does not block the account for good.
+ */
+async function settle(
+  address: Address,
+  at: number,
+  nonce?: bigint
+): Promise<Attempt | null> {
   const attempt = history(address)[0] ?? null
   if (attempt?.status !== "pending") return attempt
-  const r = await receipt(attempt.hash)
-  if (!r || Number(r.blockNumber) > at) return attempt
+  let r = await receipt(attempt.hash)
+  if (!r && attempt.alt) {
+    r = await receipt(attempt.alt)
+    if (r) {
+      const named = r.transactionHash.toLowerCase() as Hex
+      save(address, { ...attempt, hash: named, alt: attempt.hash }, attempt.hash)
+      attempt.alt = attempt.hash
+      attempt.hash = named
+    }
+  }
+  if (!r) {
+    const passed =
+      nonce !== undefined &&
+      attempt.nonce !== undefined &&
+      nonce > BigInt(attempt.nonce)
+    // A receipt can trail the nonce on a lagging upstream, so a passed nonce counts only after a short wait.
+    const waited = Date.now() - (attempt.at ?? 0)
+    if ((passed && waited > 120_000) || waited > PENDING_MS) {
+      attempt.status = "dropped"
+      save(address, attempt)
+    }
+    return attempt
+  }
+  if (Number(r.blockNumber) > at) return attempt
   if (
     r.transactionHash.toLowerCase() !== attempt.hash.toLowerCase() ||
     (await block(r.blockNumber)).hash !== r.blockHash
@@ -165,7 +208,8 @@ async function settled(address: Address, hash: Hex) {
   while (Date.now() < end) {
     const tip = await block("latest")
     const latest = await settle(address, Number(tip.number))
-    if (latest?.hash === hash && latest.status !== "pending") return latest
+    if ((latest?.hash === hash || latest?.alt === hash) && latest.status !== "pending")
+      return latest
     await new Promise((r) => setTimeout(r, 3000))
   }
   throw Error(
@@ -193,7 +237,15 @@ async function submit(
   entry: Omit<Attempt, "hash" | "status">
 ) {
   const expected = txHash(signed)
-  const attempt: Attempt = { ...entry, hash: expected, status: "pending" }
+  const other = expected === sigHash(signed) ? fullHash(signed) : sigHash(signed)
+  const attempt: Attempt = {
+    ...entry,
+    hash: expected,
+    alt: other,
+    nonce: String(signed.nonce),
+    at: Date.now(),
+    status: "pending",
+  }
   save(address, attempt)
   let result: unknown
   try {
@@ -211,8 +263,9 @@ async function submit(
     throw Error("Submission uncertain. Check Activity before trying again.")
   const hash = result.toLowerCase() as Hex
   if (hash !== expected) {
-    console.warn("Hegotá RPC named the transaction " + hash + ", not " + expected + ".")
-    save(address, { ...attempt, hash }, expected)
+    if (hash !== other)
+      console.warn("Hegotá RPC named the transaction " + hash + ", neither of its hashes.")
+    save(address, { ...attempt, hash, alt: expected }, expected)
   }
   return hash
 }
@@ -322,6 +375,8 @@ const MAX_ACCOUNTS = 10
 /** One securing rotation per account at a time, however many views ask for it. */
 const securingNow = new Map<Address, Promise<void>>()
 
+/** A service limit, such as onboarding's daily count: retrying today will not help, so nothing retries it on its own. */
+class Limited extends Error {}
 /**
  * `POST /api/onboard`: deploys the account at its first key's address and grants test USDC. Idempotent. A refusal
  * comes back as the service's own sentence.
@@ -335,29 +390,50 @@ async function onboard(pk: Hex) {
   if (!res) throw Error("Could not reach Qrypt to set up this account. Try again.")
   const body = await json(res)
   const error = text(body.error)
+  if (error && text(body.code)) throw new Limited(error)
   if (!res.ok || typeof body.account !== "string")
     throw Error(
-      error && text(body.code)
-        ? error
-        : error
-          ? "Could not set up this account (" + error + ")."
-          : "Could not set up this account. Try again."
+      error
+        ? "Could not set up this account (" + error + ")."
+        : "Could not set up this account. Try again."
     )
 }
-/** One onboarding per account per page, and why the last one failed, for the view to show. */
-const setups = new Map<Address, { running?: Promise<void>; error?: string }>()
+type Setup = { running?: Promise<void>; error?: string; limited?: boolean; at: number }
+/** Onboarding per account on this page: whether it is running, and why the last attempt failed, for the view to show. */
+const setups = new Map<Address, Setup>()
 function setUp(account: Address, pk: Hex) {
   const known = setups.get(account)
   if (known?.running) return known.running
   const running = onboard(pk).then(
-    () => void setups.set(account, {}),
+    () => void setups.set(account, { at: Date.now() }),
     (e) => {
-      setups.set(account, { error: message(e, "Could not set up this account.") })
+      setups.set(account, {
+        error: message(e, "Could not set up this account."),
+        limited: e instanceof Limited,
+        at: Date.now(),
+      })
       throw e
     }
   )
-  setups.set(account, { running })
+  setups.set(account, { running, at: Date.now() })
   return running
+}
+/** Seconds between automatic onboarding retries after a failure that was not a limit. */
+const SETUP_RETRY_MS = 30_000
+/**
+ * Asks onboarding again while the account is undeployed, or deployed but never funded (a deploy that landed without its
+ * grant), until it works or a limit says stop. Idempotent on the service's side.
+ */
+function keepSettingUp(account: Address, pk: Hex, unfunded: boolean, active: boolean) {
+  if (active && !unfunded) return
+  const known = setups.get(account)
+  const due =
+    !known ||
+    (!known.running &&
+      !!known.error &&
+      !known.limited &&
+      Date.now() - known.at > SETUP_RETRY_MS)
+  if (due) void setUp(account, pk).catch(() => undefined)
 }
 
 export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
@@ -365,18 +441,52 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
   const remember = (slot: number, w: Wallet) =>
     writeMeta(slot, { phrase: phraseId(w.entropy), path: w.path })
   const nextSlot = () => Math.max(ctx.slot, ...ctx.slots()) + 1
+  /** Seals a phrase (this wallet's, or `entropy`'s) under the passkey and stores it for `account`, signed by its key. */
+  async function putRecovery(
+    passkey: PasskeyKey,
+    account: Address,
+    entropy: Hex | undefined,
+    sign: (message: string) => Promise<{ pk: Hex; signature: Hex }>
+  ) {
+    const record: RecoveryRecord = {
+      v: 2,
+      account: getAddress(account),
+      ...(await store.wrapRecovery(passkey.kek, entropy)),
+      prfSalt: passkey.prfSalt,
+    }
+    const id = recoveryId(passkey.credentialId)
+    const ts = Date.now()
+    const res = await fetch(API_BASE + "/api/recovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, record, ts, auth: await sign(recoveryMessage(id, record, ts)) }),
+    })
+    if (!res.ok) throw Error("Recovery upload failed. Keep your recovery phrase.")
+  }
+  /** Copies this vault's unlock wraps to every sibling vault of the same wallet (same data key). */
+  async function shareProtection() {
+    const shared = await store.share()
+    for (const slot of ctx.slots())
+      if (slot !== ctx.slot) await ctx.vaultAt(slot).adoptProtection(shared)
+  }
 
-  /** Every account of a phrase that exists onchain, each with the index of the key it holds now. */
+  /**
+   * Every account of a phrase that exists onchain, each with the index of the key it holds now. Account 1 always opens,
+   * and so does any account below the last deployed one, since its onboarding may have failed.
+   */
   async function discover(entropy: Hex) {
+    const candidates = await store.wallets(entropy, MAX_ACCOUNTS)
+    const tip = await head()
+    const codes = await Promise.all(
+      candidates.map((w) => read<Hex>("eth_getCode", w.address, tip.number))
+    )
+    const last = Math.max(0, ...codes.flatMap((c, i) => (c === "0x" ? [] : [i])))
     const found: Wallet[] = []
-    for (let path = 0; path < MAX_ACCOUNTS; path++) {
-      const first = await store.wallet(entropy, path)
-      const tip = await head()
-      const code = await read<Hex>("eth_getCode", first.address, tip.number)
+    for (const [path, first] of candidates.slice(0, last + 1).entries()) {
+      const code = codes[path]
       if (code === "0x") {
-        // The phrase's first account may never have been set up. It still opens, and onboarding deploys it.
-        if (path === 0) found.push(first)
-        break
+        found.push(first)
+        continue
       }
       if (!isAccountCode(code))
         throw Error("Unexpected code at an account of this phrase.")
@@ -384,7 +494,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const index = await store.locate(entropy, path, current)
       if (index === null)
         throw Error(
-          "Account " + (path + 1) + " of this phrase holds a key this wallet cannot find."
+          "Account " + (path + 1) + " of this phrase holds a key that is not among its first " + SCAN_LIMIT + ". Check that these are the right words."
         )
       found.push({ ...first, index, securing: true })
     }
@@ -475,7 +585,11 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const tip = await head()
       const state = await accountState(key.account, tip)
       if (state.signer) {
-        const followed = await store.reconcile(key, state.signer)
+        const followed = await store.reconcile(key, state.signer, (pk) =>
+          history(key.account).some(
+            (a) => a.kind === "rotate" && a.next === pk && a.status !== "rejected"
+          )
+        )
         key = followed.key
         securing = followed.securing
       } else if (identityV3(key.pk).address !== key.account)
@@ -487,8 +601,10 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       })
       const price = state.base * 2n + TIP
 
-      if (!state.active && !setups.has(key.account))
-        void setUp(key.account, key.pk).catch(() => undefined)
+      const usdcHeld = state.holdings.find((h) => isAddressEqual(h.address, usdc.address))?.balance
+      const unfunded =
+        state.active && state.nonce <= 1n && state.funds === 0n && usdcHeld === 0n
+      if (key.index === 0) keepSettingUp(key.account, key.pk, unfunded, state.active)
       const setupState = setups.get(key.account)
       const setup: View["setup"] = state.active
         ? null
@@ -498,7 +614,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             retry: () => setUp(key.account, key.pk),
           }
 
-      const attempt = await settle(key.account, state.block)
+      const attempt = await settle(key.account, state.block, state.nonce)
       const balance = (now: AccountState, asset: Currency) => {
         const held = now.holdings.find((h) =>
           isAddressEqual(h.address, asset.address)
@@ -627,6 +743,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             kind: intent.kind,
             label: opts.label,
             to: opts.to,
+            next: opts.next?.pk,
             frames: p.tx.frames.length,
             payer: p.payer === "sponsor" ? sponsorTerms.sponsor : key.account,
             via: p.payer,
@@ -840,38 +957,24 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         authorize,
         async saveRecovery() {
           const existing = await vault.passkey()
+          if (existing) {
+            await putRecovery(
+              await askPasskey(existing.credentialId),
+              key.account,
+              undefined,
+              authorize
+            )
+            return
+          }
           const created = existing
             ? null
             : await createPasskey("Qrypt " + key.account.slice(0, 10))
-          const passkey = existing
-            ? await askPasskey(existing.credentialId)
-            : created?.ok
-              ? created.key
-              : null
+          const passkey = created?.ok ? created.key : null
           if (!passkey)
             throw Error("This passkey cannot encrypt a recovery phrase.")
-          const sealed = await store.wrapRecovery(passkey.kek)
-          const record: RecoveryRecord = {
-            v: 2,
-            account: getAddress(key.account),
-            ...sealed,
-            prfSalt: passkey.prfSalt,
-          }
-          const id = recoveryId(passkey.credentialId)
-          const ts = Date.now()
-          const res = await fetch(API_BASE + "/api/recovery", {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              id,
-              record,
-              ts,
-              auth: await authorize(recoveryMessage(id, record, ts)),
-            }),
-          })
-          if (!res.ok)
-            throw Error("Recovery upload failed. Keep your recovery phrase.")
-          if (!existing) await vault.addPasskey(passkey)
+          await putRecovery(passkey, key.account, undefined, authorize)
+          await vault.addPasskey(passkey)
+          await shareProtection()
         },
         securing,
         phrase: () => store.phrase(),
@@ -894,14 +997,36 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           const job = (async () => {
             const next = await store.next(key)
             const { calls, extraProofs } = rotationCallsV3(next.pk)
-            const hash = await review(
-              { kind: "rotate" },
-              callsMaker(calls, { eth: 0n }, false, extraProofs),
-              { next, label: "Key " + next.index }
-            ).approve()
-            const done = await settled(key.account, hash)
+            const rotation = () =>
+              review(
+                { kind: "rotate" },
+                callsMaker(calls, { eth: 0n }, false, extraProofs),
+                { next, label: "Key " + next.index }
+              )
+            let ready: Review
+            try {
+              ready = rotation()
+            } catch (e) {
+              // Nothing to pay the fee with: ask onboarding for its test USDC grant, then try once more.
+              const { wallet } = await store.current()
+              const [first] = await store.keysAt(wallet.entropy, wallet.path, [0])
+              await setUp(key.account, first.pk).catch(() => undefined)
+              const now = await accountState(key.account, await head())
+              if (balance(now, usdc) === 0n && now.funds === 0n) throw e
+              state.holdings = now.holdings
+              state.funds = now.funds
+              ready = rotation()
+            }
+            const done = await settled(key.account, await ready.approve())
             if (done.status !== "included")
               throw Error("Securing your wallet did not go through. Try again.")
+            // An upstream behind the one that answered the receipt may still report the old key for a few blocks.
+            const end = Date.now() + 60_000
+            while ((await signerOf(key.account, (await head()).number)) !== next.pk) {
+              if (Date.now() > end) break
+              await new Promise((r) => setTimeout(r, 3000))
+            }
+            await store.reconcile(key, next.pk, (pk) => pk === next.pk)
           })().finally(() => securingNow.delete(key.account))
           securingNow.set(key.account, job)
           return job
@@ -916,16 +1041,49 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           const target = await store.wallet(entropy, 0)
           const [first] = await store.keysAt(entropy, 0, [0])
           const others = await otherHoldings(key.account, state.block)
-          const result = sweep(getAddress(target.address), others)
-          // The new phrase is stored here before any funds move to its address.
+          const { left, review: sweepReview } = sweep(getAddress(target.address), others)
           const slot = nextSlot()
-          await store.adopt(ctx.vaultAt(slot), await store.share(), target)
-          remember(slot, target)
-          void setUp(target.address, first.pk).catch(() => undefined)
+          /**
+           * Nothing is stored until the user approves. Then the new phrase gets its own slot, and its passkey recovery when
+           * this wallet uses one, before any funds move; if either fails, the slot is removed again and nothing moved.
+           */
+          const approve = async () => {
+            const slotVault = ctx.vaultAt(slot)
+            await store.adopt(slotVault, await store.share(), target)
+            try {
+              const existing = await vault.passkey()
+              if (existing)
+                await putRecovery(
+                  await askPasskey(existing.credentialId),
+                  target.address,
+                  entropy,
+                  async (message) => store.signAsFirstKey(entropy, authMessage40(message))
+                )
+            } catch (e) {
+              await slotVault.keyStore.clear()
+              throw e
+            }
+            remember(slot, target)
+            const before = history(key.account)[0]?.hash
+            try {
+              const hash = await sweepReview.approve()
+              void setUp(target.address, first.pk).catch(() => undefined)
+              return hash
+            } catch (e) {
+              // Keep the new phrase if the sweep may be on its way to it; drop the slot only when nothing was sent.
+              const latest = history(key.account)[0]
+              if (latest?.hash === before || latest?.status === "rejected") {
+                await slotVault.keyStore.clear()
+                localStorage.removeItem(prefix + slot + ".meta")
+              }
+              throw e
+            }
+          }
           return {
             slot,
             account: getAddress(target.address),
-            ...result,
+            left,
+            review: { ...sweepReview, approve },
           } satisfies Replacement
         },
         async checkProof() {

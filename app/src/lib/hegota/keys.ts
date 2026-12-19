@@ -21,24 +21,21 @@ import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
 import { identityV3 } from "../../../../packages/protocol/src/hegota-account"
 import { STANDARD_SIGNING_LIMIT } from "../../../../packages/lean/hegota/protocol"
 import { entropyToPhrase, phraseDeriver } from "./phrase"
+import { profile } from "./profile"
 
-/** Storage prefix and Web Lock. Unchanged from launch; the record format below has its own binding. */
-export const profile = "qrypt-hegota-0-58942c65b3-5646-v1"
-const profileV2 = "qrypt-hegota-0-58942c65b3-5646-v2"
-const profileV3 = "qrypt-hegota-0-58942c65b3-5646-v3"
-const bind = (p: string) =>
-  keccak256(toHex([p, hegota.chainId, hegota.genesis].join("/")))
-/** Earlier records held a random seed. They have no recovery phrase and cannot be opened by this build. */
-const retiredBindings = [bind(profile), bind(profileV2)]
-/** Phrase record: binding ‖ entropy ‖ account' ‖ index ‖ securing ‖ address. */
-const bindingV3 = bind(profileV3)
+export { profile }
+/** Phrase record: binding ‖ entropy ‖ account' ‖ index ‖ securing ‖ address. The binding pins the chain and genesis. */
+const bindingV3 = keccak256(
+  toHex([profile, hegota.chainId, hegota.genesis].join("/"))
+)
 export const exclusive = <T>(fn: () => Promise<T>) =>
   navigator.locks.request(profile, fn)
 
 /** Signatures one key may make, from the signer's standard profile. */
 export const SIGNING_LIMIT: number = STANDARD_SIGNING_LIMIT
-/** Key indexes tried when a restore looks for the account's current key. */
-export const SCAN_LIMIT = 50
+/** Key indexes tried when a restore looks for the account's current key, and how many it derives at once. */
+export const SCAN_LIMIT = 256
+const SCAN_BATCH = 8
 
 const lower = (a: string) => a.toLowerCase() as Address
 export type Key = {
@@ -142,14 +139,6 @@ function parse(record: Hex | null): Wallet {
       address: lower(slice(record, 73)),
     }
   }
-  if (
-    record &&
-    [64, 84].includes(size(record)) &&
-    retiredBindings.includes(slice(record, 0, 32))
-  )
-    throw Error(
-      "This wallet was made before recovery phrases and cannot be opened here."
-    )
   throw Error("Unlock the correct Hegotá wallet first.")
 }
 
@@ -286,15 +275,34 @@ export function keys(vault: VaultApi) {
       shared: SharedProtection,
       w: Wallet
     ) {
-      await target.createShared(shared, encodeWallet(w))
+      await exclusive(async () => {
+        if ((await target.state()) !== "none")
+          throw Error("Another tab just added an account here. Review again.")
+        await target.createShared(shared, encodeWallet(w))
+      })
     },
-    /** The index of the key the account holds on-chain (`signer()`'s raw key), scanning from 0. */
+    /**
+     * The index of the key the account holds on-chain (`signer()`'s raw key), scanning from 0 in parallel batches, each
+     * from one derivation of the phrase's seed.
+     */
     async locate(entropy: Hex, path: number, onchain: Hex) {
-      for (let i = 0; i <= SCAN_LIMIT; i++) {
-        const [key] = await keysAt(entropy, path, [i])
-        if (key.pk === onchain) return i
+      for (let from = 0; from < SCAN_LIMIT; from += SCAN_BATCH) {
+        const indexes = Array.from({ length: SCAN_BATCH }, (_, i) => from + i)
+        const found = (await keysAt(entropy, path, indexes)).find((k) => k.pk === onchain)
+        if (found) return found.index
       }
       return null
+    },
+    /** Account `account'` 0 to `count - 1` of a phrase, each with the address its index 0 key gives, in parallel. */
+    async wallets(entropy: Hex, count: number) {
+      const out: Wallet[] = []
+      for (let from = 0; from < count; from += SCAN_BATCH / 2)
+        out.push(
+          ...(await Promise.all(
+            Array.from({ length: Math.min(SCAN_BATCH / 2, count - from) }, (_, i) => wallet(entropy, from + i))
+          ))
+        )
+      return out
     },
     async current() {
       const r = await read()
@@ -305,9 +313,21 @@ export function keys(vault: VaultApi) {
       return entropyToPhrase(fromHex((await read()).wallet.entropy))
     },
     entropy: async () => (await read()).wallet.entropy,
-    /** The passkey-sealed phrase for Qrypt's recovery store. */
-    async wrapRecovery(kek: CryptoKey) {
-      return seal(kek, fromHex((await read()).wallet.entropy))
+    /** The passkey-sealed phrase for Qrypt's recovery store: this wallet's, or `entropy`'s. */
+    async wrapRecovery(kek: CryptoKey, entropy?: Hex) {
+      return seal(kek, fromHex(entropy ?? (await read()).wallet.entropy))
+    },
+    /**
+     * A signature by the first key of `account'` 0 of another phrase, for Qrypt's own APIs on behalf of that phrase's
+     * account (a replaced phrase's recovery). It counts against that key's limit like any other.
+     */
+    async signAsFirstKey(entropy: Hex, digest: Hex) {
+      const seed = await seedOf(entropy, 0, 0)
+      const { pk } = await derive(seed)
+      count(pk.toLowerCase() as Hex)
+      const { signature } = await derive(seed, { digest })
+      if (!signature) throw Error("Signing key changed.")
+      return { pk: pk.toLowerCase() as Hex, signature }
     },
     async openRecovery(kek: CryptoKey, sealed: Sealed) {
       const entropy = toHex(await open(kek, sealed))
@@ -350,10 +370,11 @@ export function keys(vault: VaultApi) {
       return nextOf(await check(key))
     },
     /**
-     * Follows the onchain key, `signer()`'s raw 40-byte key. Once a rotation to the next index has landed, the record moves to it and stops asking for one.
-     * Anything further ahead means another device rotated, and this one must restore from the phrase.
+     * Follows the onchain key, `signer()`'s raw 40-byte key. Once this device's own rotation to the next index has landed
+     * (`ours`), the record moves to it and stops asking for one. A move this device did not make, even to the next index,
+     * means another device holds that key and has signed with it, so this one must restore and move past it (#117).
      */
-    async reconcile(key: Key, onchain: Hex) {
+    async reconcile(key: Key, onchain: Hex, ours: (pk: Hex) => boolean) {
       if (onchain === key.pk)
         return { key, securing: (await read()).wallet.securing }
       return exclusive(async () => {
@@ -362,14 +383,14 @@ export function keys(vault: VaultApi) {
         if (onchain === r.key.pk)
           return { key: r.key, securing: r.wallet.securing }
         const next = await nextOf(r)
-        if (onchain === next.pk) {
+        if (onchain === next.pk && ours(next.pk)) {
           await vault.keyStore.save(
             encodeWallet({ ...r.wallet, index: next.index, securing: false })
           )
           return { key: next, securing: false }
         }
         throw Error(
-          "This device is behind your account's current key. Restore your recovery phrase."
+          "Another device moved this account to a new key. Restore your recovery phrase on this device to keep using it."
         )
       })
     },

@@ -174,6 +174,22 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
       await startSession(dataKey)
     },
 
+    /**
+     * Takes over `shared`'s unlock wraps if this vault holds the same data key, so a password or passkey change made in
+     * one account of a wallet reaches its siblings and the old way in stops working for all of them. False otherwise.
+     */
+    async adoptProtection(shared: SharedProtection) {
+      const vault = await readVault()
+      if (!vault?.seed) return false
+      try {
+        await open(await aes(fromHex(shared.dataKey)), vault.seed)
+      } catch {
+        return false
+      }
+      await writeVault({ ...vault, dataKey: shared.wraps })
+      return true
+    },
+
     /** Commit the already sealed pending key in a single durable write. */
     async promotePending() {
       const { vault } = await unlocked()

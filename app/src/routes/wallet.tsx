@@ -916,6 +916,12 @@ function Balance({
               <p>Not confirmed yet. Check the explorer before trying again.</p>
             )}
             {pending && <p>Waiting for the network. Do not send it again.</p>}
+            {attempt.status === "dropped" && (
+              <p>
+                It never reached a block, so the wallet stopped waiting. Check
+                your balance, then send it again if you still need to.
+              </p>
+            )}
             {attempt.status === "failed" && (
               <p>
                 It did not go through. The network fee may still have been

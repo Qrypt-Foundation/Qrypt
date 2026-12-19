@@ -9,6 +9,7 @@ import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { RUNTIME_V3, SIGNER_CALLDATA, decodeSigner, identityV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
+import { profile } from "../../app/src/lib/hegota/profile.ts";
 import { eoa, read, waitReceipt, walletOf, type Receipt } from "./hegota-live.ts";
 
 export const WALLET = process.env.QRYPT_WALLET ?? "http://localhost:5180";
@@ -184,7 +185,7 @@ export const keyOf = async (account: Address) => decodeSigner(await read<Hex>("e
 
 type Attempt = { hash: Hex; kind: string; status: string; label: string; block?: number; fee?: string; via?: "self" | "sponsor" | "station" };
 const journal = (page: Page, address: Address) =>
-  page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]") as Attempt[], "qrypt-hegota-0-58942c65b3-5646-v1.activity." + getAddress(address));
+  page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]") as Attempt[], profile + ".activity." + getAddress(address));
 /** Signs the open review and waits for the wallet to settle the new transaction from its receipt. */
 export async function signAndSettle(page: Page, address: Address, expect: "included" | "failed" = "included") {
   const before = (await journal(page, address))[0]?.hash;

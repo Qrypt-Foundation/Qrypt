@@ -14,7 +14,8 @@ export type FeePayer = "self" | "sponsor" | "station"
 export type Activity = {
   hash: Hex
   kind: Intent["kind"]
-  status: "pending" | "included" | "failed" | "unconfirmed" | "rejected"
+  /** `dropped`: no receipt by either hash, and the account's nonce moved on or the wait ran out. */
+  status: "pending" | "included" | "failed" | "unconfirmed" | "rejected" | "dropped"
   label: string
   block?: number
   fee?: string

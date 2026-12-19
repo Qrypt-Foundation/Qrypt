@@ -3,7 +3,7 @@
   "name": "Qrypt",
   "version": "0.5.0",
   "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
-  "description": "A post-quantum wallet for __QRYPT_NETWORK_LABEL__ test ETH, test USDC and test tEUR, with gas paid in test USDC and local encrypted backups.",
+  "description": "A post-quantum wallet for __QRYPT_NETWORK_LABEL__ test ETH, test USDC and test tEUR, with gas paid in test USDC and a 24-word recovery phrase. Developer preview.",
   "icons": {
     "128": "icon-128.png"
   },

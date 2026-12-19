@@ -22,7 +22,7 @@ import {
 } from "viem";
 import { deployment } from "../packages/protocol/src/deployment.ts";
 import { CREATE2_DEPLOYER_ADDRESS, CREATE2_DEPLOYER_CODE_HASH, chainIdHex, network } from "../packages/protocol/src/networks.ts";
-import { decodeClaim, decodeHegota, txHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
+import { decodeClaim, decodeHegota, fullHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { verifyHegota } from "../packages/protocol/src/hegota-sign.ts";
 import {
   CREATE2_DEPLOYER_RUNTIME,
@@ -32,7 +32,10 @@ import {
   SIGNER_CALLDATA,
   identityV3,
 } from "../packages/protocol/src/hegota-account/index.ts";
+import { profile } from "../app/src/lib/hegota/profile.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
+import { phraseDeriver, phraseToEntropy } from "../app/src/lib/hegota/phrase.ts";
+import { LeanSphincs } from "../packages/lean/hegota/protocol.ts";
 
 const DIST = "app/dist";
 assert(existsSync(DIST + "/app.html"), "build the app first: pnpm --filter app build");
@@ -107,7 +110,8 @@ function mine(raw: Hex): Hex {
     }
   }
   chain.nonce.set(sender, tx.nonce + 1n);
-  const hash = txHash(tx);
+  // Like reth's devnet-1 build: the node names a transaction by keccak256 of its bytes, not EIPs #12974's signing hash.
+  const hash = fullHash(tx);
   chain.mined.set(hash, { tx, block: ++chain.head, payer: sender });
   submitted.push({ raw, layout: layout(tx) });
   return hash;
@@ -232,8 +236,13 @@ try {
   p.setDefaultTimeout(60_000);
   p.on("pageerror", (e) => errors.push(e.message));
 
-  // 1. Create from a fresh phrase. A wrong word is refused, then the three asked-for words open it.
+  // 0. A devnet-0 vault left on this device: the wallet opens as new and leaves it where it was (ADR 0001).
+  const OLD = "qrypt.wallet.qrypt-hegota-0-58942c65b3-5646-v1.1.vault";
   await p.goto(origin + "/app");
+  await p.evaluate((key) => localStorage.setItem(key, JSON.stringify({ v: 1, dataKey: {} })), OLD);
+  await p.reload();
+
+  // 1. Create from a fresh phrase. A wrong word is refused, then the three asked-for words open it.
   await click(p, "Create a new wallet");
   const phrase = await readPhrase(p);
   assert.equal(phrase.split(" ").length, 24);
@@ -265,7 +274,7 @@ try {
   // 4. The gas-station flag: top-up, then a self-paid transaction that repays the sponsor in test USDC.
   await p.evaluate(() => localStorage.setItem("qrypt.payment", "station"));
   await pay(p, "1");
-  const journal = `qrypt-hegota-0-58942c65b3-5646-v1.activity.${getAddress(address)}`;
+  const journal = `${profile}.activity.${getAddress(address)}`;
   const entry = await p.waitForFunction(
     (key) => {
       const [latest] = JSON.parse(localStorage.getItem(key) ?? "[]")
@@ -280,11 +289,23 @@ try {
   assert(asked.includes("POST /api/station"), "the wallet asked the gas station for test ETH");
   assert.equal(submitted.length, 1);
   assert.equal(submitted[0].layout, "lean,verify3,usdc,usdc", "proof, self VERIFY, repay, payment");
-  assert(chain.mined.has(entry.hash), "settled by the hash the RPC returned");
+  assert(chain.mined.has(entry.hash), "settled by the hash the RPC returned (the full hash here), not the codec's");
   assert.equal(held(USDC, RECIPIENT), 1_000_000n);
   assert(held(USDC, SPONSOR) > 0n, "the sponsor was repaid in test USDC");
   console.log("ok   gas station: top-up, then", submitted[0].layout, "repaying", entry.fee, "settled as", entry.hash);
 
+  // 5. Another device rotates the account to this phrase's next key. This device does not adopt a key it did not move
+  // to: it asks for a restore, which moves past that key (lean-sphincs #117).
+  const d = await phraseDeriver(phraseToEntropy(phrase));
+  const nextKey = toHex(new LeanSphincs(Uint8Array.from(Buffer.from(d.at(0, 1).slice(2), "hex"))).publicKey);
+  d.wipe();
+  chain.keys.set(address, nextKey);
+  await p.reload();
+  await p.getByText("Another device moved this account to a new key").first().waitFor();
+  console.log("ok   a rotation made elsewhere is not adopted; the wallet asks for a restore");
+
+  assert(await p.evaluate((key) => localStorage.getItem(key) !== null, OLD), "the devnet-0 vault is still there");
+  console.log("ok   the devnet-0 vault was left in place and never opened");
   assert.deepEqual(errors, []);
   console.log("PASS offline wallet on account v3");
 } catch (e) {
