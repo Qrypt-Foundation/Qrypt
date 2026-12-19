@@ -1,6 +1,7 @@
 // Off-chain signature check for Qrypt's own APIs against a v2 account's current key. No RPC: the caller reads the chain.
 import { concat, isAddress, isHex, keccak256, size, slice, type Address, type Hex } from "viem";
-import { LEANSPHINCS_VERIFIER, leansphincsVerifier, PK_LEN, SIG_LEN, verifyHegota } from "../../../lean/hegota/protocol.js";
+import { LEANSPHINCS_VERIFIER, leansphincsVerifier, PK_LEN, SIG_LEN } from "../../../lean/hegota/protocol.js";
+import { verifyHegota } from "../hegota-sign.js";
 import type { HegotaTx } from "../hegota.js";
 import { identity } from "./index.js";
 import { identityV2, RUNTIME_V2 } from "./v2.js";
