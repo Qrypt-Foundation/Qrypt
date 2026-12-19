@@ -9,6 +9,7 @@ import { json } from "./_account-auth.js"
  *
  *   <prefix>/onboard/<utc day>/<sha-256 of the client IP>/<account>        one new wallet from one network
  *   <prefix>/sponsor/<utc day>/<max fee in wei>-<sponsor digest>            one co-signed transaction and the most it can cost
+ *   <prefix>/sponsor/<utc day>/<top-up in wei>-station.<account>.<window>  one gas-station top-up (same cap)
  *
  * Counting then writing is not atomic, so a burst of parallel requests can overshoot a limit by a few; that is fine here.
  * Old days are never read again and are tiny; delete `<prefix>/*` whenever.
@@ -106,4 +107,29 @@ export async function sponsorHasRoom(digest: string, maxFee: bigint): Promise<bo
 
 export async function recordSponsored(digest: string, maxFee: bigint): Promise<void> {
   await mark(`${sponsorFolder()}${maxFee}-${digest}`)
+}
+
+// ---- Gas station: test ETH top-ups, counted against the sponsor's daily cap ------------------------------------------------
+
+/**
+ * When the sponsor's `pay` frame is not admitted, an account pays its own gas in test ETH that the sponsor gave it and
+ * repays the sponsor in test USDC. /api/station sends `topUpWei` to a v3 account holding less than `belowWei` and at
+ * least the USDC worth of the top-up. `STATION_TOPUP_WEI` and `STATION_BELOW_WEI` override them.
+ */
+export const stationTerms = () => ({
+  topUpWei: BigInt(process.env.STATION_TOPUP_WEI ?? 10n ** 15n),
+  belowWei: BigInt(process.env.STATION_BELOW_WEI ?? 2n * 10n ** 14n),
+})
+/** One top-up per account per window, so a retried or doubled request sends nothing new. */
+export const STATION_WINDOW_MS = 10 * 60 * 1000
+
+const stationKey = (account: string, now = Date.now()) => `station.${account.toLowerCase()}.${Math.floor(now / STATION_WINDOW_MS)}`
+
+/** True if `account` was already topped up in the current window. */
+export async function toppedUpRecently(account: string): Promise<boolean> {
+  return (await sponsoredToday()).some((s) => s.digest === stationKey(account))
+}
+
+export async function recordTopUp(account: string, amount: bigint): Promise<void> {
+  await recordSponsored(stationKey(account), amount)
 }

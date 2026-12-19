@@ -10,7 +10,7 @@ import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
  *
  * GET ?id=<sha-256 of the credential id>  -> { records }, or 404
  * PUT { id, record, ts, auth }            -> adds or replaces the record of `record.account`, if `auth` is that account's current
- *                                            leanSPHINCS key signing the EIP-191 digest of recoveryMessage(...). `auth` is
+ *                                            leanSPHINCS key signing authMessage40 of recoveryMessage(...). `auth` is
  *                                            { pk, signature }; the server checks the key against the account's onchain signer
  *                                            (api/_account-auth.ts). Nobody can change another account's record.
  */
