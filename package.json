@@ -20,6 +20,7 @@
     "test:hegota:wallet": "pnpm --filter app build && pnpm --filter app build:extension && tsx scripts/e2e-hegota.ts",
     "test:hegota": "pnpm test:profiles && tsx --test packages/lean/hegota/test.ts",
     "test:profiles": "tsx scripts/check-profiles.ts",
+    "test:phrase": "tsx --test scripts/check-phrase.ts",
     "test:lean:execution": "tsx scripts/verify-lean-execution.ts",
     "test:lean:receipts": "tsx scripts/verify-lean-receipts.ts",
     "test:lean:live": "tsx scripts/check-lean-live.ts",
