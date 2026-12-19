@@ -1,7 +1,8 @@
 // The Hegotá wallet, live on devnet-0, through the real UI on a desktop viewport:
-// create -> onboard (test USDC, no ETH) -> sponsored USDC payment -> mint -> fund ETH -> self-paid ETH payment ->
-// backup -> key rotation -> sponsored payment with the new key -> dapp signMessage (ERC-1271) -> a legacy v1 account
-// with ETH, moved to the upgraded account. Restoring a backup in a fresh browser is in e2e-web.ts.
+// create (24 words shown, three typed back, a wrong word refused) -> onboard (test USDC, no ETH) -> sponsored USDC payment
+// -> mint -> fund ETH -> self-paid ETH payment -> the phrase read back from Settings -> Rotate key to the next index ->
+// sponsored payment with the new key -> dapp signMessage (ERC-1271) -> a legacy v1 account with ETH, moved to the
+// upgraded account. Restoring from the phrase in a fresh browser is in e2e-web.ts.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180. QRYPT_ONLY=legacy runs one part.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -17,7 +18,6 @@ import {
   TEUR,
   USDC,
   WALLET,
-  FILE_PASSWORD,
   balanceOf,
   button,
   click,
@@ -27,6 +27,7 @@ import {
   evidence,
   fundEth,
   go,
+  readPhrase,
   shot,
   signAndSettle,
   step,
@@ -49,15 +50,6 @@ async function pay(p: Page, address: Address, opts: { to?: Address; amount: stri
   await p.getByText(/Network fee [0-9.]+ test USDC|Maximum network fee/).waitFor();
   return signAndSettle(p, address);
 }
-async function backup(p: Page) {
-  await p.getByLabel("Backup password").fill(FILE_PASSWORD);
-  const download = p.waitForEvent("download");
-  await click(p, "Download backup");
-  const file = await (await download).path();
-  await p.getByLabel("Reopen backup file").setInputFiles(file);
-  await click(p, "Verify backup");
-  return file;
-}
 
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
@@ -67,8 +59,8 @@ try {
 
   if (!only || only === "main") {
     // 1. Create and onboard: a deployed v2 account with 100 test USDC and no ETH.
-    const { pk, address, onboard } = await create(p);
-    step("created a wallet; onboarding answered", { address, onboard });
+    const { pk, address, phrase, onboard } = await create(p, { wrongFirst: true });
+    step("created a wallet from a 24-word phrase (a wrong word was refused first); onboarding answered", { address, onboard });
     await deployed(address);
     await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
     assert.equal(await ethOf(address), 0n);
@@ -100,21 +92,19 @@ try {
     assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");
     step("self-paid 0.001 test ETH payment", { ...summary(r.receipt), fee: r.attempt.fee });
 
-    // 5. Rotation: back up the next key, sign with both keys, then pay with the new key at the same address.
-    await go(p, "Backup");
-    await backup(p);
-    await p.getByText("Backup verified").waitFor();
+    // 5. Rotation: read the phrase back, then move to the next key index. No backup step.
+    await go(p, "Recovery phrase");
+    await click(p, "Show my recovery phrase");
+    assert.equal(await readPhrase(p), phrase, "Settings shows the phrase the wallet was created with");
     await go(p, "Rotate key");
-    await click(p, "Prepare new key");
-    await p.getByText("Back up your next key").waitFor();
-    await backup(p);
+    await click(p, "Rotate to the next key");
     await p.getByText("Review key change").waitFor();
     const [, before] = (await readSigner(address)) as [Address, Hex];
     r = await signAndSettle(p, address);
     const [, after] = (await readSigner(address)) as [Address, Hex];
     assert.notEqual(after, before);
     assert.equal(before, keccak256(pk));
-    step("rotated the signing key at the same address", { ...summary(r.receipt), keyHashBefore: before, keyHashAfter: after });
+    step("rotated to the next key index at the same address", { ...summary(r.receipt), keyHashBefore: before, keyHashAfter: after });
     await until("the wallet to adopt the new key", async () => {
       await p.reload();
       await button(p, "Copy wallet address").waitFor();

@@ -4,8 +4,8 @@ import type { VaultApi } from "@/lib/vault/core"
 // Presentation gets a bound approval operation. Raw seeds, transaction encodings,
 // nonce rules and signing digests stay behind the driver.
 export type Account = { address: Address; keyId: Hex }
-import type { Approval, Currency, Payment, Swap, Mint, Move } from "./intents"
-type Intent = Mint | Payment | Swap | Approval | Move | { kind: "rotate" }
+import type { Approval, Currency, Left, Payment, Swap, Mint, Move, Sweep } from "./intents"
+type Intent = Mint | Payment | Swap | Approval | Move | Sweep | { kind: "rotate" }
 export type Activity = {
   hash: Hex
   kind: Intent["kind"]
@@ -19,6 +19,8 @@ export type Activity = {
 export type Review = { intent: Intent; activates: boolean; maximumFee: bigint; sponsorFee?: bigint; approve(): Promise<Hex> }
 /** A signature from the account's current key for Qrypt's own APIs. No transaction. */
 export type Auth = { pk: Hex; signature: Hex }
+/** A new recovery phrase, already stored in `slot`, and the sweep that moves the current account's assets to it. */
+export type Replacement = { slot: number; account: Address; review: Review; left: Left[] }
 export type View = {
   account: Account
   state: { active: boolean; funds: bigint; block: number }
@@ -28,7 +30,18 @@ export type View = {
   holdings: (Currency & { balance: bigint | null })[]
   swap(value: bigint, input?: Address, output?: Address): Promise<Review>
   mint(token: Address, value: bigint): Review
+  /** Stores the phrase's entropy under this device's passkey, in Qrypt's recovery service. */
   saveRecovery(): Promise<void>
+  /** The 24 words. */
+  phrase(): Promise<string>
+  /** True after a restore until the account has moved to a fresh key index. Payments are refused meanwhile. */
+  securing: boolean
+  /** Rotates to the next key index and waits for it to land. */
+  secure(): Promise<void>
+  /** Rotate key: the account keeps its address and moves to the next key of the same phrase. */
+  rotate(): Promise<Review>
+  /** Replace recovery phrase: stores the new phrase as another account, then reviews the sweep into it. */
+  replace(phrase: string): Promise<Replacement>
   /** The onchain approval of `digest` for review, or null when the account already approved it (no transaction, no fee). */
   approval(digest: Hex): Promise<Review | null>
   /** Approves `digest` onchain (one transaction, unless already approved) and returns `pk ‖ signature`. */
@@ -41,7 +54,6 @@ export type View = {
    */
   legacy?: { upgraded: Address; move(): Review }
   payment(to: Address, value: bigint, token?: Address, sponsored?: boolean): Review
-  prepareRotation(): Promise<{ account: Account; review(): Review }>
   checkProof(): Promise<void>
 }
 type Protection = Parameters<VaultApi["create"]>[0]
@@ -50,10 +62,19 @@ export interface WalletDriver {
   vault: VaultApi
   network: { chainId: bigint; label: string; faucet: string; explorer: string }
   signature: string
-  create(protection: Protection): Promise<void>
+  /** Stores a new wallet from a recovery phrase the user has already verified, and opens it. */
+  create(phrase: string, protection: Protection): Promise<void>
+  /** Restores every account of the phrases saved under a passkey. */
   recover(): Promise<void>
-  restore(file: File, password: string, protection: Protection): Promise<void>
-  backup(password: string, pending: boolean): Promise<void>
-  verifyBackup(file: File, password: string, target: Account): Promise<void>
+  /** Restores every account of a recovery phrase. */
+  restore(phrase: string, protection: Protection): Promise<void>
+  /** Account N+1 of the open wallet's phrase, in a new slot. Resolves to the slot's number. */
+  addAccount?(): Promise<number>
   refresh(local: (account: Account) => void): Promise<View>
+  /** Daisugi's encrypted backup file. Hegotá wallets restore from the recovery phrase instead. */
+  archiveBackup?: {
+    restore(file: File, password: string, protection: Protection): Promise<void>
+    backup(password: string, pending: boolean): Promise<void>
+    verify(file: File, password: string, target: Account): Promise<void>
+  }
 }

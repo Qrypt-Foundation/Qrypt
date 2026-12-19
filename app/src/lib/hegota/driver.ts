@@ -38,7 +38,13 @@ import {
   hegotaHashes,
   type HegotaTx,
 } from "../../../../packages/protocol/src/hegota"
-import type { WalletDriver, Activity, Review, View } from "../wallet/driver"
+import type {
+  WalletDriver,
+  Activity,
+  Replacement,
+  Review,
+  View,
+} from "../wallet/driver"
 import type { Currency } from "../wallet/intents"
 import { random, type VaultApi } from "../vault/core"
 import { askPasskey, createPasskey } from "../passkey"
@@ -46,7 +52,9 @@ import { recoveryMessage, type RecoveryRecord } from "../recovery-format"
 import { API_BASE } from "../site"
 import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
-import { keys, exclusive, profile, type Key } from "./keys"
+import { keys, exclusive, phraseId, profile, type Key, type Wallet } from "./keys"
+import { phraseToEntropy } from "./phrase"
+import { readMeta, writeMeta } from "./slots"
 import { read, RpcRejection } from "./rpc"
 import { amount, sponsorTerms, token, uniswap, usdc } from "./assets"
 import {
@@ -56,6 +64,7 @@ import {
   head,
   isApproved,
   legacyState,
+  otherHoldings,
   receipt,
   recentTransfers,
   signerOf,
@@ -217,26 +226,92 @@ async function checkControl(key: Key) {
   if (code === RUNTIME_V2) {
     if ((await signerOf(key.account, tip.number)) !== keccak256(key.pk))
       throw Error(
-        "This key no longer controls the account. Restore your newest backup."
+        "This key no longer controls the account. Restore your recovery phrase."
       )
   } else if (code !== "0x" || identityV2(key.pk).address !== key.account)
     throw Error("This key does not match the account.")
 }
 
-export function hegotaDriver(vault: VaultApi): WalletDriver {
+/** Where this driver sits among the device's accounts, and how to open its siblings. */
+export type Slots = {
+  slot: number
+  slots(): number[]
+  vaultAt(slot: number): VaultApi
+}
+/** Accounts of one phrase a restore looks for. A phrase seldom has more than a few. */
+const MAX_ACCOUNTS = 10
+
+/** One securing rotation per account at a time, however many views ask for it. */
+const securingNow = new Map<Address, Promise<void>>()
+
+/** Test USDC and a deployed account, so the first payment can pay its fee in USDC. Best effort. */
+const onboard = (pk: Hex) =>
+  void fetch(API_BASE + "/api/onboard", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pk }),
+  }).catch(() => undefined)
+
+export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
   const store = keys(vault)
+  const remember = (slot: number, w: Wallet) =>
+    writeMeta(slot, { phrase: phraseId(w.entropy), path: w.path })
+  const nextSlot = () => Math.max(ctx.slot, ...ctx.slots()) + 1
+
+  /** Every account of a phrase that exists onchain, each with the index of the key it holds now. */
+  async function discover(entropy: Hex) {
+    const found: Wallet[] = []
+    for (let path = 0; path < MAX_ACCOUNTS; path++) {
+      const first = await store.wallet(entropy, path)
+      const tip = await head()
+      const code = await read<Hex>("eth_getCode", first.address, tip.number)
+      if (code === "0x") {
+        // The phrase may never have made a payment. Account 1 still opens.
+        if (path === 0) found.push(first)
+        break
+      }
+      if (code !== RUNTIME_V2)
+        throw Error("Unexpected code at an account of this phrase.")
+      const hash = await signerOf(first.address, tip.number)
+      const index = await store.locate(entropy, path, hash)
+      if (index === null)
+        throw Error(
+          "Account " + (path + 1) + " of this phrase holds a key this wallet cannot find."
+        )
+      found.push({ ...first, index, securing: true })
+    }
+    return found
+  }
+
+  /** Opens every account of the phrases: the first here, the rest in new slots under the same unlock. */
+  async function openPhrases(
+    entropies: Hex[],
+    protection: Parameters<VaultApi["create"]>[0]
+  ) {
+    const wallets: Wallet[] = []
+    for (const entropy of entropies) wallets.push(...(await discover(entropy)))
+    const [first, ...rest] = wallets
+    await store.install(first, protection)
+    remember(ctx.slot, first)
+    if (rest.length) {
+      const shared = await store.share()
+      for (const w of rest) {
+        const slot = nextSlot()
+        await store.adopt(ctx.vaultAt(slot), shared, w)
+        remember(slot, w)
+      }
+    }
+  }
+
   return {
     vault,
     network: hegota,
     signature: "leanSPHINCS",
-    async create(protection) {
-      const key = await store.install(store.fresh(), undefined, protection)
-      // Best effort: test USDC and a deployed account, so the first payment can pay its fee in USDC.
-      void fetch(API_BASE + "/api/onboard", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pk: key.pk }),
-      }).catch(() => undefined)
+    async create(phrase, protection) {
+      const wallet = await store.wallet(toHex(phraseToEntropy(phrase)), 0)
+      const key = await store.install(wallet, protection)
+      remember(ctx.slot, wallet)
+      onboard(key.pk)
     },
     async recover() {
       const passkey = await askPasskey()
@@ -245,38 +320,56 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
       )
       if (res.status === 404)
         throw Error(
-          "This passkey has no Hegotá recovery. Restore from a backup file instead."
+          "This passkey has no Hegotá recovery. Restore with your recovery phrase instead."
         )
       if (!res.ok) throw Error("Could not reach Qrypt recovery. Try again.")
-      const { record } = (await res.json()) as { record: RecoveryRecord }
-      const { seed, key } = await store.openRecovery(passkey.kek, record)
-      if (key.account !== record.account.toLowerCase())
-        throw Error("Recovery identity mismatch.")
-      await checkControl(key)
-      await store.install(seed, key.account, { passkey })
+      const { records } = (await res.json()) as { records: RecoveryRecord[] }
+      const phrases = new Set<Hex>()
+      for (const record of records) {
+        try {
+          phrases.add(await store.openRecovery(passkey.kek, record))
+        } catch {
+          /* Not sealed under this passkey. */
+        }
+      }
+      if (!phrases.size)
+        throw Error("This passkey cannot open its saved recovery.")
+      // A passkey holds every phrase saved under it, so a replaced recovery phrase and the old one both come back.
+      await openPhrases([...phrases], { passkey })
     },
-    async restore(file, password, protection) {
-      const { seed, key } = await store.unpack(file, password)
-      await checkControl(key)
-      await store.install(seed, key.account, protection)
+    async restore(phrase, protection) {
+      await openPhrases([toHex(phraseToEntropy(phrase))], protection)
     },
-    backup: store.backup,
-    async verifyBackup(file, password, target) {
-      const { key } = await store.unpack(file, password)
-      const address = target.address.toLowerCase()
-      if (
-        key.pk !== target.keyId ||
-        (key.account !== address && key.legacy?.address !== address)
-      )
-        throw Error("Backup belongs to another account.")
+    async addAccount() {
+      const { wallet } = await store.current()
+      const id = phraseId(wallet.entropy)
+      const taken = ctx
+        .slots()
+        .map(readMeta)
+        .flatMap((m) => (m?.phrase === id ? [m.path] : []))
+      const path = Math.max(wallet.path, ...taken) + 1
+      if (path >= MAX_ACCOUNTS)
+        throw Error("This phrase already has " + MAX_ACCOUNTS + " accounts.")
+      const next = await store.wallet(wallet.entropy, path)
+      const [first] = await store.keysAt(wallet.entropy, path, [0])
+      const slot = nextSlot()
+      await store.adopt(ctx.vaultAt(slot), await store.share(), next)
+      remember(slot, next)
+      onboard(first.pk)
+      return slot
     },
     async refresh(local) {
-      let key = await store.current()
+      const current = await store.current()
+      let key = current.key
+      let securing = current.wallet.securing
       local(display(key.account, key.pk))
       const tip = await head()
       const state = await accountState(key.account, tip)
-      if (state.keyHash) key = await store.reconcile(key, state.keyHash)
-      else if (identityV2(key.pk).address !== key.account)
+      if (state.keyHash) {
+        const followed = await store.reconcile(key, state.keyHash)
+        key = followed.key
+        securing = followed.securing
+      } else if (identityV2(key.pk).address !== key.account)
         throw Error("This key does not match the account.")
       // Unreadable or odd first-release state never blocks the upgraded account.
       const old =
@@ -357,7 +450,7 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
                 await check()
                 if (
                   (await vault.state()) !== "unlocked" ||
-                  (await store.current()).pk !== key.pk
+                  (await store.current()).key.pk !== key.pk
                 )
                   throw Error("Unlock and review again.")
                 return submit(v1.address, signed, {
@@ -405,7 +498,11 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
             mint: legacyOnly,
             approval: async () => legacyOnly(),
             signMessage: async () => legacyOnly(),
-            prepareRotation: async () => legacyOnly(),
+            securing: false,
+            secure: async () => legacyOnly(),
+            rotate: async () => legacyOnly(),
+            replace: async () => legacyOnly(),
+            phrase: () => store.phrase(),
             saveRecovery: async () => legacyOnly(),
             authorize,
             async checkProof() {
@@ -429,7 +526,21 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
           )
         return held.balance
       }
-      type Spend = { eth: bigint; token?: { asset: Currency; value: bigint } }
+      type Spend = {
+        eth: bigint
+        tokens?: { asset: Currency; value: bigint }[]
+      }
+      const paramsFor = (calls: CallV2[], extraProofs?: Hex[]) => ({
+        pk: key.pk,
+        account: key.account,
+        chainId: hegota.chainId,
+        nonce: state.nonce,
+        active: state.active,
+        calls,
+        maxFeePerGas: price,
+        priorityFeePerGas: TIP,
+        extraProofs,
+      })
       /** Pays the fee in test ETH when the account can, otherwise through the sponsor in test USDC. */
       function plan(
         calls: CallV2[],
@@ -437,17 +548,7 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
         forceSponsor = false,
         extraProofs?: Hex[]
       ) {
-        const params = {
-          pk: key.pk,
-          account: key.account,
-          chainId: hegota.chainId,
-          nonce: state.nonce,
-          active: state.active,
-          calls,
-          maxFeePerGas: price,
-          priorityFeePerGas: TIP,
-          extraProofs,
-        }
+        const params = paramsFor(calls, extraProofs)
         const own = buildV2(params)
         const selfPaid = !forceSponsor && maxCostV2(own).account <= state.funds
         const { tx, repay: sponsorFee } = selfPaid
@@ -465,20 +566,14 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
                 ? "Not enough test ETH for the amount and network fee."
                 : "Not enough test ETH for this amount."
             )
-          if (
-            spend.token &&
-            balance(now, spend.token.asset) < spend.token.value
-          )
-            throw Error(
-              "Not enough test " +
-                spend.token.asset.symbol +
-                " for this amount."
-            )
-          const fromUsdc =
-            spend.token &&
-            isAddressEqual(spend.token.asset.address, usdc.address)
-              ? spend.token.value
-              : 0n
+          for (const t of spend.tokens ?? [])
+            if (balance(now, t.asset) < t.value)
+              throw Error(
+                "Not enough test " + t.asset.symbol + " for this amount."
+              )
+          const fromUsdc = (spend.tokens ?? [])
+            .filter((t) => isAddressEqual(t.asset.address, usdc.address))
+            .reduce((sum, t) => sum + t.value, 0n)
           if (
             sponsorFee !== undefined &&
             balance(now, usdc) < sponsorFee + fromUsdc
@@ -500,6 +595,10 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
           deadline?: bigint
         }
       ) {
+        if (securing && !opts.next)
+          throw Error(
+            "Your wallet is moving to a fresh key. Try again in a moment."
+          )
         const rotation = opts.next ? rotationCalls(opts.next.pk) : undefined
         const { tx, sponsorFee, afford } = plan(
           rotation?.calls ?? calls,
@@ -536,7 +635,7 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
               await check()
               if (
                 (await vault.state()) !== "unlocked" ||
-                (await store.current()).pk !== key.pk
+                (await store.current()).key.pk !== key.pk
               )
                 throw Error("Unlock and review again.")
               if (sponsorFee !== undefined) signed = await cosign(signed)
@@ -563,6 +662,82 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
           { label: "App signature" }
         )
 
+      /** Everything the account holds that Qrypt knows how to move, to `to`, in one atomic batch the sponsor pays for. */
+      function sweep(to: Address, left: Replacement["left"]) {
+        const held = state.holdings.flatMap((h) =>
+          h.balance && h.balance > 0n
+            ? [{ asset: h as Currency, value: h.balance }]
+            : []
+        )
+        const batch = (eth: bigint, moves: typeof held) => {
+          const calls = [
+            ...moves
+              .filter((m) => m.value > 0n)
+              .map((m) => erc20TransferCall(m.asset.address, to, m.value)),
+            ...(eth > 0n ? [paymentCall(to, eth)] : []),
+          ]
+          return calls.map((c, i) => ({
+            ...c,
+            batchWithNext: i < calls.length - 1,
+          }))
+        }
+        const usdcHeld =
+          held.find((m) => isAddressEqual(m.asset.address, usdc.address))
+            ?.value ?? 0n
+        // The sponsor's repay comes out of the USDC, so the amount moved is what is left once the repay is known.
+        let moves = held
+        let eth = state.funds
+        let paidBySponsor = true
+        let repay = 0n
+        for (let i = 0; i < 4; i++) {
+          const calls = batch(eth, moves)
+          if (!calls.length) throw Error("There is nothing to move yet.")
+          const { repay: needed } = sponsored(paramsFor(calls))
+          if (needed === repay && i) break
+          repay = needed
+          if (repay >= usdcHeld) {
+            paidBySponsor = false
+            break
+          }
+          moves = held.map((m) =>
+            isAddressEqual(m.asset.address, usdc.address)
+              ? { ...m, value: m.value - repay }
+              : m
+          )
+        }
+        if (!paidBySponsor) {
+          // Too little test USDC for the sponsor. The account pays in test ETH if it can.
+          moves = held
+          const fee = buildV2(paramsFor(batch(0n, moves))).maxFee
+          eth = state.funds - fee
+          if (eth <= 0n)
+            throw Error("Add test ETH or test USDC to cover the network fee.")
+        }
+        const calls = batch(eth, moves)
+        const tokensMoved = moves.filter((m) => m.value > 0n)
+        return {
+          left,
+          review: review(
+            {
+              kind: "sweep",
+              to,
+              eth,
+              tokens: tokensMoved.map((m) => ({
+                token: m.asset,
+                value: m.value,
+              })),
+              left,
+            },
+            calls,
+            { eth, tokens: tokensMoved },
+            {
+              sponsored: paidBySponsor || undefined,
+              label: "Everything to your new account",
+              to,
+            }
+          ),
+        }
+      }
       return {
         account: display(key.account, key.pk),
         state: { active: state.active, funds: state.funds, block: state.block },
@@ -585,7 +760,7 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
                 ? erc20TransferCall(t.address, to, value)
                 : paymentCall(to, value),
             ],
-            t ? { eth: 0n, token: { asset: t, value } } : { eth: value },
+            t ? { eth: 0n, tokens: [{ asset: t, value }] } : { eth: value },
             { sponsored, label: amount(value, t), to }
           )
         },
@@ -624,7 +799,7 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
             },
             calls,
             input
-              ? { eth: 0n, token: { asset: input, value } }
+              ? { eth: 0n, tokens: [{ asset: input, value }] }
               : { eth: value },
             {
               label: amount(value, input) + " to " + (output?.symbol ?? "ETH"),
@@ -678,10 +853,10 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
               ? created.key
               : null
           if (!passkey)
-            throw Error("This passkey cannot encrypt a recovery file.")
-          const sealed = await store.wrapRecovery(passkey.kek, key)
+            throw Error("This passkey cannot encrypt a recovery phrase.")
+          const sealed = await store.wrapRecovery(passkey.kek)
           const record: RecoveryRecord = {
-            v: 1,
+            v: 2,
             account: getAddress(key.account),
             ...sealed,
             prfSalt: passkey.prfSalt,
@@ -699,23 +874,63 @@ export function hegotaDriver(vault: VaultApi): WalletDriver {
             }),
           })
           if (!res.ok)
-            throw Error("Recovery upload failed. Keep your encrypted file.")
+            throw Error("Recovery upload failed. Keep your recovery phrase.")
           if (!existing) await vault.addPasskey(passkey)
         },
-        async prepareRotation() {
+        securing,
+        phrase: () => store.phrase(),
+        async rotate() {
           if (!state.active)
-            throw Error("Send your first payment before replacing the key.")
-          const next = await store.replacement(key)
+            throw Error("Send your first payment before rotating the key.")
+          const next = await store.next(key)
+          return review(
+            { kind: "rotate" },
+            [],
+            { eth: 0n },
+            { next, label: "Key " + next.index }
+          )
+        },
+        /** Moves a restored account to the next key index before anything else, then waits for it to land. */
+        secure() {
+          if (!securing) return Promise.resolve()
+          const running = securingNow.get(key.account)
+          if (running) return running
+          const job = (async () => {
+            const next = await store.next(key)
+            const hash = await review(
+              { kind: "rotate" },
+              [],
+              { eth: 0n },
+              { next, label: "Key " + next.index }
+            ).approve()
+            const done = await settled(key.account, hash)
+            if (done.status !== "included")
+              throw Error("Securing your wallet did not go through. Try again.")
+          })().finally(() => securingNow.delete(key.account))
+          securingNow.set(key.account, job)
+          return job
+        },
+        async replace(phrase) {
+          const entropy = toHex(phraseToEntropy(phrase))
+          const mine = await store.entropy()
+          if (entropy === mine)
+            throw Error("That is your current recovery phrase. Choose a new one.")
+          if (!state.active)
+            throw Error("Send your first payment before replacing the phrase.")
+          const target = await store.wallet(entropy, 0)
+          const [first] = await store.keysAt(entropy, 0, [0])
+          const others = await otherHoldings(key.account, state.block)
+          const result = sweep(getAddress(target.address), others)
+          // The new phrase is stored here before any funds move to its address.
+          const slot = nextSlot()
+          await store.adopt(ctx.vaultAt(slot), await store.share(), target)
+          remember(slot, target)
+          onboard(first.pk)
           return {
-            account: display(next.account, next.pk),
-            review: () =>
-              review(
-                { kind: "rotate" },
-                [],
-                { eth: 0n },
-                { next, label: "New signing key" }
-              ),
-          }
+            slot,
+            account: getAddress(target.address),
+            ...result,
+          } satisfies Replacement
         },
         async checkProof() {
           await checkControl(key)

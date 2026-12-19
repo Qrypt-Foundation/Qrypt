@@ -19,6 +19,11 @@ export interface PasskeyWrap extends Sealed {
   credentialId: string
   prfSalt: Hex
 }
+/** How a vault is unlocked: the data key and every wrap of it. Sibling vaults of one phrase can share it. */
+export interface SharedProtection {
+  dataKey: Hex
+  wraps: Vault["dataKey"]
+}
 interface Vault {
   v: 1
   // `byTouchId` is the stored name from the extension's first release; it holds any passkey wrap.
@@ -153,6 +158,19 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
           byTouchId: p ? { ...(await seal(p.kek, dataKey)), credentialId: p.credentialId, prfSalt: p.prfSalt } : undefined,
         },
       })
+      await startSession(dataKey)
+    },
+
+    /** The unlocked vault's data key and its wraps, so another vault of the same wallet opens with the same password or passkey. */
+    async share(): Promise<SharedProtection> {
+      const { s, vault } = await unlocked()
+      return { dataKey: s.dataKey, wraps: vault.dataKey }
+    },
+
+    /** Creates a vault under a shared protection and leaves it unlocked. */
+    async createShared(shared: SharedProtection, initialSeed: Hex) {
+      const dataKey = fromHex(shared.dataKey)
+      await writeVault({ v: 1, seed: await seal(await aes(dataKey), fromHex(initialSeed)), dataKey: shared.wraps })
       await startSession(dataKey)
     },
 

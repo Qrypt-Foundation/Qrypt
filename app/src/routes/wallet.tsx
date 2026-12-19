@@ -23,6 +23,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   KeyRound,
   Lock,
   MoveRight,
@@ -68,6 +69,8 @@ import { NotificationsCard } from "@/components/wallet/notifications-card"
 import { Spinner } from "@/components/ui/spinner"
 import { toast, Toaster } from "@/components/ui/toast"
 import { ProtectionChoice } from "@/components/vault/protection-choice"
+import { PhraseSetup, PhraseWords } from "@/components/wallet/phrase-setup"
+import { PhraseRestoreDialog } from "@/components/wallet/phrase-restore-dialog"
 import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useKeepAlive, useVaultState } from "@/components/vault/use-vault"
 import { ReceiveDialog } from "@/components/wallet/receive-dialog"
@@ -77,6 +80,7 @@ import { openWallet } from "@/lib/wallet/registry"
 import type {
   Account,
   Activity,
+  Replacement,
   View,
   Review,
   WalletDriver,
@@ -99,6 +103,7 @@ const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
 const kindLabel = (kind: Activity["kind"]) =>
   ({
     rotate: "Key change",
+    sweep: "Phrase change",
     swap: "Swap",
     mint: "Test tokens",
     sign: "App signature",
@@ -139,9 +144,19 @@ function Wallet({
     current: number,
     saved,
     accountHref: (n) => base + "account=" + n,
-    addHref: saved.includes(number)
-      ? base + "account=" + (saved[saved.length - 1] + 1)
-      : undefined,
+    add:
+      saved.includes(number) && driver.addAccount
+        ? async () => {
+            const slot = await driver.addAccount!()
+            void vault.lock()
+            const target = base + "account=" + slot
+            if (toolbar)
+              void chrome.tabs
+                .create({ url: chrome.runtime.getURL(target) })
+                .then(() => window.close())
+            else location.href = target
+          }
+        : undefined,
     fullWalletHref: toolbar ? home + location.search : undefined,
     archiveHref: driver.archive ? home : home + "?profile=daisugi",
     archive: !!driver.archive,
@@ -153,6 +168,9 @@ function Wallet({
   const [recovering, setRecovering] = useState(false)
   const [failure, setFailure] = useState("")
   const [restore, setRestore] = useState(false)
+  const [archiveRestore, setArchiveRestore] = useState(false)
+  const [creating, setCreating] = useState<"phrase" | "protect">()
+  const [phrase, setPhrase] = useState("")
   if (!state) return null
   if (state === "locked")
     return (
@@ -160,7 +178,7 @@ function Wallet({
         vault={vault}
         alternative={
           <AccountSwitcher
-            menu={accounts}
+            menu={{ ...accounts, add: undefined }}
             align="center"
             trigger={
               <Button variant="ghost" className="self-center">
@@ -207,64 +225,99 @@ function Wallet({
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Alert>
-              <ShieldCheck />
-              <AlertTitle>Experimental, {network.label} only</AlertTitle>
-              <AlertDescription>
-                Your password or passkey unlocks this device. Save an encrypted
-                backup file to restore elsewhere, and sign from one device at a
-                time.
-              </AlertDescription>
-            </Alert>
-            {!driver.archive && (
-              <ProtectionChoice
-                disabled={recovering}
-                action="Create"
-                onChosen={async (p) => {
-                  await driver.create(p)
+            {creating === "phrase" ? (
+              <PhraseSetup
+                onConfirmed={(confirmed) => {
+                  setPhrase(confirmed)
+                  setCreating("protect")
                 }}
+                onCancel={() => setCreating(undefined)}
               />
-            )}
-            {!driver.archive && passkeysAllowedHere() && (
-              <Button
-                disabled={recovering}
-                variant="outline"
-                onClick={async () => {
-                  setRecovering(true)
-                  try {
-                    await driver.recover()
-                  } catch (e) {
-                    setFailure(message(e))
-                  } finally {
-                    setRecovering(false)
+            ) : creating === "protect" ? (
+              <>
+                <p className="text-sm text-muted-foreground">
+                  Words confirmed. How should this device unlock your wallet?
+                </p>
+                <ProtectionChoice
+                  action="Create"
+                  onChosen={async (p) => {
+                    await driver.create(phrase, p)
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <Alert>
+                  <ShieldCheck />
+                  <AlertTitle>Experimental, {network.label} only</AlertTitle>
+                  <AlertDescription>
+                    {driver.archive
+                      ? "Restore a local backup for export only."
+                      : "You get 24 recovery words. They are the only way back into your wallet, so you write them down and prove it before the wallet opens. Your password or passkey only unlocks this device."}
+                  </AlertDescription>
+                </Alert>
+                {!driver.archive && (
+                  <Button
+                    size="lg"
+                    disabled={recovering}
+                    onClick={() => setCreating("phrase")}
+                  >
+                    Create a new wallet
+                  </Button>
+                )}
+                {!driver.archive && passkeysAllowedHere() && (
+                  <Button
+                    disabled={recovering}
+                    variant="outline"
+                    onClick={async () => {
+                      setRecovering(true)
+                      setFailure("")
+                      try {
+                        await driver.recover()
+                      } catch (e) {
+                        setFailure(message(e))
+                      } finally {
+                        setRecovering(false)
+                      }
+                    }}
+                  >
+                    {recovering && <Spinner data-icon="inline-start" />}
+                    Recover with passkey
+                  </Button>
+                )}
+                {failure && (
+                  <Alert variant="destructive">
+                    <TriangleAlert />
+                    <AlertDescription>{failure}</AlertDescription>
+                  </Alert>
+                )}
+                <Button
+                  disabled={recovering}
+                  variant="outline"
+                  onClick={() =>
+                    driver.archive ? setArchiveRestore(true) : setRestore(true)
                   }
-                }}
-              >
-                Recover with passkey
-              </Button>
+                >
+                  {driver.archive
+                    ? "Restore from a backup"
+                    : "Restore with recovery phrase"}
+                </Button>
+              </>
             )}
-            {failure && (
-              <Alert variant="destructive">
-                <TriangleAlert />
-                <AlertDescription>{failure}</AlertDescription>
-              </Alert>
-            )}
-            <Button
-              disabled={recovering}
-              variant="outline"
-              onClick={() => setRestore(true)}
-            >
-              Restore from a backup
-            </Button>
           </CardContent>
         </Card>
-        <RestoreDialog
+        <PhraseRestoreDialog
           open={restore}
           onOpenChange={setRestore}
+          onRestore={(words, protection) => driver.restore(words, protection)}
+        />
+        <RestoreDialog
+          open={archiveRestore}
+          onOpenChange={setArchiveRestore}
           needsVault
           onRestore={async (file, password, protection) => {
             if (!protection) throw Error("Choose how to unlock this device.")
-            await driver.restore(file, password, protection)
+            await driver.archiveBackup!.restore(file, password, protection)
           }}
         />
         {saved.length ? (
@@ -304,7 +357,7 @@ function sectionFromHash(): Section {
   if (hash === "swap" || hash === "rotate") return "portfolio"
   switch (hash) {
     case "send":
-    case "backup":
+    case "phrase":
     case "activity":
     case "settings":
     case "hood":
@@ -334,13 +387,16 @@ function Balance({
   const [to, setTo] = useState("")
   const [amount, setAmount] = useState("")
   const [review, setReview] = useState<Review>()
-  const [next, setNext] =
-    useState<Awaited<ReturnType<View["prepareRotation"]>>>()
+  const [replacing, setReplacing] = useState(false)
+  const [replacement, setReplacement] = useState<Replacement>()
+  const [replaced, setReplaced] = useState<Replacement>()
+  const [words, setWords] = useState<string>()
+  const [securingError, setSecuringError] = useState("")
+  const [securingRun, setSecuringRun] = useState(0)
   const [tab, setTab] = useState<Section>(sectionFromHash)
   const [currency, setCurrency] = useState("")
   const [output, setOutput] = useState<string>()
   const [sponsored, setSponsored] = useState(false)
-  const [verified, setVerified] = useState("")
   const [copied, setCopied] = useState(false)
   const pay = useRef(payRequest())
   const last = useRef(0)
@@ -402,6 +458,21 @@ function Balance({
       clearInterval(id)
     }
   }, [refresh])
+  // A restored account moves to a fresh key before anything else. The wallet does it on its own, once per visit.
+  const securing = view?.securing
+  const securingKey = view?.account.address
+  useEffect(() => {
+    if (!securing || !view) return
+    let live = true
+    view
+      .secure()
+      .catch((e) => live && setSecuringError(message(e)))
+      .finally(() => live && void refresh())
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [securing, securingKey, securingRun])
   async function run(task: () => Promise<void>) {
     setBusy(true)
     setError("")
@@ -422,7 +493,9 @@ function Balance({
     setSponsored(false)
     setOutput(undefined)
     setReview(undefined)
-    setNext(undefined)
+    setReplacing(false)
+    setReplacement(undefined)
+    setWords(undefined)
     setError("")
     setNote("")
     setReceive(false)
@@ -474,8 +547,8 @@ function Balance({
     })
   }, [view])
   function switchTo(dest: Section) {
-    // File pickers and downloads can close an extension popup mid-backup.
-    if (toolbar && (dest === "backup" || dest === "rotate")) {
+    // A passkey prompt or a long signature can close an extension popup halfway, so these open in a tab.
+    if (toolbar && (dest === "phrase" || dest === "rotate")) {
       window.open(home + location.search + "#" + dest, "_blank", "noopener")
       return
     }
@@ -544,7 +617,7 @@ function Balance({
               Try again
             </Button>
           )}
-          {local && (
+          {local && driver.archiveBackup && (
             <Card>
               <CardContent className="grid gap-3 text-sm">
                 <p>
@@ -583,6 +656,70 @@ function Balance({
         </div>
       </main>
     )
+  if (view.securing)
+    return (
+      <main className="grid min-h-svh place-items-center bg-background p-6 text-foreground">
+        <div className="flex w-full max-w-sm flex-col items-center gap-4 text-center">
+          <LogoMark className="size-10 text-foreground" />
+          {securingError ? (
+            <>
+              <Alert variant="destructive">
+                <TriangleAlert />
+                <AlertTitle>Could not secure your wallet</AlertTitle>
+                <AlertDescription className="break-words">
+                  {securingError}
+                </AlertDescription>
+              </Alert>
+              <p className="text-sm text-muted-foreground">
+                An account may need a little test ETH or test USDC for the
+                network fee. Send some to this address, then try again.
+              </p>
+              <p
+                aria-label="Account address"
+                className="font-mono text-xs break-all"
+              >
+                {view.account.address}
+              </p>
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <a href={network.faucet} target="_blank" rel="noreferrer" />
+                }
+              >
+                Open {network.label} faucet
+                <ExternalLink data-icon="inline-end" />
+              </Button>
+              <Button
+                onClick={() => {
+                  setSecuringError("")
+                  // Read the balances again first: the account may have been funded since the view loaded.
+                  void refresh().then(() => setSecuringRun((n) => n + 1))
+                }}
+              >
+                <RefreshCw data-icon="inline-start" />
+                Try again
+              </Button>
+            </>
+          ) : (
+            <div role="status" className="flex flex-col items-center gap-3">
+              <span className="flex items-center gap-2 font-medium">
+                <Spinner />
+                Securing your wallet…
+              </span>
+              <p className="text-sm text-muted-foreground">
+                Your recovery phrase brought this account back. Qrypt is moving
+                it to a fresh key before you can pay. It takes about a minute.
+              </p>
+            </div>
+          )}
+          <Button variant="ghost" size="sm" onClick={lock}>
+            <Lock data-icon="inline-start" />
+            Lock wallet
+          </Button>
+        </div>
+      </main>
+    )
   const { account, state, attempt, holdings, legacy } = view
   const selected = holdings.find((t) => t.address === currency)
   const symbol = selected?.symbol ?? "ETH"
@@ -591,7 +728,6 @@ function Balance({
   const pending = attempt?.status === "pending"
   const locked = busy || !!networkError || pending
   const active = state.active
-  const backed = verified === account.keyId
   const usdcHolding = holdings.find((t) => t.symbol === "USDC")
   const receiving = legacy?.upgraded ?? account.address
 
@@ -655,8 +791,7 @@ function Balance({
         <CardTitle>Start using your account</CardTitle>
         <CardDescription>
           It activates with your first payment. Network fees can be paid in test
-          USDC, so you need no ETH. Back up the key before you add more test
-          assets.
+          USDC, so you need no ETH.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-3">
@@ -673,27 +808,14 @@ function Balance({
             </InputGroupButton>
           </InputGroupAddon>
         </InputGroup>
-        {backed ? (
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={
-              <a href={network.faucet} target="_blank" rel="noreferrer" />
-            }
-          >
-            Open {network.label} faucet
-            <ExternalLink data-icon="inline-end" />
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => switchTo("backup")}
-          >
-            <Download data-icon="inline-start" />
-            Verify a backup before funding
-          </Button>
-        )}
+        <Button
+          variant="outline"
+          nativeButton={false}
+          render={<a href={network.faucet} target="_blank" rel="noreferrer" />}
+        >
+          Open {network.label} faucet
+          <ExternalLink data-icon="inline-end" />
+        </Button>
       </CardContent>
     </Card>
   )
@@ -929,14 +1051,17 @@ function Balance({
                       await review.approve()
                       setAmount("")
                       setTo("")
-                      setNext(undefined)
                       const kind = review.intent.kind
+                      if (replacement && review === replacement.review)
+                        setReplaced(replacement)
                       switchTo(
                         kind === "swap"
                           ? "swap"
                           : kind === "send"
                             ? "send"
-                            : "portfolio"
+                            : kind === "sweep"
+                              ? "phrase"
+                              : "portfolio"
                       )
                     } finally {
                       setReview(undefined)
@@ -1031,68 +1156,121 @@ function Balance({
                 {swapping ? "Get swap quote" : "Review payment"}
               </Button>
             </FieldGroup>
-          ) : tab === "rotate" && !next ? (
+          ) : tab === "rotate" ? (
             <>
-              <h2 className="text-lg font-semibold">Replace the signing key</h2>
+              <h2 className="text-lg font-semibold">Rotate key</h2>
               <p>
                 {active
-                  ? "Keep your address. Save and verify the next key before signing the change. Your current key stays active until the change lands."
-                  : "Send your first payment before replacing the key."}
+                  ? "Your address and recovery phrase stay the same. Qrypt moves the account to the next key from your phrase, and the old key stops working once the change lands. No new backup is needed."
+                  : "Send your first payment before rotating the key."}
               </p>
               <Button
                 disabled={locked || !active || !!legacy}
                 onClick={() =>
-                  void run(async () => setNext(await view.prepareRotation()))
+                  void run(async () => setReview(await view.rotate()))
                 }
               >
                 <KeyRound data-icon="inline-start" />
-                Prepare new key
+                Rotate to the next key
               </Button>
             </>
-          ) : (
-            <Backup
-              driver={driver}
-              key={(next?.account ?? account).keyId}
-              target={next?.account ?? account}
-              pending={!!next}
-              busy={busy}
-              run={run}
-              onVerified={() => {
-                if (next) setReview(next.review())
-                else {
-                  setVerified(account.keyId)
-                  setNote(
-                    "Backup verified. Store the file separately from your password."
-                  )
-                }
-              }}
+          ) : replacing ? (
+            <PhraseSetup
+              confirmLabel="Review the move"
+              onCancel={() => setReplacing(false)}
+              onConfirmed={(phrase) =>
+                void run(async () => {
+                  const next = await view.replace(phrase)
+                  setReplacing(false)
+                  setReplacement(next)
+                  setReview(next.review)
+                })
+              }
             />
-          )}
-          {!legacy && tab === "backup" && !review && passkeysAllowedHere() && (
+          ) : (
             <>
-              <p className="text-xs">
-                Optional passkey recovery stores your encrypted key and public
-                address with Qrypt. Save it again after each key change, and
-                keep your file backup too.
+              <h2 className="text-lg font-semibold">Recovery phrase</h2>
+              <p className="text-muted-foreground">
+                Your 24 words are the root of every key in this wallet. Keep
+                them on paper. They restore your accounts anywhere, and Qrypt
+                never sees them.
               </p>
-              <Button
-                variant="outline"
-                disabled={locked}
-                onClick={() =>
-                  void run(async () => {
-                    await view.saveRecovery()
-                    setNote("Passkey recovery saved.")
-                  })
-                }
-              >
-                Save passkey recovery
-              </Button>
+              {words ? (
+                <>
+                  <PhraseWords phrase={words} />
+                  <Button variant="outline" onClick={() => setWords(undefined)}>
+                    Hide the words
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="outline"
+                  disabled={locked}
+                  onClick={() =>
+                    void run(async () => setWords(await view.phrase()))
+                  }
+                >
+                  <Eye data-icon="inline-start" />
+                  Show my recovery phrase
+                </Button>
+              )}
+              {replaced && (
+                <Alert>
+                  <ShieldCheck />
+                  <AlertTitle>New phrase saved as Account {replaced.slot}</AlertTitle>
+                  <AlertDescription>
+                    Your assets are moving there. Open it once the change is
+                    included.
+                    <a
+                      className="mt-2 block underline"
+                      href={accounts.accountHref(replaced.slot)}
+                      onClick={accounts.leave}
+                    >
+                      Open Account {replaced.slot}
+                    </a>
+                  </AlertDescription>
+                </Alert>
+              )}
+              {!legacy && (
+                <Button
+                  variant="outline"
+                  disabled={locked || !active}
+                  onClick={() => setReplacing(true)}
+                >
+                  Replace recovery phrase
+                </Button>
+              )}
+              {!legacy && !active && (
+                <p className="text-xs text-muted-foreground">
+                  Send your first payment before replacing the phrase.
+                </p>
+              )}
+              {!legacy && passkeysAllowedHere() && (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Passkey recovery stores your phrase, encrypted so only your
+                    passkey can open it, with Qrypt. It restores every account
+                    saved under the passkey on a new device. Your 24 words stay
+                    your main backup.
+                  </p>
+                  <Button
+                    variant="outline"
+                    disabled={locked}
+                    onClick={() =>
+                      void run(async () => {
+                        await view.saveRecovery()
+                        setNote("Passkey recovery saved.")
+                      })
+                    }
+                  >
+                    Save passkey recovery
+                  </Button>
+                </>
+              )}
             </>
           )}
         </CardContent>
       </Card>
-
-      {tab === "backup" && backed && !active && !legacy && funding}
     </div>
   )
   const details = (
@@ -1148,18 +1326,18 @@ function Balance({
         <CardHeader>
           <CardTitle>Wallet protection</CardTitle>
           <CardDescription>
-            Keep an encrypted backup file. Passkey recovery and key changes are
-            optional.
+            Your 24-word recovery phrase restores this wallet anywhere. Rotating
+            the key keeps your address and phrase.
           </CardDescription>
         </CardHeader>
         {!phone && (
           <CardContent className="flex flex-col gap-3">
-            <Button variant="outline" onClick={() => switchTo("backup")}>
-              Manage backup and recovery
+            <Button variant="outline" onClick={() => switchTo("phrase")}>
+              Recovery phrase
             </Button>
             {!legacy && (
               <Button variant="outline" onClick={() => switchTo("rotate")}>
-                Replace signing key
+                Rotate key
               </Button>
             )}
           </CardContent>
@@ -1225,6 +1403,7 @@ function ReviewCard({ review }: { review: Review }) {
     rotate: "Review key change",
     mint: "Review test tokens",
     sign: "Review app signature",
+    sweep: "Review recovery phrase change",
     move: "Move to your upgraded account",
   }[intent.kind]
   return (
@@ -1270,6 +1449,41 @@ function ReviewCard({ review }: { review: Review }) {
         </>
       ) : intent.kind === "mint" ? (
         <strong>{ticker(intent.value, intent.token)} to this account</strong>
+      ) : intent.kind === "sweep" ? (
+        <>
+          <strong>Everything moves to your new recovery phrase</strong>
+          <ul className="flex flex-col gap-1">
+            {intent.tokens.map((t) => (
+              <li key={t.token.address}>{ticker(t.value, t.token)}</li>
+            ))}
+            {intent.eth > 0n && <li>{ticker(intent.eth)}</li>}
+          </ul>
+          <p className="font-mono text-xs break-all">{intent.to}</p>
+          <p className="text-xs text-muted-foreground">
+            This account keeps working from your old recovery phrase. Keep the
+            old words until you have checked that the new account has
+            everything.
+          </p>
+          {intent.left.length > 0 && (
+            <Alert>
+              <TriangleAlert />
+              <AlertTitle>These tokens stay in this account</AlertTitle>
+              <AlertDescription>
+                <ul className="flex flex-col gap-1">
+                  {intent.left.map((t) => (
+                    <li key={t.address} className="break-all">
+                      {formatUnits(t.balance, t.decimals)} {t.symbol}{" "}
+                      <span className="font-mono text-xs">{t.address}</span>
+                    </li>
+                  ))}
+                </ul>
+                Qrypt does not move tokens it does not list. Send them yourself
+                from this account, which opens with your old recovery phrase,
+                for example from a dapp connected to Qrypt.
+              </AlertDescription>
+            </Alert>
+          )}
+        </>
       ) : intent.kind === "sign" ? (
         <>
           <p>
@@ -1280,9 +1494,9 @@ function ReviewCard({ review }: { review: Review }) {
         </>
       ) : (
         <p>
-          This replaces the current key and keeps your address. Only the new
-          backup works after the change lands. Save passkey recovery again
-          afterwards.
+          This moves the account to the next key from your recovery phrase and
+          keeps your address. The current key stops working once the change
+          lands.
         </p>
       )}
       <p className="text-sm text-muted-foreground">
@@ -1337,7 +1551,7 @@ function Backup({
       <Button
         disabled={busy || password.length < 10}
         variant="outline"
-        onClick={() => void run(() => driver.backup(password, pending))}
+        onClick={() => void run(() => driver.archiveBackup!.backup(password, pending))}
       >
         <Download />
         Download backup
@@ -1354,7 +1568,7 @@ function Backup({
         disabled={busy || !file || password.length < 10}
         onClick={() =>
           void run(async () => {
-            await driver.verifyBackup(file!, password, target)
+            await driver.archiveBackup!.verify(file!, password, target)
             setPassword("")
             setFile(undefined)
             onVerified()

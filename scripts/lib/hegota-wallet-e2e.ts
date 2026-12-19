@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
-import { erc20Abi, encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
+import { erc20Abi, encodeFunctionData, getAddress, parseAbi, toHex, type Address, type Hex } from "viem";
 import deployment from "../../deployments/705632405.json" with { type: "json" };
-import { RUNTIME_V2 } from "../../packages/protocol/src/hegota-account/v2.ts";
+import { RUNTIME_V2, identityV2 } from "../../packages/protocol/src/hegota-account/v2.ts";
+import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
+import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
 import { eoa, read, waitReceipt, walletOf, type Receipt } from "./hegota-live.ts";
 
 export const WALLET = process.env.QRYPT_WALLET ?? "http://localhost:5180";
@@ -74,27 +76,80 @@ export function watch(context: BrowserContext) {
 }
 
 const PASSWORD = "e2e-device-password";
-export const FILE_PASSWORD = "e2e-backup-password";
-/** Creates a wallet (password, or Face ID when `passkey`), and returns its address and the public key sent to onboarding. */
-export async function create(page: Page, opts: { passkey?: boolean; url?: string } = {}) {
-  const onboard = page.waitForRequest((r) => r.url().endsWith("/api/onboard") && r.method() === "POST", { timeout: 180_000 });
-  const onboarded = page.waitForResponse((r) => r.url().endsWith("/api/onboard"), { timeout: 240_000 });
-  await page.goto(opts.url ?? WALLET + "/app");
+/** The account address of `account'` `path` of a phrase, derived here the way the wallet does. */
+export async function addressOfPhrase(phrase: string, path = 0) {
+  const d = await phraseDeriver(phraseToEntropy(phrase));
+  const seed = Uint8Array.from(Buffer.from(d.at(path, 0).slice(2), "hex"));
+  d.wipe();
+  return getAddress(identityV2(toHex(new LeanSphincs(seed).publicKey)).address);
+}
+/** Reads the 24 words the create or replace screen shows. */
+export async function readPhrase(page: Page) {
+  const items = page.getByRole("list", { name: "Recovery phrase", exact: true }).getByRole("listitem");
+  await items.first().waitFor();
+  const words = (await items.allInnerTexts()).map((t) => t.trim().split(/\s+/).pop()!);
+  assert.equal(words.length, 24);
+  return words.join(" ");
+}
+/** "I wrote them down", then types the three words the wallet asks for. */
+export async function confirmPhrase(page: Page, phrase: string, wrongFirst = false) {
+  const words = phrase.split(" ");
+  await click(page, "I wrote them down");
+  const inputs = page.locator("input[id^=phrase-word-]");
+  await inputs.first().waitFor();
+  const count = await inputs.count();
+  assert.equal(count, 3);
+  const positions: number[] = [];
+  for (let i = 0; i < count; i++) positions.push(Number((await inputs.nth(i).getAttribute("id"))!.replace("phrase-word-", "")));
+  assert(new Set(positions).size === 3, "three distinct positions");
+  if (wrongFirst) {
+    for (let i = 0; i < count; i++) await inputs.nth(i).fill("wrong");
+    await page.getByRole("button", { name: /^(Continue|Review the move)$/ }).click();
+    await page.getByText("One of those words is not right").waitFor();
+  }
+  for (let i = 0; i < count; i++) await inputs.nth(i).fill(words[positions[i]]);
+  await page.getByRole("button", { name: /^(Continue|Review the move)$/ }).click();
+  return positions;
+}
+async function protect(page: Page, action: string, opts: { passkey?: boolean }) {
   if (opts.passkey) {
-    await click(page, "Create with Face ID");
+    await click(page, action + " with Face ID");
   } else {
     // Wait until passkey detection settles: without a platform authenticator the form switches to a password on its own.
     await page.locator("#vault-password").or(page.getByRole("button", { name: /with Face ID$/, disabled: false })).first().waitFor();
     if (!(await page.locator("#vault-password").isVisible())) await page.getByText("Use a password instead").click();
     await page.locator("#vault-password").fill(PASSWORD);
     await page.locator("#vault-confirm").fill(PASSWORD);
-    await click(page, "Create with a password");
+    await click(page, action + " with a password");
   }
+}
+/** Creates a wallet (password, or Face ID when `passkey`): shows the phrase, verifies three words, protects it. */
+export async function create(page: Page, opts: { passkey?: boolean; url?: string; wrongFirst?: boolean } = {}) {
+  const onboard = page.waitForRequest((r) => r.url().endsWith("/api/onboard") && r.method() === "POST", { timeout: 180_000 });
+  const onboarded = page.waitForResponse((r) => r.url().endsWith("/api/onboard"), { timeout: 240_000 });
+  await page.goto(opts.url ?? WALLET + "/app");
+  await click(page, "Create a new wallet");
+  const phrase = await readPhrase(page);
+  await confirmPhrase(page, phrase, opts.wrongFirst);
+  await protect(page, "Create", opts);
   const pk = (await onboard).postDataJSON().pk as Hex;
   const response = await onboarded;
   const body = await bodyOf(response).then((t) => JSON.parse(t)).catch(() => ({}));
   const address = getAddress(await button(page, "Copy wallet address").getAttribute("title", { timeout: 180_000 }) ?? "");
-  return { pk, address, onboard: { status: response.status(), ...body } };
+  return { pk, address, phrase, onboard: { status: response.status(), ...body } };
+}
+/** Restores from the 24 words on a page with no wallet. Waits for the wallet, through "Securing your wallet" when it shows. */
+export async function restoreWithPhrase(page: Page, phrase: string, opts: { passkey?: boolean; url?: string } = {}) {
+  if (opts.url) await page.goto(opts.url);
+  await click(page, "Restore with recovery phrase");
+  await page.locator("#restore-phrase").fill(phrase);
+  await click(page, "Continue");
+  await protect(page, "Restore", opts);
+  return openedWallet(page);
+}
+/** The wallet's address once it is open and no longer securing a restored key. */
+export async function openedWallet(page: Page) {
+  return getAddress((await button(page, "Copy wallet address").getAttribute("title", { timeout: 600_000 })) ?? "");
 }
 export async function unlock(page: Page) {
   await page.locator("#unlock-password").fill(PASSWORD);
