@@ -6,6 +6,8 @@ Nothing in this spike broadcasts or reads a secret. Only `live-probe.ts` opens a
 
 ## Run
 
+The devnet-1 harness is separate, with its own pin and cache. See [Devnet-1 account v3](#devnet-1-account-v3).
+
 ```sh
 spikes/hegota-client/run.sh
 ```
@@ -122,6 +124,65 @@ The measured gas for each shape is in the [account README](../../packages/protoc
 - The live RPC does not tell valid transactions from invalid ones, so it cannot judge them. `eth_call` returned `0x` for the signed first spend and for every negative control. `eth_estimateGas` returned `0xd7b26` (exactly `maxGas`) for the valid case from one upstream, and `0x32af0` for every case from another. Frame objects in call arguments use the field names `executionGas` and `stateGas`.
 
 In the last 60 blocks, 2,119 of 2,149 transactions were frame transactions. An ad hoc scan of blocks 1 to 3,024, whose script is not kept in the repository, found 32,346 leanSPHINCS proof frames to `0x…81a3` (the sampled ones budget 21,300) and 1,130 frames targeting the deployer. Nine included transactions deploy their sender before VERIFY in the shape `build` uses: nonce 0, a `0x81a3` proof, a DEFAULT frame to `0x4e59` with a zero salt, then VERIFY, with every frame succeeding. They appear in blocks 715 to 1,816, for example `0x9a91b734…8ed0`. Live lean accounts run the same VERIFY logic as Qrypt's runtime but read the key from slot 0, for example `0xb81e…4c03`.
+
+## Devnet-1 account v3
+
+**19 December 2026 · Offline.** [`devnet1/`](devnet1) runs [account v3](../../packages/protocol/src/hegota-account/README.md#account-v3-devnet-1) in the reference client at the rules devnet-1 targets: EIP-8141 master `d2bd6d42` plus EIPs #12932. It uses a separate pin, cache and Python driver, and leaves the devnet-0 harness above unchanged.
+
+```sh
+pnpm test:hegota:client:devnet1     # spikes/hegota-client/devnet1/run.sh, about 10 seconds once cached
+```
+
+1. `devnet1/setup.sh` fetches three pins into `~/.cache/qrypt-hegota-devnet1` (override with `QRYPT_HEGOTA_DEVNET1_CACHE`). It resets the checkout's tracked files and applies [`devnet1/eels.patch`](devnet1/eels.patch) on every run.
+   - execution-specs at the head of [PR #4209](https://github.com/ethereum/execution-specs/pull/4209): `spencer-tb/execution-specs`, branch `feat/frames-40-byte-sig-hash`, commit `23830a1999da3dcdb1b4b64254d53e42c0aa3df4`. No `devnets/hegota/1` branch exists yet.
+   - py-lean-pq 0.25.0 (leanVM bindings-v0.25.0, the devnet-1 crypto), installed over the locked 0.23.0b3 after `uv sync --frozen`.
+   - ethereum/lean-sphincs at `27c690a43fef4df2077002ab50bbbd0fd5c79f49`, the commit #12932 pins, for its pure-Python reference `verify` (`evm/sphincs.py`).
+2. `devnet1/account-v3.ts` gets the three test public keys from the driver. It builds the account bytes and calldata with `v3.ts` only, then runs `devnet1/account_v3.py`, judges each step, and writes [`evidence/account-v3-report.json`](evidence/account-v3-report.json).
+3. `devnet1/account_v3.py` builds every transaction from the reference client's own types (`FrameTransaction`, `Frame`, `FeeMarketTransaction`). It takes `max_fee` from `validate_frame_transaction`, hashes with `compute_frame_signature_hash_40`, signs with py-lean-pq, and checks every signature again with lean-sphincs' reference `verify`. It executes the steps in order in one block with `process_transaction`, and makes `eth_call`-style reads after each step. No Qrypt codec is involved. The devnet-1 port of [`hegota.ts`](../../packages/protocol/src/hegota.ts) is still in progress, so the reference client builds the transactions itself.
+
+### What `eels.patch` changes
+
+PR #4209 is behind master in three ways that matter to an account, and it lacks #12932. The patch touches four files:
+
+| Change | Source | Files |
+|---|---|---|
+| `HASCLAIM` resolves the memory claim before comparing it, so a `msg` of exactly 32 or 40 zero bytes stands for the signing hash. #4209 compares the slice literally, so VERIFY code could not test for the signing hash without `TXPARAM(0x08)`. A slice that is not exactly one valid claim matches nothing. | EIP-8141 master (`HASCLAIM` section, as merged in #12931) | `vm/instructions/frame.py` |
+| `TXPARAM` 0x08 (`SIG_HASH`) and 0x10 (`SIG_HASH_LAST32`) removed, so they halt as undefined parameters | EIPs #12958 | `vm/instructions/frame.py` |
+| `FRAME_TX_INTRINSIC_COST` 12,000 to 9,000 | EIPs #12966 | `vm/gas.py` |
+| leanSPHINCS 160-bit: a 40-byte key, a 40-byte message passed unpadded, a 6,772-byte signature, `[40, 40]` claim lengths, and 23,500 verifier gas | EIPs #12932 (head `4cebdca7c`), lean-sphincs `27c690a4` | `crypto/lean_sphincs.py`, `vm/protocol_verifiers/leansphincs.py`, `vm/gas.py` |
+
+The patch leaves out the other devnet-1 blockers. #12973 (48 gas per byte proof floor) changes totals but no account logic. #12974 changes the transaction hash. #12975 adds the default account. The SELFDESTRUCT ban (#12946) is not in #4209 and the account never uses it. The report records the patch's SHA-256.
+
+Controls: py-lean-pq 0.25.0 derives the lean-sphincs #117 test vector's public key from its seed, and lean-sphincs' reference `verify` accepts a bindings signature and rejects a tampered one. Two mutation runs fail as expected. With the unpatched #4209, the first payment is rejected with `proof frame claim does not hold`, because the 144-bit verifier rejects the 160-bit proof. With VERIFY's `HASCLAIM` offset moved by one byte, the payment is rejected with `VERIFY frame failed`.
+
+### Cases
+
+The prestate holds the canonical deployer, a funded operator EOA, ETH at the counterfactual account address, a recipient, and two 9-byte fixture contracts that approve whatever scope their frame allows (a payer and an outsider). The chain ID is 1337. Keys are py-lean-pq `from_seed` of `0x11…11` (A), `0x22…22` (B) and `0x33…33` (C).
+
+| Step | Verdict |
+|---|---|
+| signer-before-deploy | Counterfactual: no code, signer() returns nothing, the address already holds ETH. |
+| deploy | Operator EIP-1559 tx to the Arachnid deployer, salt 0: code is RUNTIME_V3 at identityV3(A).address, signer() is (0x81a3, A). |
+| verify-key-a | PROOF(A over sigHash40), VERIFY flags 3, payment: valid, the account pays. |
+| wrong-key-c | A valid proof by key C: VERIFY reverts, transaction invalid. |
+| key-a-over-literal-message | Key A signs a literal 40-byte message instead of the signing hash: invalid. |
+| no-proof | No proof frame: invalid. |
+| rotate-without-new-key-proof | rotate(B) without B's proof: the rotate frame reverts, the key stays A. |
+| outsider-rotate | Another sender, carrying a valid proof by C, calls rotate(C) from a SENDER frame (reverts) and a DEFAULT frame (stops): key stays A. |
+| outsider-rotate-call | eth_call rotate from 0x…ca11 reverts. |
+| outsider-approve-hash-call | eth_call approveHash from 0x…ca11 reverts. |
+| unknown-selector-call | Unknown selector reverts. |
+| rotate-dirty-verifier | rotate(B) whose verifier word has an upper byte set, with both proofs present: HASCLAIM compares the whole word, so it reverts. |
+| rotate-a-to-b | PROOF(A), PROOF(B), VERIFY, rotate(0x81a3, B): valid, SignerRotated logged, signer() is (0x81a3, B). |
+| old-key-a-after-rotate | Key A after the rotation: invalid. |
+| new-key-b | Key B after the rotation: valid. |
+| sponsored-key-b | VERIFY flags 2 (execution only) and a separate payer VERIFY flags 1: the account approves only the scope its frame allows and pays only the value. |
+| approve-hash | approveHash(h) from the account's own SENDER frame: approved[h] = 1, HashApproved logged. |
+| is-valid-signature-approved | isValidSignature(h, any) returns 0x1626ba7e. |
+| is-valid-signature-other | isValidSignature(other) returns 0xffffffff. |
+| receive-eth | Plain ETH from an EIP-1559 tx: accepted. |
+
+The measured gas is in the [account README](../../packages/protocol/src/hegota-account/README.md#gas-1).
 
 ## Findings for the codec
 
