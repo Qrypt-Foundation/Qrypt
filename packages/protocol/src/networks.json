@@ -16,6 +16,14 @@
       "explorer": "https://dora.hegota-devnet-1.ethpandaops.io",
       "faucet": "https://faucet.hegota-devnet-1.ethpandaops.io/",
       "deploymentFile": "deployments/devnet-1.json"
+    },
+    "local": {
+      "chainId": 70563241,
+      "genesisHash": "0x32e822ff6e1d9aeedf5cfed6e883ed90528ba6ffebd90d6b16893a8226e80f79",
+      "rpc": "http://localhost:8545",
+      "explorer": "",
+      "faucet": "",
+      "deploymentFile": "deployments/local.json"
     }
   }
 }
