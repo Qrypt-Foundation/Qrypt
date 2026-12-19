@@ -1,4 +1,4 @@
-import { encodeFunctionData, isHex, parseAbi, size, type Address, type Hex } from "viem"
+import { encodeFunctionData, erc20Abi, isHex, parseAbi, size, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
@@ -19,6 +19,28 @@ const serially = <T>(job: () => Promise<T>): Promise<T> => {
   queue = run.catch(() => undefined)
   return run
 }
+
+/** The starter grant alone, for an account that exists but holds no test USDC (a restore after a sweep). */
+async function mintOnly(operatorKey: Hex, account: Address): Promise<void> {
+  const wallet = walletFor(operatorKey)
+  const data = encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] })
+  const gas = await client.estimateGas({ account: privateKeyToAccount(operatorKey).address, to: chain.usdc, data }).then((g) => (g * 3n) / 2n, () => MINT_GAS_FLOOR)
+  for (let attempt = 0; ; attempt++) {
+    const [fees, nonce] = await Promise.all([eoaFees(), client.getTransactionCount({ address: privateKeyToAccount(operatorKey).address, blockTag: "pending" })])
+    try {
+      const hash = await wallet.sendTransaction({ to: chain.usdc, data, gas: gas > MINT_GAS_FLOOR ? gas : MINT_GAS_FLOOR, nonce, ...fees })
+      const r = await client.waitForTransactionReceipt({ hash, pollingInterval: 2_000, timeout: 180_000 })
+      if (r.status !== "success") throw Error(`minting the starter USDC reverted (${hash})`)
+      return
+    } catch (err) {
+      if (attempt < 2 && nonceRace(err)) continue
+      throw err
+    }
+  }
+}
+
+const usdcOf = (account: Address) => client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] })
+const hasCode = async (account: Address) => ((await client.getCode({ address: account })) ?? "0x") !== "0x"
 
 async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promise<{ created: boolean }> {
   const operator = privateKeyToAccount(operatorKey)
@@ -61,9 +83,9 @@ async function deployAndMint(operatorKey: Hex, account: Address, pk: Hex): Promi
  * The v3 account's address is fixed by its first key (CREATE2 through the Arachnid deployer, `identityV3`), so the wallet
  * already knows it. This deploys it with a plain EIP-1559 transaction (the devnet-1 public mempool admits no deploy frame)
  * and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the account pays
- * its gas in USDC through /api/sponsor, or /api/station when the sponsor's pay frame is not admitted. Idempotent: an address that already has code returns `created: false`
- * and mints nothing. A network (IP address) may create ONBOARD_IP_LIMIT (default 5) new wallets a UTC day; the next one gets
- * 429 `{ error, code: "onboard-limit" }`. Accounts that already exist never count against it.
+ * its gas in USDC through /api/sponsor, or /api/station when the sponsor's pay frame is not admitted. Idempotent: an address that already has code returns `created: false`.
+ * If it holds no test USDC (a restore after a sweep), it gets the starter grant again, counted against the same limit. A network (IP address) may create ONBOARD_IP_LIMIT (default 5) new wallets a UTC day; the next one gets
+ * 429 `{ error, code: "onboard-limit" }`. An account that already holds test USDC never counts against it.
  */
 export async function POST(request: Request): Promise<Response> {
   const operatorKey = process.env.ONBOARD_KEY as Hex | undefined
@@ -82,10 +104,16 @@ export async function POST(request: Request): Promise<Response> {
   const { address: account } = identityV3(pk)
   const ip = clientIp(request)
   try {
-    if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return json({ account, created: false })
+    if ((await hasCode(account)) && (await usdcOf(account)) > 0n) return json({ account, created: false })
     const created = await serially(async () => {
       // Another request for this key may have finished while this one waited its turn.
-      if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
+      if (await hasCode(account)) {
+        if ((await usdcOf(account)) > 0n) return { created: false }
+        if ((await onboardingsToday(ip)) >= onboardLimit()) return null
+        await mintOnly(operatorKey, account)
+        await recordOnboarding(ip, account)
+        return { created: false }
+      }
       if ((await onboardingsToday(ip)) >= onboardLimit()) return null
       const result = await deployAndMint(operatorKey, account, pk)
       if (result.created) await recordOnboarding(ip, account)

@@ -17,7 +17,7 @@ import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
  *                                            When the id already holds records of other accounts, a new account joins only
  *                                            with `member: { account, auth }`: the same message signed by the current key of
  *                                            an account already recorded under the id. Without it the answer is 403.
- * A record is exactly { v: 2, account, iv (12 bytes), ct (48 bytes: 32 of entropy and the 16-byte tag), prfSalt (32 bytes) }.
+ * A record is exactly { v: 2, account, iv (12 bytes), ct (48 bytes: 32 of entropy and the 16-byte tag), prfSalt (16 to 32 bytes) }.
  */
 const folder = (id: string) => `recovery/${id}/`
 const recordPath = (id: string, account: string) => `${folder(id)}${account.toLowerCase()}.json`
@@ -26,11 +26,13 @@ const validId = (id: unknown): id is Hex => typeof id === "string" && /^0x[0-9a-
 export const MAX_RECORDS = 16
 
 const sized = (x: unknown, bytes: number): x is Hex => isHex(x) && size(x) === bytes
+/** The wallet's PRF salt is 31 bytes; accept any salt from 16 to 32 bytes. */
+const saltSized = (x: unknown): x is Hex => isHex(x) && size(x) >= 16 && size(x) <= 32
 
 /** The record as stored, with no other field, or null if it is not one. */
 export function cleanRecord(r: unknown): RecoveryRecord | null {
   const x = r as Partial<RecoveryRecord> | null | undefined
-  if (!x || x.v !== 2 || typeof x.account !== "string" || !isAddress(x.account) || !sized(x.iv, 12) || !sized(x.ct, 48) || !sized(x.prfSalt, 32)) return null
+  if (!x || x.v !== 2 || typeof x.account !== "string" || !isAddress(x.account) || !sized(x.iv, 12) || !sized(x.ct, 48) || !saltSized(x.prfSalt)) return null
   return { v: 2, account: x.account, iv: x.iv, ct: x.ct, prfSalt: x.prfSalt }
 }
 
@@ -91,7 +93,7 @@ export async function PUT(request: Request): Promise<Response> {
   const { id, ts, auth, member } = body
   if (!validId(id)) return json({ error: "id must be a 32-byte hex hash" }, 400)
   const record = cleanRecord(body.record)
-  if (!record) return json({ error: "malformed record: expected { v: 2, account, iv: 12 bytes, ct: 48 bytes, prfSalt: 32 bytes }" }, 400)
+  if (!record) return json({ error: "malformed record: expected { v: 2, account, iv: 12 bytes, ct: 48 bytes, prfSalt: 16 to 32 bytes }" }, 400)
   if (!freshTimestamp(ts)) return json({ error: "stale or missing timestamp" }, 400)
   if (member !== undefined && (typeof member?.account !== "string" || !isAddress(member.account))) return json({ error: "member.account must be an address" }, 400)
 
