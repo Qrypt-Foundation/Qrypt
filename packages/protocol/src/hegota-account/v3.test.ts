@@ -123,6 +123,19 @@ describe("checkSponsoredV3", () => {
     f[4] = { ...f[4], data: erc20TransferData(TO, 10n ** 9n) };
     refuses(withFrames(signedPayment, f), /repay USDC to the sponsor/);
   });
+  it("rejects a repay frame starved of execution or state gas", () => {
+    const f = signedPayment.frames;
+    const starve = (repay: Partial<ProofFrame>) => signHegota(withFrames(buildV3(params()).tx, [...f.slice(0, 4), { ...f[4], ...repay }, f[5]]), A);
+    refuses(starve({ execution: 1n, state: 0n }), /less gas/);
+    refuses(starve({ execution: GAS_V3.erc20 - 1n }), /less gas/);
+    refuses(starve({ state: GAS_V3.erc20State - 1n }), /less gas/);
+    checkSponsoredV3(starve({ execution: GAS_V3.erc20 + 1n }), policy());
+  });
+  it("rejects a call before the repay and a batch flag on the pay frame", () => {
+    const f = signedPayment.frames;
+    refuses(signHegota(withFrames(buildV3(params()).tx, [...f.slice(0, 4), f[5], f[4]]), A), /first call must repay/);
+    refuses(signHegota(withFrames(buildV3(params()).tx, [f[0], f[1], f[2], { ...f[3], flags: 5 }, f[4], f[5]]), A), /pay frame/);
+  });
   it("rejects the wrong order", () => {
     const f = signedPayment.frames;
     refuses(withFrames(signedPayment, [f[0], f[1], f[3], f[2], f[4], f[5]]), /approve execution only/);

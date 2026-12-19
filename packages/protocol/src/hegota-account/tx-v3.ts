@@ -116,6 +116,21 @@ export const repayUsdc = (maxFee: bigint, usdcPerEth: bigint) => (maxFee * usdcP
 export const erc20TransferData = (to: Address, amount: bigint): Hex =>
   encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [lower(to), amount] });
 
+/**
+ * The repay: a SENDER frame `usdc.transfer(sponsor, amount)` with no flags, first after the prefix. Its budgets are the
+ * ones the sponsor policy requires at least, so a repay starved of gas (it would halt, and the calls after it still run)
+ * is never co-signed.
+ */
+export const REPAY_GAS = { execution: GAS_V3.erc20, state: GAS_V3.erc20State } as const;
+export const repayFrameV3 = (terms: Pick<SponsorTerms, "sponsor" | "usdc">, amount: bigint): ProofFrame => ({
+  mode: 2,
+  flags: 0,
+  target: lower(terms.usdc),
+  ...REPAY_GAS,
+  value: 0n,
+  data: erc20TransferData(terms.sponsor, amount),
+});
+
 export const paymentCall = (to: Address, value: bigint): CallV3 => ({ to: lower(to), value, data: "0x", execution: GAS_V3.send, state: GAS_V3.sendState });
 
 export const erc20TransferCall = (token: Address, to: Address, amount: bigint): CallV3 => ({
@@ -186,10 +201,7 @@ function frames(p: BuildV3Params, account: Address, repay: bigint): ProofFrame[]
     pay.kind === "sponsor"
       ? [...proofs, secpProofFrame(lower(pay.sponsor)), verifyFrame(2, null, GAS_V3.verify), verifyFrame(1, lower(pay.sponsor), GAS_V3.pay)]
       : [...proofs, verifyFrame(3, null, GAS_V3.verify)];
-  const repayFrame: ProofFrame[] =
-    pay.kind === "self"
-      ? []
-      : [{ mode: 2, flags: 0, target: lower(pay.usdc), execution: GAS_V3.erc20, state: GAS_V3.erc20State, value: 0n, data: erc20TransferData(pay.sponsor, repay) }];
+  const repayFrame: ProofFrame[] = pay.kind === "self" ? [] : [repayFrameV3(pay, repay)];
   const calls = p.calls.map((c, i): ProofFrame => {
     const plain = c.data === "0x";
     return {

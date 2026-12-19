@@ -172,7 +172,7 @@ Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, s
 - the sender runs exactly `RUNTIME_V3` and `signer()` reports a leanSPHINCS key,
 - the frames are exactly `[lean proof by that key, at most one more lean proof, secp proof for the sponsor, only_verify, pay, repay, calls]`, each lean proof claims the 40-byte signing hash with the exact proof budget, and the secp proof claims the 32-byte hash,
 - `only_verify` (flags 2) targets the sender and `pay` (flags 1) the sponsor, both with no data, and the prefix is within `MAX_VERIFY_GAS`,
-- the repay is exactly `usdc.transfer(sponsor, amount)`, no flags, with `amount` at least `repayUsdc(maxFee)`,
+- the repay is exactly `usdc.transfer(sponsor, amount)`, no flags, with `amount` at least `repayUsdc(maxFee)` and at least the budgets `buildV3` gives it (`REPAY_GAS`: 60,000 execution, 97,920 state). A starved repay would halt on its own while the calls after it still ran on the sponsor's ETH,
 - every later frame is a SENDER call with flags 0 or ATOMIC_BATCH, none touches the sponsor, and the last opens no batch,
 - every leanSPHINCS proof verifies (`verifyHegota`).
 

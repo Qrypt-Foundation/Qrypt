@@ -12,7 +12,7 @@ import {
   type ProofFrame,
 } from "../hegota.js";
 import { verifyHegota } from "../hegota-sign.js";
-import { MAX_VERIFY_GAS, erc20TransferData, prefixExecution, repayUsdc, type SponsorTerms } from "./tx-v3.js";
+import { MAX_VERIFY_GAS, REPAY_GAS, erc20TransferData, prefixExecution, repayUsdc, type SponsorTerms } from "./tx-v3.js";
 import { RUNTIME_V3, decodeSigner } from "./v3.js";
 
 export { repayUsdc, type SponsorTerms } from "./tx-v3.js";
@@ -101,6 +101,10 @@ export function checkSponsoredV3(tx: HegotaTx, p: SponsorPolicyV3): Sponsorable 
   }
   if (repay.data.toLowerCase() !== erc20TransferData(p.sponsor, amount)) throw Error("the first call must repay USDC to the sponsor");
   if (amount < repayUsdc(tx.maxFee, p.usdcPerEth)) throw Error("repay below the maximum fee");
+  // A repay that runs out of gas halts alone: a failed SENDER frame does not void the transaction, so the calls would
+  // still run on the sponsor's ETH. The first call cannot be undone by a later one: it sits outside any batch, and the
+  // pay frame before it carries no batch flag.
+  if (repay.execution < REPAY_GAS.execution || repay.state < REPAY_GAS.state) throw Error("the repay frame has less gas than a USDC transfer needs");
 
   if (!calls.length) throw Error("nothing to sponsor");
   for (const c of calls) {
