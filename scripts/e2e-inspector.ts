@@ -10,7 +10,7 @@ const reference = eels.vectors.find((v) => v.name === "sponsored-usdc");
 const demo = vectors.find((v) => v.id === "hegota-sponsored-usdc");
 assert(demo && reference);
 assert.equal(demo.raw, reference.rawTransaction);
-assert.equal(demo.expected.txHash, reference.txHash);
+assert.equal(demo.expected.fullHash, reference.fullHash);
 
 const origin = "https://localhost";
 const cases = [
