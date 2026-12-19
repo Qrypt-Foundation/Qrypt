@@ -3,7 +3,6 @@ import {
   ActivityIcon,
   ArrowLeftRightIcon,
   CpuIcon,
-  DownloadIcon,
   DropletIcon,
   KeyRoundIcon,
   ChevronsUpDownIcon,
@@ -41,7 +40,7 @@ const WALLET_NAV: NavItem[] = [
 ]
 
 const KEY_NAV: NavItem[] = [
-  { id: "backup", label: "Backup", icon: DownloadIcon },
+  { id: "phrase", label: "Recovery phrase", icon: ShieldCheckIcon },
   { id: "rotate", label: "Rotate key", icon: KeyRoundIcon },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ]
@@ -100,7 +99,7 @@ export function DriverDashboard({
       case "send":
       case "swap":
       case "rotate":
-      case "backup":
+      case "phrase":
         return <div className="flex min-w-0 flex-col gap-6">{actions}</div>
       case "activity":
         return activity

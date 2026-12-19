@@ -133,8 +133,14 @@ function Approval({
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
-    driver
-      .refresh(() => {})
+    const open = async () => {
+      const view = await driver.refresh(() => {})
+      // A restored account moves to a fresh key before it signs anything.
+      if (!view.securing) return view
+      await view.secure()
+      return driver.refresh(() => {})
+    }
+    open()
       .then(async (view) => ({
         ...(await reviewLean(request, view)),
         address: view.account.address,

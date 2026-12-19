@@ -273,7 +273,7 @@ if (!blobProbe) note("Vercel Blob is not reachable here (BLOB_READ_WRITE_TOKEN):
 const cleanup: string[] = [];
 const auth = (who: { signer: LeanSphincs; pk: Hex }, message: string) => ({ pk: who.pk, signature: signDigest(who.signer, hashMessage(message)) });
 const sha = () => toHex(randomBytes(32));
-const recordFor = (who: { address: Address }): RecoveryRecord => ({ v: 1, account: who.address, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: sha() });
+const recordFor = (who: { address: Address }): RecoveryRecord => ({ v: 2, account: who.address, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: sha() });
 
 for (const [label, who] of [["deployed v2 account", alice], ["undeployed v2 account", carol]] as const) {
   const id = sha();
@@ -285,7 +285,19 @@ for (const [label, who] of [["deployed v2 account", alice], ["undeployed v2 acco
     const put = await send(recoveryPut, "PUT", { id, record, ts, auth: auth(who, message) });
     check(put.status === 200, `recovery PUT with the ${label}'s key (${put.status}${put.body.error ? ": " + put.body.error : ""})`);
     const got = await send(recoveryGet, "GET", undefined, `http://localhost/api/recovery?id=${id}`);
-    check(got.status === 200 && JSON.stringify(got.body.record) === JSON.stringify(record), "recovery GET returns the record");
+    check(got.status === 200 && JSON.stringify(got.body.records) === JSON.stringify([record]), "recovery GET returns the record");
+    if (who === alice) {
+      // A second account saves under the same passkey: both records come back, and each stays its own account's to change.
+      const other = recordFor(carol);
+      const otherTs = Date.now();
+      const added = await send(recoveryPut, "PUT", { id, record: other, ts: otherTs, auth: auth(carol, recoveryMessage(id, other, otherTs)) });
+      check(added.status === 200, `a second account adds its record under the same passkey (${added.status}${added.body.error ? ": " + added.body.error : ""})`);
+      const both = await send(recoveryGet, "GET", undefined, `http://localhost/api/recovery?id=${id}`);
+      check(both.status === 200 && both.body.records?.length === 2, "recovery GET returns both accounts' records");
+      const forged = { ...other, account: alice.address };
+      const replaced = await send(recoveryPut, "PUT", { id, record: forged, ts: otherTs, auth: auth(carol, recoveryMessage(id, forged, otherTs)) });
+      check(replaced.status === 401, `another account's key cannot replace this account's record (${replaced.status})`);
+    }
     const wrong = await send(recoveryPut, "PUT", { id: sha(), record, ts, auth: auth(bob, message) });
     check(wrong.status === 401, `recovery PUT signed by another key is refused (${wrong.status}: ${wrong.body.error})`);
     const swapped = await send(recoveryPut, "PUT", { id: sha(), record, ts, auth: { pk: bob.pk, signature: auth(bob, message).signature } });

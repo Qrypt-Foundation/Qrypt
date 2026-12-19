@@ -9,6 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { toast } from "@/components/ui/toast"
 import { cn } from "@/lib/utils"
 import type { AccountMenu } from "@/lib/wallet/shell"
 
@@ -54,10 +55,17 @@ export function AccountSwitcher({
                 </DropdownMenuItem>
               )
             )}
-            {menu.addHref && (
-              <DropdownMenuItem render={<a href={menu.addHref} onClick={menu.leave} />}>
+            {menu.add && (
+              <DropdownMenuItem
+                onClick={() =>
+                  void menu.add!().catch((e: Error) =>
+                    toast.add({ type: "error", title: "Could not add an account", description: e.message })
+                  )
+                }
+              >
                 <PlusIcon />
                 Add account
+                <span className="ml-auto text-xs text-muted-foreground">Same phrase</span>
               </DropdownMenuItem>
             )}
           </DropdownMenuGroup>

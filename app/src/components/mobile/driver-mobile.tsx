@@ -38,12 +38,12 @@ const TITLES: Record<Section, string> = {
   activity: "Activity",
   settings: "Settings",
   hood: "Under the hood",
-  backup: "Back up",
+  phrase: "Recovery phrase",
   rotate: "Rotate key",
 }
 
 /** Sections whose body is the parent's action form. */
-const ACTION_SECTIONS: readonly Section[] = ["send", "swap", "rotate", "backup"]
+const ACTION_SECTIONS: readonly Section[] = ["send", "swap", "rotate", "phrase"]
 
 const TABS: { section: Section; label: string; icon: LucideIcon }[] = [
   { section: "portfolio", label: "Home", icon: HouseIcon },
@@ -55,7 +55,7 @@ const TABS: { section: Section; label: string; icon: LucideIcon }[] = [
 
 /** Sections reached from settings (and the portfolio), not the tab bar. */
 const MORE: { section: Section; title: string; description: string; icon: LucideIcon }[] = [
-  { section: "backup", title: "Back up", description: "Save an encrypted recovery file", icon: ShieldCheckIcon },
+  { section: "phrase", title: "Recovery phrase", description: "Read, replace or save your 24 words", icon: ShieldCheckIcon },
   {
     section: "rotate",
     title: "Rotate key",
