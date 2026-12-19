@@ -179,7 +179,10 @@ export interface SweepAssets {
   tokens: { token: Address; amount: bigint }[];
 }
 
-/** Replace recovery phrase: every token, then the ETH, to `to`. Build with `atomic: true`. Zero amounts are skipped. */
+/**
+ * Replace recovery phrase: every token, then the ETH, to `to`. Build with `atomic: true`. Zero amounts are skipped. List
+ * each token once: two transfers of one whole balance make the second revert and the batch with it (`buildSweepV3` merges).
+ */
 export function sweepCalls(to: Address, assets: SweepAssets): CallV3[] {
   const dest = address(to, "destination");
   const calls = [
@@ -296,23 +299,39 @@ export interface SweepV3 extends BuiltV3 {
   moved: SweepAssets;
 }
 
+/** One entry per token (addresses compared case-insensitively), amounts summed, zero amounts dropped. */
+function mergeTokens(tokens: SweepAssets["tokens"]): SweepAssets["tokens"] {
+  const merged = new Map<string, { token: Address; amount: bigint }>();
+  for (const t of tokens) {
+    if (t.amount < 0n) throw Error("Expected token amounts of zero or more.");
+    const token = address(t.token, "token");
+    merged.set(token, { token, amount: (merged.get(token)?.amount ?? 0n) + t.amount });
+  }
+  return [...merged.values()].filter((t) => t.amount > 0n);
+}
+
 /**
  * Replace recovery phrase: move `held` (ETH and every token, USDC included) from the account to `to` in one atomic
- * batch. The repay comes out of the USDC and, unless the sponsor pays, the fee out of the ETH, so the account ends
- * empty of these assets. Throws when they cannot cover the fee.
+ * batch. The repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. The account ends
+ * with none of these tokens. When the account pays (`self`, `station`) it keeps the part of the maximum fee that the
+ * transaction does not use, refunded in ETH. Throws when the assets cannot cover the fee, or when nothing would be left to
+ * move after it.
  */
 export function buildSweepV3(p: Omit<BuildV3Params, "calls" | "atomic">, to: Address, held: SweepAssets): SweepV3 {
-  const usdc = p.payment.kind === "self" ? undefined : p.payment.usdc;
+  if (held.eth < 0n) throw Error("Expected an ETH balance of zero or more.");
+  const tokens = mergeTokens(held.tokens);
+  const usdc = p.payment.kind === "self" ? undefined : address(p.payment.usdc, "USDC");
   const sponsored = p.payment.kind === "sponsor";
-  const heldUsdc = usdc ? held.tokens.filter((t) => same(t.token, usdc)).reduce((s, t) => s + t.amount, 0n) : 0n;
+  const heldUsdc = usdc ? (tokens.find((t) => t.token === usdc)?.amount ?? 0n) : 0n;
   let fee = 0n;
   let repay = usdc ? 1n : 0n;
   for (let i = 0; i < 6; i++) {
     const moved: SweepAssets = {
       eth: sponsored ? held.eth : held.eth - fee,
-      tokens: held.tokens.map((t) => (usdc && same(t.token, usdc) ? { ...t, amount: t.amount - repay } : t)),
+      tokens: tokens.map((t) => (t.token === usdc ? { ...t, amount: t.amount - repay } : t)).filter((t) => t.amount > 0n),
     };
     if (moved.eth < 0n || repay > heldUsdc) throw Error("Not enough test ETH or test USDC to cover the network fee.");
+    if (moved.eth === 0n && !moved.tokens.length) throw Error("Nothing would be left to move after the network fee.");
     const built = build({ ...p, calls: sweepCalls(to, moved), atomic: true }, repay || 1n);
     const nextFee = sponsored ? 0n : built.tx.maxFee;
     // The repay only grows, so it settles; the ETH kept back may exceed the final fee by a few wei of escrow.

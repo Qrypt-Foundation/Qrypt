@@ -104,6 +104,25 @@ describe("buildV3", () => {
     assert.ok(station.moved.eth + station.tx.maxFee <= held.eth);
     assert.equal(station.moved.tokens[0].amount + station.repay, 5_000_000n);
   });
+  it("merges a token listed twice, so the repay comes off once", () => {
+    const s = buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 3_000_000n }, { token: USDC.toUpperCase().replace("0X", "0x") as Address, amount: 2_000_000n }, { token: TEUR, amount: 0n }] });
+    assert.deepEqual(s.moved.tokens, [{ token: USDC, amount: 5_000_000n - s.repay }]);
+    assert.equal(s.tx.frames.filter((f) => f.mode === 2).length, 2, "the repay and one transfer");
+  });
+  it("refuses a sweep that cannot pay its fee or would move nothing", () => {
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 10n ** 15n, tokens: [] }), /Not enough/);
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 1_000n }] }), /Not enough/);
+    const { repay } = buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: 10_000_000n }] });
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 0n, tokens: [{ token: USDC, amount: repay }] }), /Nothing would be left/);
+    assert.throws(() => buildSweepV3(params({ payment: { kind: "self" } }), TO, { eth: 1000n, tokens: [] }), /Not enough/);
+    assert.throws(() => buildSweepV3(params(), TO, { eth: 1n, tokens: [{ token: USDC, amount: -1n }] }), /zero or more/);
+  });
+  it("self-paid, moves the ETH left after the maximum fee", () => {
+    const held = { eth: 10n ** 15n, tokens: [] };
+    const s = buildSweepV3(params({ payment: { kind: "self" } }), TO, held);
+    assert.ok(s.moved.eth > 0n && s.moved.eth + s.tx.maxFee <= held.eth);
+    assert.equal(s.repay, 0n);
+  });
 });
 
 describe("checkSponsoredV3", () => {

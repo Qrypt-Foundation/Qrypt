@@ -145,7 +145,7 @@ Extra lean proofs (a rotation's new key) follow the account's proof. There is no
 | `paymentCall`, `erc20TransferCall`, `erc20ApproveCall`, `approveHashCall` | Calls with measured budgets |
 | `rotationCallsV3(newPk)` → `{calls, extraProofs}` | `rotate(0x81a3, newPk)` and the new key's proof. Spread both into `buildV3` and sign with both keys. |
 | `sweepCalls(to, {eth, tokens})` | Replace recovery phrase: every token, then the ETH. Build with `atomic: true`. |
-| `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the fee out of the ETH, so the account ends empty of these assets. |
+| `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. A token listed twice is merged. The account ends with none of the tokens; when it pays its own gas it keeps the unused part of the maximum fee in ETH. Throws if the assets cannot cover the fee or nothing would be left to move. |
 | `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `REPAY_GAS`, `repayFrameV3`, `MAX_VERIFY_GAS`, `STORAGE_SET_GAS`, `TIP_WEI` | Pricing and budgets |
 
 ### Gas per shape
