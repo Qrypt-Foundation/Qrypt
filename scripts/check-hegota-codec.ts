@@ -8,6 +8,8 @@ import {
   decodeClaim,
   decodeHegota,
   encodeClaim,
+  feeGas,
+  FLOOR_GAS_PER_BYTE,
   encodeHegota,
   fillLeanProof,
   fillSecpProof,
@@ -18,6 +20,7 @@ import {
   LEANSPHINCS_VERIFIER,
   leanProofFrame,
   maxGas,
+  PROOF_FLOOR_12973_LIVE,
   SECP_CLAIM_PREFIX,
   SECP256K1_PROOF_GAS,
   SECP256K1_VERIFIER,
@@ -107,6 +110,10 @@ for (const v of eels.vectors) {
   assert.equal(h.txHash, TX_HASH_IS_SIG_HASH ? h.sigHash : h.fullHash);
   assert.deepEqual(intrinsicGas(tx), { execution: BigInt(v.intrinsicExecution), floor: BigInt(v.calldataFloor) }, v.name);
   assert.equal(maxGas(tx), BigInt(v.maxGas), v.name);
+  // Upstream: EELS computes the 64 gas/byte floor and max_gas. Derived here: the 48 floor above (#12973).
+  assert.equal(intrinsicGas(tx, FLOOR_GAS_PER_BYTE).floor, BigInt(v.calldataFloorAt64), `${v.name}: EELS calldata floor`);
+  assert.equal(maxGas(tx, FLOOR_GAS_PER_BYTE), BigInt(v.maxGasAt64), `${v.name}: EELS max_gas`);
+  assert.equal(feeGas(tx), PROOF_FLOOR_12973_LIVE ? maxGas(tx) : BigInt(v.maxGasAt64), `${v.name}: the builders' escrow`);
   const rebuilt = tx.frames.map((f) => {
     if (f.target === LEANSPHINCS_VERIFIER) {
       const c = decodeClaim(f.data);
@@ -143,7 +150,11 @@ assert.equal(rebuildHegota(devnet0Names).raw, encodeHegota(onNetwork));
 const otherHash = TX_HASH_IS_SIG_HASH ? hegotaHashes(onNetwork).fullHash : hegotaHashes(onNetwork).sigHash;
 assert.throws(() => rebuildHegota({ ...rpc, hash: otherHash }), /hash mismatch/);
 assert.throws(() => rebuildHegota({ ...rpc, nonceKeys: ["0x1"] }), /Unsupported/);
-console.log("PASS", eels.vectors.length, "Qrypt-shaped vectors from execution-specs #4209: hashes, claims, intrinsic gas, floor, max gas");
+console.log(
+  "PASS",
+  eels.vectors.length,
+  "Qrypt-shaped vectors from execution-specs #4209: signing hashes, claims, intrinsic execution gas, 64 gas/byte floor and max_gas from EELS; the 48 gas/byte floor (#12973) and the #12974 hash are derived by the fixture script, pending upstream vectors",
+);
 
 // The proof frame data cases of execution-apis #907. Any verifier's data must hold a claim. A protocol verifier's data
 // is its claim alone, or exactly what the builders make from its key and proof.

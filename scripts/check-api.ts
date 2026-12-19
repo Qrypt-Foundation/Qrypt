@@ -330,5 +330,5 @@ if (skip) {
   await limits.clearLimits().catch(() => undefined);
 }
 
-console.log(failed ? `FAIL ${failed} check(s)` : "PASS");
+console.log(failed ? `FAIL ${failed} check(s)` : skip ? "PASS offline checks only; the live API checks did not run" : "PASS");
 process.exit(failed ? 1 : 0);

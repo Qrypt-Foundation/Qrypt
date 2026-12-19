@@ -333,3 +333,6 @@ const out = join(here, "evidence", "tx-v3-report.json");
 writeFileSync(out, JSON.stringify({ account, newAccount, sponsor: sponsor.address, fees: FEES.maxFeePerGas.toString(), baseFee: 7, shapes }, null, 2) + "\n");
 for (const s of shapes) console.log(`${s.name.padEnd(26)} statuses ${JSON.stringify(s.statuses ?? "rejected").padEnd(18)} gasUsed ${String(s.gasUsed ?? "-").padStart(9)} maxGas ts ${s.tsMaxGas.padStart(9)} ref ${String(s.referenceMaxGas ?? "-").padStart(9)} prefix ${s.prefixExecution}`);
 console.log(`ok: ${shapes.length} TypeScript-built shapes; wrote ${out}`);
+console.log(
+  "note: the reference client is EELS #4209 plus Qrypt's eels.patch. The patch, not upstream code, makes a 40-byte zero message in a HASCLAIM claim stand for the signing hash, as the EIP-8141 master text reads; a pass here checks v3 against that reading.",
+);

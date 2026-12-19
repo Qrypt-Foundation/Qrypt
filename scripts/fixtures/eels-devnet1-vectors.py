@@ -5,6 +5,11 @@ the SHAKE256 signature hash and the intrinsic cost of EIP-8141 master. It predat
 FRAME_TX_INTRINSIC_COST 9,000 (master d2bd6d42), the 48 gas per byte proof floor of EIPs #12973 and the transaction
 hash of EIPs #12974. Claims use the 160-bit leanSPHINCS sizes of EIPs #12932; leanSPHINCS proofs are not verified.
 
+Which fields come from where: rawTransaction, signingPreimage, wideSigHash, sigHash, fullHash, resolvedClaims,
+secp256k1VerifierAccepts, intrinsicExecution, calldataFloorAt64 and maxGasAt64 are computed by the EELS code.
+calldataFloor and maxGas apply this script's reading of #12973 (48 gas per proof byte), and txHash its reading of #12974
+(the 32-byte signature hash): derived here, pending upstream vectors (tests-hegota-devnet@v1.0.0). Re-pin when they ship.
+
   git clone https://github.com/ethereum/execution-specs ~/.cache/qrypt-hegota-devnet1-laneB/execution-specs
   git -C ~/.cache/qrypt-hegota-devnet1-laneB/execution-specs checkout 23830a1999da3dcdb1b4b64254d53e42c0aa3df4
   (cd ~/.cache/qrypt-hegota-devnet1-laneB/execution-specs && uv sync --frozen --python 3.12)
