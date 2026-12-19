@@ -80,7 +80,14 @@ interface RpcReceipt {
   gasUsed: Hex
   effectiveGasPrice?: Hex
   payer?: Address
-  frameReceipts?: { status: Hex; gasUsed: Hex | Hex[]; executionGasUsed?: Hex; stateGasUsed?: Hex; logs: unknown[] }[]
+  frameReceipts?: {
+    status: Hex
+    outcome?: FrameResult
+    gasUsed: Hex | Hex[]
+    executionGasUsed?: Hex
+    stateGasUsed?: Hex
+    logs: unknown[]
+  }[]
   logs: unknown[]
 }
 interface RpcBlock {
@@ -90,8 +97,14 @@ interface RpcBlock {
   baseFeePerGas?: Hex
 }
 
+/** execution-apis #907. Older clients report only a status. */
+export type FrameResult = "succeeded" | "rolledBack" | "failed" | "skipped"
+const RESULTS: FrameResult[] = ["succeeded", "rolledBack", "failed", "skipped"]
+
 export interface FrameOutcome {
+  /** 1 when the frame took effect: `outcome` is "succeeded" when the node reports one. */
   status: 0 | 1
+  outcome?: FrameResult
   gasUsed: bigint
   executionGasUsed?: bigint
   stateGasUsed?: bigint
@@ -228,16 +241,11 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
     if (!block || block.hash !== rpcReceipt.blockHash) throw Error("The receipt's block is no longer canonical. Try again.")
     const gasUsed = BigInt(rpcReceipt.gasUsed)
     const price = rpcReceipt.effectiveGasPrice ? BigInt(rpcReceipt.effectiveGasPrice) : undefined
-    const frames = rpcReceipt.frameReceipts
-    live.receipt = {
-      // Frame receipts carry no transaction-level status (EIP-8141); the RPC's is unreliable, so judge by the frames.
-      status: frames?.length ? (frames.every((f) => bit(f.status) === 1) ? 1 : 0) : bit(rpcReceipt.status),
-      gasUsed,
-      effectiveGasPrice: price,
-      fee: price === undefined ? undefined : gasUsed * price,
-      payer: rpcReceipt.payer,
-      frames: (rpcReceipt.frameReceipts ?? []).map((f) => ({
-        status: bit(f.status),
+    const frames: FrameOutcome[] = (rpcReceipt.frameReceipts ?? []).map((f) => {
+      const outcome = RESULTS.includes(f.outcome as FrameResult) ? f.outcome : undefined
+      return {
+        status: outcome ? (outcome === "succeeded" ? 1 : 0) : bit(f.status),
+        outcome,
         gasUsed: Array.isArray(f.gasUsed) ? f.gasUsed.reduce((n, x) => n + BigInt(x), 0n) : BigInt(f.gasUsed),
         executionGasUsed: Array.isArray(f.gasUsed)
           ? BigInt(f.gasUsed[0])
@@ -246,7 +254,16 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
             : undefined,
         stateGasUsed: Array.isArray(f.gasUsed) ? BigInt(f.gasUsed[1]) : f.stateGasUsed ? BigInt(f.stateGasUsed) : undefined,
         logs: f.logs?.length ?? 0,
-      })),
+      }
+    })
+    live.receipt = {
+      // Frame receipts carry no transaction-level status (EIP-8141); the RPC's is unreliable, so judge by the frames.
+      status: frames.length ? (frames.every((f) => f.status === 1) ? 1 : 0) : bit(rpcReceipt.status),
+      gasUsed,
+      effectiveGasPrice: price,
+      fee: price === undefined ? undefined : gasUsed * price,
+      payer: rpcReceipt.payer,
+      frames,
       logs: rpcReceipt.logs?.length ?? 0,
       block: {
         number: Number(block.number),
@@ -313,6 +330,16 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
     }
   }
   for (const batch of tx.batches) {
+    if (batch.some((i) => frames[i]?.outcome === "rolledBack")) {
+      const failed = batch.filter((i) => frames[i]?.outcome === "failed")
+      out.push({
+        title: `Atomic batch rolled back: frames ${batch.join(", ")}`,
+        detail: `The node reports the batch rolled back${failed.length ? ` after frame ${failed.join(", ")} failed` : ""}, so none of its state changes persist.`,
+        source: "node",
+        tone: "bad",
+      })
+      continue
+    }
     const failed = batch.filter((i) => frames[i]?.status === 0)
     const succeeded = batch.filter((i) => frames[i]?.status === 1)
     if (failed.length && succeeded.length)

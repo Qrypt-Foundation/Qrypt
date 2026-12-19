@@ -10,7 +10,7 @@ import { Separator } from "@/components/ui/separator"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CopyButton, SOURCES, SourceBadge, gwei, num, wei } from "@/components/tx-inspector/provenance"
 import { addressLabel, REVISIONS, type Finding, type Inspected, type InspectedFrame, type Source } from "@/lib/inspect/decode"
-import type { Receipt } from "@/lib/inspect/lookup"
+import type { FrameResult, Receipt } from "@/lib/inspect/lookup"
 import { explorerTx } from "@/lib/site"
 
 export interface ResultProps {
@@ -264,6 +264,12 @@ function Findings({ findings }: { findings: Finding[] }) {
 }
 
 const DATA_PREVIEW_BYTES = 512
+const OUTCOME_LABEL: Record<FrameResult, string> = {
+  succeeded: "Succeeded",
+  rolledBack: "Rolled back",
+  failed: "Failed",
+  skipped: "Skipped",
+}
 
 function FrameRow({ f, outcome, batch, rolledBack }: { f: InspectedFrame; outcome?: Receipt["frames"][number]; batch?: number; rolledBack: boolean }) {
   const modeVariant = f.mode === 1 ? "default" : f.mode === 2 ? "secondary" : "outline"
@@ -283,7 +289,11 @@ function FrameRow({ f, outcome, batch, rolledBack }: { f: InspectedFrame; outcom
           <span className="font-mono text-xs text-muted-foreground">flags 0x{f.flags.toString(16)}</span>
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
             {outcome &&
-              (outcome.status === 1 ? (
+              (outcome.outcome ? (
+                <Badge variant={outcome.status === 1 ? "success" : outcome.outcome === "skipped" ? "outline" : "destructive"}>
+                  {OUTCOME_LABEL[outcome.outcome]}
+                </Badge>
+              ) : outcome.status === 1 ? (
                 <Badge variant="success">Status 1</Badge>
               ) : (
                 <Badge variant="destructive">Status 0</Badge>
@@ -383,7 +393,8 @@ function Frames({ tx, receipt }: { tx: Inspected; receipt?: Receipt }) {
   const rolledBack = new Set<number>()
   if (receipt)
     for (const b of tx.batches)
-      if (b.some((i) => receipt.frames[i]?.status === 0)) b.forEach((i) => receipt.frames[i]?.status === 1 && rolledBack.add(i))
+      if (!b.some((i) => receipt.frames[i]?.outcome) && b.some((i) => receipt.frames[i]?.status === 0))
+        b.forEach((i) => receipt.frames[i]?.status === 1 && rolledBack.add(i))
   return (
     <Card>
       <CardHeader>

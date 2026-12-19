@@ -8,7 +8,7 @@ export interface Vector {
   label: string
   description: string
   raw: Hex
-  expected: { txHash: Hex; sigHash?: Hex; witnessHash?: Hex }
+  expected: { txHash: Hex; sigHash40?: Hex; fullHash?: Hex }
   source: string
 }
 
@@ -19,8 +19,8 @@ export function checkVector(v: Vector, tx: Inspected): Finding {
   const got = (label: string) => tx.hashes.find((h) => h.label === label)?.value
   const pairs: [string, Hex | undefined, Hex | undefined][] = [
     ["Transaction hash", v.expected.txHash, got("Transaction hash")],
-    ["Signature hash", v.expected.sigHash, got("Signature hash")],
-    ["Witness hash", v.expected.witnessHash, got("Witness hash")],
+    ["Signature hash (40 bytes)", v.expected.sigHash40, got("Signature hash (40 bytes)")],
+    ["Full hash", v.expected.fullHash, got("Full hash")],
   ]
   const checked = pairs.filter(([, want]) => want)
   const bad = checked.filter(([, want, have]) => want?.toLowerCase() !== have?.toLowerCase())

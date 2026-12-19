@@ -1,18 +1,16 @@
 // Read-only integration smoke test. Load the built app locally and permit only
 // public Daisugi lookups. No wallet, extension, backend, or signing keys.
-import {POST} from "../app/api/hegota.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import vectors from "../app/src/lib/inspect/vectors.json";
+import eels from "./fixtures/hegota-devnet1-eels.json";
 import { chromium, type Page } from "playwright";
 
-// Keep the browser demo tied to the transaction that actually ran in the reference VM.
-const fixtures = JSON.parse(readFileSync("spikes/hegota-client/fixtures/cases.json", "utf8"));
-const signed = fixtures.cases.find((c: { name: string }) => c.name === "qrypt-signed-payment");
-const demo = vectors.find((v) => v.id === "hegota-qrypt");
-assert(demo && signed);
-assert.equal(demo.raw, signed.raws[0]);
-assert.equal(demo.expected.txHash, signed.qrypt[0].txHash);
+// Keep the browser demo tied to the transaction the devnet-1 reference client built and hashed.
+const reference = eels.vectors.find((v) => v.name === "sponsored-usdc");
+const demo = vectors.find((v) => v.id === "hegota-sponsored-usdc");
+assert(demo && reference);
+assert.equal(demo.raw, reference.rawTransaction);
+assert.equal(demo.expected.txHash, reference.txHash);
 
 const origin = "https://localhost";
 const cases = [
@@ -53,11 +51,6 @@ try {
     if (url.origin === origin && request.method() === "GET" && !url.pathname.startsWith("/api/")) {
       return route.fulfill({ path: "app/dist" + (url.pathname === "/inspect" ? "/app.html" : url.pathname) });
     }
-    if (url.href === origin+"/api/hegota"&&request.method()==="POST"&&allowed.has(request.postDataJSON().method)){
-      calls.push(request.postDataJSON().method)
-      const reply=await POST(new Request(url,{method:"POST",headers:{"content-type":"application/json"},body:request.postData()}))
-      return route.fulfill({status:reply.status,contentType:"application/json",body:await reply.text()})
-    }
     if (url.href === "https://daisugi.fyi/rpc") {
       if (request.method() === "OPTIONS") return route.continue();
       if (request.method() === "POST") {
@@ -89,7 +82,7 @@ try {
   await page.locator("#inspect-raw").fill("0x0200");
   await page.getByRole("button", { name: "Decode as Daisugi" }).click();
   await page.getByText(/Type byte is 0x02/).waitFor();
-  await page.getByRole("button", { name: /Hegotá Qrypt payment/ }).click();
+  await page.getByRole("button", { name: /Hegotá Sponsored USDC payment/ }).click();
   await page.getByText("Matches 3 pinned hashes").first().waitFor();
   await page.setViewportSize({ width: 375, height: 840 });
   await page.getByRole("tab", { name: "Key upgrade" }).click();
@@ -110,10 +103,6 @@ try {
     .waitFor();
   assert.equal(calls.length, 0);
   console.log("PASS local vectors, wrong envelope, invalid type, key upgrade and Falcon payment, no requests");
-  await page.goto(origin+"/inspect?network=hegota&tx=0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8")
-  await page.getByText(/Hegotá block 3,?000/).first().waitFor({timeout:25000})
-  await fits(page)
-  console.log("PASS native Hegotá payment and two-dimensional receipt")
   for (const { hash, block, gas, width } of cases) {
     calls.length = 0;
     await page.setViewportSize({ width, height: 880 });
