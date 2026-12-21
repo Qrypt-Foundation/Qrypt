@@ -30,4 +30,4 @@ What we'd like to ask:
 
 Happy to join whichever group fits.
 
-Site https://www.qrypt.money. Code https://github.com/yashj09/Qrypt. Our notes on the December calls are in https://github.com/yashj09/Qrypt/blob/main/docs/research/pq-roadmap-dec-2026.md
+Site https://www.qrypt.money. Code https://github.com/Qrypt-Foundation/Qrypt. Our notes on the December calls are in https://github.com/Qrypt-Foundation/Qrypt/blob/main/docs/research/pq-roadmap-dec-2026.md
