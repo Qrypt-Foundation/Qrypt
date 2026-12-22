@@ -1,6 +1,6 @@
-import { sha256, toBytes, type Address, type Hex } from "viem"
+import { sha256, toBytes, type Address } from "viem"
 
-/** Shared by the browser, /api/push and the push watcher: what is stored, where, and what the Falcon key signs. */
+/** Shared by the browser, /api/push and the push watcher: what is stored, and what the account key signs. */
 export interface PushRecord {
   v: 1
   account: Address
@@ -22,11 +22,6 @@ export function isPushEndpoint(endpoint: unknown): endpoint is string {
     return false
   }
 }
-
-const endpointId = (endpoint: string): Hex => sha256(toBytes(endpoint))
-
-export const PUSH_PREFIX = "push/"
-export const pushPath = (account: Address, endpoint: string) => `${PUSH_PREFIX}${account.toLowerCase()}/${endpointId(endpoint)}.json`
 
 export const pushMessage = (record: PushRecord, ts: number) =>
   `Qrypt push v1\n${record.account.toLowerCase()}\n${sha256(toBytes(JSON.stringify(record)))}\n${ts}`

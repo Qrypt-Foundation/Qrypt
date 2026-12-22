@@ -13,6 +13,19 @@ import { client } from "./_chain.js"
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
 
+/** Two leanSPHINCS signatures in hex and the record around them. */
+const MAX_BODY_CHARS = 40_000
+/** The request's JSON object, or null when it is not one or too large to be a record. */
+export async function signedBody<T>(request: Request): Promise<Partial<T> | null> {
+  try {
+    const text = await request.text()
+    const body: unknown = text.length > MAX_BODY_CHARS ? null : JSON.parse(text)
+    return typeof body === "object" ? body : null
+  } catch {
+    return null
+  }
+}
+
 const MAX_SKEW_MS = 5 * 60 * 1000
 
 export const freshTimestamp = (ts: unknown): ts is number => typeof ts === "number" && Math.abs(Date.now() - ts) <= MAX_SKEW_MS
@@ -30,7 +43,8 @@ const wellFormed = (auth: unknown): auth is AccountAuth => {
   return !!a && isHex(a.pk) && size(a.pk) === PK_LEN && isHex(a.signature) && size(a.signature) === SIG_LEN
 }
 
-export type AuthResult = { ok: true } | { ok: false; status: number; error: string }
+/** `deployed` is false for an account that has no code yet: its first key signed, which costs nobody anything. */
+export type AuthResult = { ok: true; deployed: boolean } | { ok: false; status: number; error: string }
 
 /** Reads the account's code (and `signer()`, for a v3 account) and decides. Reads fail closed with a 502. */
 export async function accountSigned(account: Address, message: string, auth: unknown): Promise<AuthResult> {
@@ -44,5 +58,5 @@ export async function accountSigned(account: Address, message: string, auth: unk
     return { ok: false, status: 502, error: "could not read the account from the chain" }
   }
   const decision = authorizeAccount({ account, code, signer, pk: auth.pk, message: authMessage40(message), signature: auth.signature })
-  return decision.ok ? { ok: true } : { ok: false, status: 401, error: decision.reason }
+  return decision.ok ? { ok: true, deployed: decision.kind === "v3" } : { ok: false, status: 401, error: decision.reason }
 }

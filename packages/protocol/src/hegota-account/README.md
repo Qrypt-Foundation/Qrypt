@@ -6,7 +6,7 @@ Experimental, and nobody has reviewed it. This folder holds Qrypt's account on H
 | --- | --- |
 | [`v3.ts`](v3.ts) | [Account v3](#account-v3): the runtime, with the raw 40-byte key in storage, rotation and ERC-1271 approved hashes |
 | [`tx-v3.ts`](tx-v3.ts) | [Transactions](#transactions): `buildV3`, the call helpers, rotation and the sweep |
-| [`sponsor.ts`](sponsor.ts) | [Sponsorship](#sponsorship): `checkSponsoredV3`, the policy the sponsor runs before it co-signs |
+| [`sponsor.ts`](sponsor.ts) | [Sponsorship](#sponsorship): `checkStationV3` and `checkSponsoredV3`, what the sponsor checks before it commits ETH |
 | [`server.ts`](server.ts) | [Authorization](#authorization-for-qrypts-apis): the recovery and push auth check |
 | [`index.ts`](index.ts) | Re-exports the above, plus `FRAME_ENTRY_POINT` and `CREATE2_DEPLOYER_RUNTIME` |
 
@@ -126,28 +126,35 @@ The calldata floor sets every frame transaction's cost. The deployment includes 
 
 ## Transactions
 
-`buildV3(params)` returns `{ tx, repay }`: the unsigned transaction, with zero proofs, and the test USDC it repays. Sign it with `signHegota(tx, signer)` once per leanSPHINCS key, in any order, then fill the sponsor's proof with `fillSecpProof(tx, sponsor, signature)`. The signing hash commits only to proof lengths, so no signature changes what another signed.
+`buildV3(params)` returns `{ tx, repay, topUp }`: the unsigned transaction, with zero proofs, the test USDC it repays, and the ETH the gas station must send first (0 unless `station`). Sign it with `signHegota(tx, signer)` once per leanSPHINCS key, in any order, then fill the sponsor's proof with `fillSecpProof(tx, sponsor, signature)`. The signing hash commits only to proof lengths, so no signature changes what another signed.
 
 | `payment.kind` | Frames | Who pays |
 | --- | --- | --- |
 | `sponsor` | `proof(lean)`, `proof(secp, sponsor)`, `only_verify` (flags 2), `pay` (VERIFY to the sponsor, flags 1), repay, calls | The sponsor EOA's default code, repaid in USDC |
-| `station` | `proof(lean)`, `self_verify` (flags 3), repay, calls | The account, in ETH that the gas station gave it, repaid in USDC |
+| `station` | `proof(lean)`, `self_verify` (flags 3), repay, calls | The account, in its own ETH and a top-up from the gas station for the part it lacks, repaid in USDC |
 | `self` | `proof(lean)`, `self_verify` (flags 3), calls | The account, in ETH |
 
 Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: onboarding deploys every account first. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
 
-`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × maxGas(tx)`. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
+`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × maxGas(tx)`.
+
+**The repay.** The repay is calldata, so it raises the maximum fee that it repays, and calldata is priced by its nonzero bytes, so repeating the sum may never settle. `buildV3` fixes the fee first, priced with the widest amount in place of the repay, then computes the repay exactly. The maximum fee is a few gas above `maxGas(tx)` for it, and never below.
+
+- `sponsor`: `repay = repayUsdc(maxFee)`.
+- `station`: `value` is the ETH the calls send to other addresses. `topUp = max(0, maxFee + value - balance)` and `repay = repayUsdc(topUp + topUpFeeWei)`, where `topUpFeeWei` is the flat cost of the sponsor's transfer. When `topUp` is 0 the account can pay for itself, so build with `self`. A `value` above `balance` throws: the station pays network fees, not payments.
+
+`repayUsdc` uses the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Unused gas is refunded to the account in ETH, not in USDC.
 
 | Export | What it does |
 | --- | --- |
-| `buildV3({chainId, account, publicKey, nonce, calls, atomic?, fees: {maxFeePerGas, priorityFeePerGas?}, payment, extraProofs?})` → `{tx, repay}` | The unsigned transaction. `publicKey` is the current 40-byte key, as `signer()` reports it. |
-| `PaymentV3` | `{kind: "self"}` or `{kind: "sponsor" \| "station", sponsor, usdc, usdcPerEth}` (`SponsorTerms`) |
+| `buildV3({chainId, account, publicKey, nonce, calls, atomic?, fees: {maxFeePerGas, priorityFeePerGas?}, payment, extraProofs?})` → `{tx, repay, topUp}` | The unsigned transaction. `publicKey` is the current 40-byte key, as `signer()` reports it. |
+| `PaymentV3` | `{kind: "self"}`, `{kind: "sponsor", sponsor, usdc, usdcPerEth}` (`SponsorTerms`), or `{kind: "station", ..., balance, topUpFeeWei}` (`StationTerms`) |
 | `CallV3` | `{to, value, data, execution?, state?}`. `to: null` is the account itself. Budgets default by shape. |
 | `paymentCall`, `erc20TransferCall`, `erc20ApproveCall`, `approveHashCall` | Calls with measured budgets |
 | `rotationCallsV3(newPk)` → `{calls, extraProofs}` | `rotate(0x81a3, newPk)` and the new key's proof. Spread both into `buildV3` and sign with both keys. |
 | `sweepCalls(to, {eth, tokens})` | Replace recovery phrase: every token, then the ETH. Build with `atomic: true`. |
-| `buildSweepV3(params, to, held)` → `{tx, repay, moved}` | The whole sweep: the repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. A token listed twice is merged. The account ends with none of the tokens; when it pays its own gas it keeps the unused part of the maximum fee in ETH. Throws if the assets cannot cover the fee or nothing would be left to move. |
-| `repayUsdc(maxFee, usdcPerEth)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `REPAY_GAS`, `repayFrameV3`, `MAX_VERIFY_GAS`, `STORAGE_SET_GAS`, `TIP_WEI` | Pricing and budgets |
+| `buildSweepV3(params, to, held)` → `{tx, repay, topUp, moved}` | The whole sweep. The repay comes out of the USDC. For `self` the maximum fee comes out of the ETH; for `station` all of the ETH moves and the top-up is the whole maximum fee. A token listed twice is merged. The account ends with none of the tokens; when it pays its own gas it keeps the unused part of the maximum fee in ETH. Throws if the assets cannot cover the fee or nothing would be left to move. |
+| `repayUsdc(wei, usdcPerEth)`, `stationTopUp(maxFee, value, balance)`, `valueOut(tx)`, `maxCostV3(tx)`, `prefixExecution(tx)`, `GAS_V3`, `REPAY_GAS`, `repayFrameV3`, `MAX_VERIFY_GAS`, `STORAGE_SET_GAS`, `TIP_WEI` | Pricing and budgets |
 
 ### Gas per shape
 
@@ -167,21 +174,32 @@ Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, s
 
 ## Sponsorship
 
-`checkSponsoredV3(tx, policy)` → `{account, repay, digest}` is the policy that `app/api/sponsor.ts` runs before it co-signs. `policy` is `SponsorTerms` plus `chainId`, `maxFeeWei`, `maxTipWei` and what the chain says about the sender: `code` (`eth_getCode`) and `signer` (the raw `signer()` return). It throws a reason fit for an API response unless all of these hold:
+The sponsor covers the network fee in one of two ways, `SPONSOR_MODE` in the API. `station` is the default. All six clients with a devnet-1 branch refuse the sponsor's `pay` frame, because the public mempool forwards only transactions whose sender approves its own payment (EIP-8141 at `19ca3abf`). `pay` stays for a network or a builder that takes it.
 
-- the chain, the fee caps and the tip cap match, there are no blobs, and the sender is not the sponsor,
-- the sender runs exactly `RUNTIME_V3` and `signer()` reports a leanSPHINCS key,
-- the frames are exactly `[lean proof by that key, at most one more lean proof, secp proof for the sponsor, only_verify, pay, repay, calls]`, each lean proof claims the 40-byte signing hash with the exact proof budget, and the secp proof claims the 32-byte hash,
-- `only_verify` (flags 2) targets the sender and `pay` (flags 1) the sponsor, both with no data, and the prefix is within `MAX_VERIFY_GAS`,
-- the repay is exactly `usdc.transfer(sponsor, amount)`, no flags, with `amount` at least `repayUsdc(maxFee)` and at least the budgets `buildV3` gives it (`REPAY_GAS`: 60,000 execution, 97,920 state). A starved repay would halt on its own while the calls after it still ran on the sponsor's ETH,
-- every later frame is a SENDER call with flags 0 or ATOMIC_BATCH, none touches the sponsor, and the last opens no batch,
-- every leanSPHINCS proof verifies (`verifyHegota`).
+Both policies are pure and throw a reason fit for an API response. Both take `SponsorTerms`, `chainId`, `maxFeeWei`, `maxTipWei` and what the chain says about the sender: `code` (`eth_getCode`) and `signer` (the raw `signer()` return). Both require:
 
-The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1. The API passes `maxFeeWei = SPONSOR_MAX_FEE_WEI` (0.0002 ETH, about four rotations at the wallet's price `TIP_WEI`) and `maxTipWei = SPONSOR_MAX_TIP_WEI`, and adds the nonce, the account's USDC, the sponsor's ETH and the daily limits (`app/api/_limits.ts`).
+- the right chain, fees and tip within the caps, no blobs, and a sender that is not the sponsor,
+- a sender that runs exactly `RUNTIME_V3`, with a leanSPHINCS key,
+- a first proof by that key and at most one more lean proof, each claiming the 40-byte signing hash with the exact proof budget, and all of them valid,
+- a prefix within `MAX_VERIFY_GAS`,
+- a repay that is exactly `usdc.transfer(sponsor, amount)`, no flags, right after the prefix, with at least the budgets `buildV3` gives it (`REPAY_GAS`). A starved repay would halt on its own while the calls after it still ran on the sponsor's ETH,
+- only SENDER calls after it, with flags 0 or ATOMIC_BATCH, none touching the sponsor, the last opening no batch.
 
-**Daily limits.** The API records each co-signature by (account, nonce) at its maximum fee before the signature leaves. Asking again at the same nonce, with another digest or a higher fee, counts once at the highest fee, because only one transaction per nonce can land and the sponsor signs only at the account's current nonce. So a co-signature that is never broadcast holds one maximum fee of the day's cap, and one account holds at most one at a time. The day's total stays under `SPONSOR_DAILY_CAP_WEI` (0.05 ETH) and one account's under `SPONSOR_ACCOUNT_DAILY_WEI` (10% of the cap). A request writes its record, lists again and keeps it only if the records ranked up to its own fit. What can still overshoot: a write that lands after a later request listed, and per account one held co-signature broadcast on a later day.
+**`checkStationV3(tx, policy)`** → `{account, repay, value, topUp}`. The prefix is `[lean proofs, self_verify]` (flags 3). `policy` adds `nonce`, `balance`, `usdcBalance` and `topUpFeeWei`. The transaction is complete and signed, so its proof authenticates the request. The nonce must be current, the account must hold the ETH it sends and the USDC it repays, and the repay must cover `topUp + topUpFeeWei`. It throws `StaleTransaction` when only a rebuilt transaction can work.
 
-**Gas station.** If the public pool refuses the `pay` frame, the wallet uses `payment.kind: "station"`. The station is off unless `STATION_ENABLED` is set; reth's devnet-1 pool admits the sponsor's `pay` frame, so the wallet should not need it. When on, `POST /api/station { account }` sends a v3 account a fixed top-up of test ETH (0.0002) when its pending balance is under 0.0001 and it holds at least the USDC worth of the top-up. One top-up per account in any 10 minutes, across UTC midnight too. The top-up is reserved before the send and released if the send fails, and counts against the same daily cap and account share as co-signatures. The account then pays its own gas and repays the sponsor in USDC.
+**`checkSponsoredV3(tx, policy)`** → `{account, repay, digest}`. The prefix is `[lean proofs, secp proof for the sponsor, only_verify, pay]`, and the repay must be at least `repayUsdc(maxFee)`. The digest is `sigHash(tx)`, the first 32 bytes of the SHAKE256 signing hash. The sponsor signs it raw with secp256k1.
+
+The API passes `SPONSOR_MAX_FEE_WEI` (0.0002 ETH, about four rotations at the wallet's price `TIP_WEI`) and `SPONSOR_MAX_TIP_WEI`. It also refuses a maximum fee more than one and a half times what the transaction can cost at the current base fee, so what the sponsor commits is what it can spend.
+
+**Gas station.** `POST /api/station { tx }` sends the account exactly the `topUp` it lacks and answers with the transfer's hash. Then it submits the account's transaction itself, best effort, once the top-up lands. The wallet submits the same bytes. Asking again while the top-up is on its way broadcasts the same transfer again, which can land only once, and a higher fee at the same nonce gets the difference.
+
+**Daily limits** (`app/api/_budget.ts`). The ledger is the chain. Spent today is the sponsor's balance when the UTC day began minus its balance now, plus transfers on their way. Each of its transactions counts as at least 0.00003 ETH, about one payment, so a refill during the day does not start the cap over. A document in the Blob store holds where the day began: one write a day. Shares per account and per network are counted in each function instance's memory.
+
+What these limits do not stop:
+
+- Two instances that race on one transaction can both send its top-up, on a node that shows no pending state. The extra, at most one maximum fee, stays in the account and lowers its next top-ups.
+- An account can race another transaction of its own to the same nonce and keep a top-up without repaying. The daily limits bound the loss.
+- The account's USDC can leave by an old allowance before the transaction lands. The repay then reverts and the calls still run. The loss is at most that maximum fee. Only a sponsor contract that collects in its own VERIFY frame could enforce the repay.
 
 ## Authorization for Qrypt's APIs
 

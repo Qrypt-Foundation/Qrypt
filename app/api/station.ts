@@ -1,95 +1,101 @@
-import { erc20Abi, isAddress, type Address, type Hex } from "viem"
-import { privateKeyToAccount } from "viem/accounts"
-import { repayUsdc } from "../../packages/protocol/src/hegota-account/tx-v3.js"
-import { RUNTIME_V3 } from "../../packages/protocol/src/hegota-account/v3.js"
-import { json } from "./_account-auth.js"
-import { chain, client, eoaFees, nonceRace, walletFor } from "./_chain.js"
-import { limited, reserveTopUp, SPONSOR_CAP_MESSAGE, SPONSOR_SHARE_MESSAGE, stationTerms, toppedUpRecently } from "./_limits.js"
+import { waitUntil } from "@vercel/functions"
+import type { Address, Hex } from "viem"
+import { txHash, type HegotaTx } from "../../packages/protocol/src/hegota.js"
+import { checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
+import { bookTopUp, unbook, waitingFor, type Funding } from "./_budget.js"
+import { broadcast, chain, client, eoaPrice, lostOf, nonceTaken, refused, signNext, spendNonce } from "./_chain.js"
+import { clientIp } from "./_limits.js"
+import { answer, chainState, checkPrice, checked, outOfEth, overLimit, policyOf, sponsorKey, TOP_UP_GAS, transactionIn } from "./_sponsor.js"
+import { serially } from "./_store.js"
 
-/** Gas for the top-up itself, a plain transfer to an account with code. */
-const TOP_UP_GAS = 60_000n
+export const config = { maxDuration: 60 }
 
-/** One top-up at a time per instance: they share the sponsor's nonce. Across instances, `send` retries a taken nonce. */
-let queue: Promise<unknown> = Promise.resolve()
-const serially = <T>(job: () => Promise<T>): Promise<T> => {
-  const run = queue.then(job, job)
-  queue = run.catch(() => undefined)
-  return run
-}
+type Ask = Pick<Parameters<typeof bookTopUp>[0], "account" | "nonce" | "maxFee" | "value" | "balance" | "ip">
 
-type TopUp = { sent: true; hash: Hex; amount: bigint } | { sent: false; reason: string } | { limit: "sponsor-cap" | "sponsor-account-limit" }
-
-async function send(key: Hex, to: Address, value: bigint): Promise<Hex> {
-  const wallet = walletFor(key)
+/** Sends the account what it lacks. Each transfer is signed and booked before it goes out, so no answer is lost with it. */
+async function send(key: Hex, ask: Ask): Promise<Exclude<Funding, { kind: "limit" }>> {
+  const sign = async (wei: bigint) => {
+    const [{ gasWei, ...t }] = await signNext(key, [{ to: ask.account, value: wei, gas: TOP_UP_GAS }])
+    return { ...t, wei, cost: wei + gasWei }
+  }
   for (let attempt = 0; ; attempt++) {
-    const [fees, nonce] = await Promise.all([eoaFees(), client.getTransactionCount({ address: wallet.account.address, blockTag: "pending" })])
+    const booked = await bookTopUp({ ...ask, lost: (topUps) => lostOf(chain.sponsor, topUps), sign })
+    if (booked.kind === "limit") throw overLimit(booked.code)
+    if (booked.kind === "sent") {
+      // Still on its way. The node may have dropped it, and refuses it if it landed.
+      await Promise.all(waitingFor(ask.account).map((t) => broadcast(t.raw).catch(() => undefined)))
+      return booked
+    }
     try {
-      return await wallet.sendTransaction({ to, value, gas: TOP_UP_GAS, nonce, ...fees })
+      await broadcast(booked.topUp.raw)
+      spendNonce(key, booked.topUp.nonce)
+      return booked
     } catch (err) {
-      if (attempt < 2 && nonceRace(err)) continue
-      throw err
+      if (refused(err)) unbook(ask.account, booked.topUp, ask.ip)
+      if (attempt >= 2 || !nonceTaken(err)) throw err
+      spendNonce(key, booked.topUp.nonce)
     }
   }
 }
 
-async function topUp(key: Hex, account: Address): Promise<TopUp> {
-  const { topUpWei, belowWei } = stationTerms()
-  const [code, eth, usdc] = await Promise.all([
-    client.getCode({ address: account }),
-    // Pending, so a top-up still in the pool already counts.
-    client.getBalance({ address: account, blockTag: "pending" }),
-    client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] }),
-  ])
-  if ((code ?? "0x").toLowerCase() !== RUNTIME_V3.toLowerCase()) return { sent: false, reason: "not a Qrypt v3 account" }
-  if (eth >= belowWei) return { sent: false, reason: "the account already holds enough test ETH for its gas" }
-  if (usdc < repayUsdc(topUpWei, chain.usdcPerEth)) return { sent: false, reason: "the account holds too little test USDC to repay a top-up" }
-  if (await toppedUpRecently(account)) return { sent: false, reason: "already topped up a moment ago" }
-  // The sponsor's exposure is the top-up plus the most its own transfer can cost.
-  const exposure = topUpWei + TOP_UP_GAS * (await eoaFees()).maxFeePerGas
-  // Reserved before it goes out, like a co-signature, and released if the send fails so a retry is not blocked.
-  const reserved = await reserveTopUp(account, exposure)
-  if (!reserved.ok) return reserved.code === "station-recent" ? { sent: false, reason: "already topped up a moment ago" } : { limit: reserved.code }
-  try {
-    return { sent: true, hash: await send(key, account, topUpWei), amount: topUpWei }
-  } catch (err) {
-    await reserved.release().catch(() => undefined)
-    throw err
+/** Leaves `maxDuration` some room. */
+const SUBMIT_MS = 50_000
+
+/**
+ * Submits the account's transaction once its top-up has landed, so that keeping the ETH takes a race and not just silence.
+ * The wallet submits the same bytes, and whichever comes second is already known. The public RPC spreads calls over many
+ * nodes, and one that has not seen the top-up refuses the transaction, so this repeats until one takes it or the nonce moves.
+ */
+async function submit(tx: HegotaTx, raw: Hex, account: Address, need: bigint, until: number): Promise<void> {
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 2_000))
+    try {
+      const [nonce, balance] = await Promise.all([client.getTransactionCount({ address: account, blockTag: "latest" }), client.getBalance({ address: account, blockTag: "latest" })])
+      if (BigInt(nonce) > tx.nonce) return
+      if (balance < need) continue
+      await broadcast(raw)
+      return
+    } catch {
+      // Refused by a node behind the others, or no answer.
+    }
   }
 }
 
 /**
- * The gas station, for when the public mempool refuses the sponsor's `pay` frame (decision 11 of the devnet-1 plan). Off
- * unless STATION_ENABLED is "1" or "true"; off, every request gets 503 `{ error, code: "station-off" }`.
- * POST { account } -> { account, sent: true, hash, amount } | { account, sent: false, reason }.
- * The sponsor sends a v3 account a fixed amount of test ETH (a plain EIP-1559 transfer) if the account holds less than
- * `belowWei` (pending balance) and at least the test USDC worth of the top-up at the fixed rate. The account then self-pays
- * with `buildV3({ payment: { kind: "station", ... } })`, whose first call repays the sponsor in USDC. At most one top-up per
- * account in any STATION_WINDOW_MS, so repeating the request is harmless; a send that fails is not counted. Top-ups count
- * against the sponsor's daily cap and the account's share; past them the answer is 503 `{ error, code: "sponsor-cap" }`
- * or 429 `{ error, code: "sponsor-account-limit" }`. The hash is returned before the transfer lands.
+ * The gas station: sends an account the test ETH it lacks for a transaction it has already signed, when SPONSOR_MODE is
+ * `station` (the default). Otherwise 503 `{ error, code: "sponsor-off" }`.
+ *
+ * POST { tx: 0x06… } -> { account, hash, topUp: { sent: true, hash, amount } | { sent: false } }. `tx` is `encodeHegota` of a
+ * signed `buildV3` transaction with the `station` payment, ready to submit, and `hash` is its hash. The leanSPHINCS proof in
+ * it is the authentication: `checkStationV3` requires the account's current key and nonce, the exact station shape, and a
+ * repay that covers what the account lacks at its balance now. The amount sent is exactly that, in wei as a decimal string.
+ * Asking again sends nothing more, or the difference when the fee rose.
+ *
+ * Posting is submitting. The answer comes before the transfer lands, and then this submits the transaction itself, best
+ * effort. The wallet still waits for the balance and sends the same bytes. A transaction that was refused here is never sent.
+ *
+ * Refusals: 409 `stale` (rebuild), 503 `sponsor-cap` and `sponsor-off`, 429 `sponsor-account-limit` and `station-ip-limit`,
+ * and `{ error }` alone for a transaction the station never funds.
+ *
+ * An account can still race another transaction of its own to the same nonce and keep the ETH without repaying. The day's
+ * limits bound that (`_budget.ts`).
  */
-export async function POST(request: Request): Promise<Response> {
-  if (!stationTerms().enabled) return limited("The gas station is off.", "station-off", 503)
-  const key = process.env.SPONSOR_KEY as Hex | undefined
-  if (!key) return json({ error: "the gas station is not configured (SPONSOR_KEY)" }, 500)
-  if (privateKeyToAccount(key).address.toLowerCase() !== chain.sponsor.toLowerCase()) return json({ error: "the sponsor key does not match the deployment" }, 500)
-  let account: unknown
-  try {
-    account = ((await request.json()) as { account?: unknown }).account
-  } catch {
-    return json({ error: "expected a JSON body" }, 400)
-  }
-  if (typeof account !== "string" || !isAddress(account, { strict: false })) return json({ error: "account must be an address" }, 400)
-  const lower = account.toLowerCase() as Address
-  try {
-    const result = await serially(() => topUp(key, lower))
-    if ("limit" in result) {
-      return result.limit === "sponsor-cap" ? limited(SPONSOR_CAP_MESSAGE, "sponsor-cap", 503) : limited(SPONSOR_SHARE_MESSAGE, "sponsor-account-limit", 429)
-    }
-    return result.sent
-      ? json({ account: lower, sent: true, hash: result.hash, amount: result.amount.toString() })
-      : json({ account: lower, sent: false, reason: result.reason })
-  } catch (err) {
-    return json({ error: `the top-up failed: ${(err as Error).message.split("\n")[0]}` }, 502)
-  }
+export function POST(request: Request): Promise<Response> {
+  const until = Date.now() + SUBMIT_MS
+  return answer(async () => {
+    const key = sponsorKey(request, "station")
+    const { tx, raw } = await transactionIn(request)
+    const state = await chainState(tx.sender)
+    const { account, value, topUp } = checked(() =>
+      checkStationV3(tx, { ...policyOf(state), balance: state.balance, nonce: state.nonce, usdcBalance: state.usdcBalance }),
+    )
+    const done = { account, hash: txHash(tx) }
+    if (!topUp) return { ...done, topUp: { sent: false } }
+    checkPrice(tx, state.baseFee)
+    if (state.sponsorEth < topUp + TOP_UP_GAS * eoaPrice(state.baseFee)) throw outOfEth()
+    const balance = state.balance > state.pendingBalance ? state.balance : state.pendingBalance
+    const funding = await serially("sponsor", () => send(key, { account, nonce: tx.nonce, maxFee: tx.maxFee, value, balance, ip: clientIp(request) }))
+    waitUntil(submit(tx, raw, account, tx.maxFee + value, until))
+    return { ...done, topUp: funding.kind === "send" ? { sent: true, hash: funding.topUp.hash, amount: funding.topUp.wei.toString() } : { sent: false } }
+  })
 }

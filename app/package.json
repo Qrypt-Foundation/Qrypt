@@ -23,6 +23,7 @@
     "@scure/bip39": "^1.6.0",
     "@tailwindcss/vite": "^4",
     "@vercel/blob": "^2.8.2",
+    "@vercel/functions": "^4.0.6",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.69.0",

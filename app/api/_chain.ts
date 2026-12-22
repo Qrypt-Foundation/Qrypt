@@ -1,4 +1,4 @@
-import { createPublicClient, createWalletClient, defineChain, http, type Address, type Hex } from "viem"
+import { BaseError, RpcRequestError, createPublicClient, defineChain, erc20Abi, http, keccak256, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { deployment } from "../../packages/protocol/src/deployment.js"
 import { TIP_WEI } from "../../packages/protocol/src/hegota-account/tx-v3.js"
@@ -19,24 +19,88 @@ export const chain = {
   tokens: deployment.tokens as { address: Address; name: string; symbol: string; decimals: number }[],
 }
 
-/** Read-only RPC client for the routes. */
-export const client = createPublicClient({ transport: http(chain.rpc) })
+/** Short timeouts: a node that does not answer must not hold a function open. */
+const transport = http(chain.rpc, { timeout: 8_000, retryCount: 1 })
 
-const devnet = defineChain({
-  id: Number(chain.chainId),
-  name: networkLabel,
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: [chain.rpc] } },
+/** The API's only RPC client. */
+export const client = createPublicClient({
+  transport,
+  chain: defineChain({
+    id: Number(chain.chainId),
+    name: networkLabel,
+    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+    rpcUrls: { default: { http: [chain.rpc] } },
+  }),
 })
 
-/** A wallet client for one of the API's EOAs (sponsor, onboarding). */
-export const walletFor = (key: Hex) => createWalletClient({ account: privateKeyToAccount(key), chain: devnet, transport: http(chain.rpc) })
+/** Whether `account` has code yet. */
+export const hasCode = async (account: Address) => ((await client.getCode({ address: account })) ?? "0x") !== "0x"
+export const usdcOf = (account: Address) => client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] })
 
-/** EIP-1559 fees for the API's own transactions: twice the base fee plus `TIP_WEI`. */
-export async function eoaFees() {
-  const block = await client.getBlock()
-  return { maxFeePerGas: (block.baseFeePerGas ?? 0n) * 2n + TIP_WEI, maxPriorityFeePerGas: TIP_WEI, type: "eip1559" as const }
+export interface Call {
+  to: Address
+  value?: bigint
+  data?: Hex
+  gas: bigint
+}
+/** The most the EOA pays per gas: twice the base fee plus the tip. */
+export const eoaPrice = (baseFee: bigint) => 2n * baseFee + TIP_WEI
+
+export interface Signed {
+  raw: Hex
+  hash: Hex
+  nonce: number
+  /** The most its gas can cost, in wei. */
+  gasWei: bigint
 }
 
-/** A nonce another instance took first: read the pending nonce again and resend. */
-export const nonceRace = (err: unknown) => /nonce|already known|underpriced/i.test((err as Error).message)
+/**
+ * The nonce after the last one this instance used per EOA, and when. The public RPC spreads calls over many nodes and caches
+ * reads for seconds, so right after a send the pending count can still miss it. After a minute the node is right again.
+ */
+const used = new Map<Address, { next: number; at: number }>()
+const NONCE_MS = 60_000
+export const spendNonce = (key: Hex, nonce: number) => void used.set(privateKeyToAccount(key).address, { next: nonce + 1, at: Date.now() })
+
+/**
+ * Signs `calls` as the EOA's next EIP-1559 transactions, without sending them, so their hashes can be recorded first.
+ */
+export async function signNext(key: Hex, calls: Call[]): Promise<Signed[]> {
+  const account = privateKeyToAccount(key)
+  const [block, pending] = await Promise.all([client.getBlock(), client.getTransactionCount({ address: account.address, blockTag: "pending" })])
+  const mine = used.get(account.address)
+  const nonce = mine && Date.now() - mine.at < NONCE_MS ? Math.max(pending, mine.next) : pending
+  const maxFeePerGas = eoaPrice(block.baseFeePerGas ?? 0n)
+  return Promise.all(
+    calls.map(async (call, i) => {
+      const raw = await account.signTransaction({ ...call, type: "eip1559", chainId: Number(chain.chainId), nonce: nonce + i, maxFeePerGas, maxPriorityFeePerGas: TIP_WEI })
+      return { raw, hash: keccak256(raw), nonce: nonce + i, gasWei: call.gas * maxFeePerGas }
+    }),
+  )
+}
+
+/** Broadcasts a signed transaction. A node that has it already is a success. */
+export async function broadcast(raw: Hex): Promise<void> {
+  try {
+    await client.request({ method: "eth_sendRawTransaction", params: [raw] }, { retryCount: 0 })
+  } catch (err) {
+    if (!/already known|already imported/i.test((err as Error).message)) throw err
+  }
+}
+
+/** The node answered and said no, so the transaction is not out. After a timeout or a broken connection it may be. */
+export const refused = (err: unknown) => err instanceof BaseError && Boolean(err.walk((e) => e instanceof RpcRequestError))
+/** An error in one line, in the node's words when it has any. */
+export const reason = (err: unknown) => ((err instanceof BaseError && err.details) || (err as Error).message).split("\n")[0]
+/** The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. */
+export const nonceTaken = (err: unknown) => refused(err) && /nonce|underpriced/i.test((err as Error).message)
+
+/** Those of the EOA's `sent` transactions that can never land: their nonce is used, by something else. */
+export async function lostOf<T extends { hash: Hex; nonce: number }>(from: Address, sent: T[]): Promise<T[]> {
+  const next = await client.getTransactionCount({ address: from, blockTag: "latest" })
+  const used = sent.filter((t) => t.nonce < next)
+  const landed = await Promise.all(used.map((t) => hasReceipt(t.hash)))
+  return used.filter((_, i) => !landed[i])
+}
+export const hasReceipt = (hash: Hex): Promise<boolean> =>
+  client.request({ method: "eth_getTransactionReceipt", params: [hash] }).then((r) => r !== null)
