@@ -159,7 +159,7 @@ What to know about it:
 
 - **It reaches one deployment back.** "Hobby users can roll back to the immediately previous deployment." If a second production deployment went out after the switch, the old network's site is out of reach.
 - **It works only while the old network is up**, and while the sponsor and onboard keys still hold test ETH there. Do not empty them at the switch.
-- **Users keep their wallets.** The two versions store their vaults under different names and never delete each other's, so the old site opens the old wallet again. `pnpm test:wallet:offline` checks the new version's half of that.
+- **Users keep their wallets.** The two versions store their vaults under different names and never delete each other's, so the old site opens the old wallet again. Checked on 23 December 2026 with both builds on one origin: a wallet made with the devnet-0 site (`28c689a`) still unlocked there after a visit to the devnet-1 one.
 - **Restart the push watcher** from the old checkout. Its cursor names its chain.
 - Installed extensions do not roll back. A new extension cannot use the old API, so tell its users.
 
@@ -170,7 +170,7 @@ What to know about it:
 3. Promote it: `npx vercel promote <its URL>`. This also turns domain assignment back on.
 4. Check that `npx vercel inspect www.qrypt.money` shows it, and that the project no longer says it is rolled back.
 
-We have not rehearsed the rollback on the live project, because that would replace the production site.
+We have not rehearsed the Vercel side on the live project, because that would replace the production site.
 
 ## Check the chain is alive
 
