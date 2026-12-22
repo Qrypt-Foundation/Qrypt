@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
 import { chainIdHex, network, networkLabel } from "../packages/protocol/src/networks"
+import { profile } from "./src/lib/hegota/profile"
 
 /**
  * Builds the extension's pages (popup, fullscreen dashboard, onboarding, dapp approval) from the same `src` as the
@@ -20,6 +21,7 @@ function networkTokens(): Plugin {
     __QRYPT_CHAIN_ID_HEX__: chainIdHex,
     __QRYPT_CHAIN_ID__: String(network.chainId),
     __QRYPT_NETWORK_LABEL__: networkLabel,
+    __QRYPT_PROFILE__: profile,
   }
   return {
     name: "qrypt-extension-network",
