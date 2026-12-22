@@ -9,7 +9,7 @@ import {
   type FrameTx,
 } from "@qpay/frametx"
 import { decodeFunctionData, getAddress, isAddressEqual, keccak256, parseAbi, size, slice, type Address, type Hex } from "viem"
-import { decodeHegota, hegotaHashes, TX_HASH_IS_SIG_HASH } from "../../../../packages/protocol/src/hegota"
+import { decodeHegota, hegotaHashes, maxGas } from "../../../../packages/protocol/src/hegota"
 import { daisugi, hegotaFixture } from "../../../../packages/protocol/src/profiles"
 import deployment from "../../../../deployments/701563864.json"
 
@@ -24,7 +24,7 @@ export const REVISIONS: Record<Revision, { label: string; envelope: string; summ
   hegota: {
     label: "Hegotá",
     envelope: hegotaFixture.envelope,
-    summary: "7 outer fields with proofs in leading PROOF frames. EIP-8141 d2bd6d42 with 160-bit leanSPHINCS. Devnet-1.",
+    summary: "7 outer fields with proofs in leading PROOF frames. EIP-8141 19ca3abf with 160-bit leanSPHINCS. Devnet-1.",
   },
 }
 
@@ -113,8 +113,10 @@ export interface Inspected {
   maxFee: bigint
   priorityFee: bigint
   declaredGas: bigint
-  /** Qrypt's builder bound for Daisugi intrinsic gas. Not defined for Hegotá here. */
+  /** Qrypt's builder bound for Daisugi intrinsic gas. */
   intrinsicBound?: bigint
+  /** EIP-8141's `max_gas`. Hegotá only: its rules fix the value, where Daisugi has a bound. */
+  gasLimit?: bigint
   hashes: HashRow[]
   /** Frame indexes grouped by EIP-8141 atomic batch. */
   batches: number[][]
@@ -138,7 +140,8 @@ const KNOWN: Record<string, { label: string; decimals?: number; symbol?: string 
   [lower(deployment.uniswap.permit2)]: { label: "Permit2" },
   [lower(deployment.uniswap.universalRouter)]: { label: "Uniswap Universal Router" },
   [lower(deployment.verifier)]: { label: "Falcon-512 verifier" },
-  "0x00000000000000000000000000000000000081a3": { label: "leanSPHINCS verifier (Hegotá fixture)" },
+  "0x00000000000000000000000000000000000081a1": { label: "secp256k1 verifier" },
+  "0x00000000000000000000000000000000000081a3": { label: "leanSPHINCS verifier" },
 }
 for (const t of deployment.tokens) KNOWN[lower(t.address)] = { label: t.symbol, decimals: t.decimals, symbol: t.symbol }
 
@@ -266,9 +269,10 @@ function staticFindings(tx: Omit<Inspected, "findings">, dangling: boolean): Fin
   const out: Finding[] = []
   const verify = tx.frames.filter((f) => f.mode === 1)
   const payer = tx.payerFrame === undefined ? undefined : tx.frames[tx.payerFrame]
+  const sponsored = payer && !isAddressEqual(payer.resolvedTarget, tx.sender)
   if (payer)
     out.push({
-      title: isAddressEqual(payer.resolvedTarget, tx.sender) ? "Sender expected to pay" : "Sponsored: another account expected to pay",
+      title: sponsored ? "Sponsored: another account expected to pay" : "Sender expected to pay",
       detail: `Frame ${payer.index} is the first VERIFY frame that approves payment, so its target ${payer.resolvedTarget}${addressLabel(payer.resolvedTarget) ? ` (${addressLabel(payer.resolvedTarget)})` : ""} becomes the payer if it succeeds.`,
       source: "inferred",
       tone: "neutral",
@@ -277,6 +281,13 @@ function staticFindings(tx: Omit<Inspected, "findings">, dangling: boolean): Fin
     out.push({
       title: "No VERIFY frame approves payment",
       detail: "Without a payment approval no account pays for this transaction, so a node should refuse it.",
+      source: "inferred",
+      tone: "warn",
+    })
+  if (sponsored && tx.revision === "hegota")
+    out.push({
+      title: "Not for the public mempool",
+      detail: "Nodes pass on only frame transactions whose sender approves execution and payment in one frame. A block can still include this one, if a node takes it privately.",
       source: "inferred",
       tone: "warn",
     })
@@ -297,9 +308,9 @@ function staticFindings(tx: Omit<Inspected, "findings">, dangling: boolean): Fin
   if (dangling)
     out.push({
       title: "Last frame sets ATOMIC_BATCH",
-      detail: "The flag joins a frame with the next one, but no frame follows. Clients may reject this.",
+      detail: "The flag joins a frame with the next one, but no frame follows, so EIP-8141 makes the transaction invalid.",
       source: "inferred",
-      tone: "warn",
+      tone: "bad",
     })
   for (const f of tx.frames.filter((f) => f.unknownFlags))
     out.push({
@@ -417,10 +428,11 @@ export function decodeHegotaTx(raw: Hex): Inspected {
     maxFee: tx.maxFee,
     priorityFee: tx.priorityFee,
     declaredGas: tx.frames.reduce((n, f) => n + f.execution + f.state, 0n),
+    gasLimit: maxGas(tx),
     hashes: [
-      { label: "Transaction hash", value: h.txHash, source: "derived", note: TX_HASH_IS_SIG_HASH ? "The signature hash, as JSON-RPC reports it" : "keccak256 of the raw bytes" },
-      { label: "Signature hash (40 bytes)", value: h.sigHash40, source: "derived", note: "shake256(0x06 || rlp(tx), 40), each proof elided to its claim and length. Secp256k1 signs the first 32 bytes" },
-      { label: "Full hash", value: h.fullHash, source: "derived", note: "keccak256 of the raw bytes, proofs included. Peers use it" },
+      { label: "Transaction hash", value: h.txHash, source: "derived", note: "The first 32 bytes of the signature hash. Proofs of the same length share it. JSON-RPC uses it" },
+      { label: "Signature hash (40 bytes)", value: h.sigHash40, source: "derived", note: "shake256(0x06 || rlp(tx), 40), with each proof replaced by its length in 4 bytes and flag 0x40 set on its frame. secp256k1 signs the first 32 bytes" },
+      { label: "Payload hash", value: h.fullHash, source: "derived", note: "keccak256 of the raw bytes, proofs included. Peers use it, JSON-RPC does not" },
     ],
   })
   for (const f of inspected.frames.filter((f) => f.proof)) {

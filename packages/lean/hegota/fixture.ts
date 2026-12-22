@@ -6,7 +6,7 @@
  */
 import { writeFileSync } from "node:fs";
 import { bytesToHex, concat, hexToBytes, keccak256, sha256, stringToHex, toHex, type Hex } from "viem";
-import mixed from "./fixtures/eip-8141-mixed-signatures-4cebdca7c.json" with { type: "json" };
+import mixed from "../../../scripts/fixtures/eip-8141-19ca3abf/mixed-signatures.json" with { type: "json" };
 import { LeanSphincs, MSG_LEN, PK_LEN, signDigest } from "./protocol.ts";
 
 export const FIXTURE_LABEL = "qrypt/hegota/leansphincs/public-test-fixture/v1";
@@ -24,7 +24,7 @@ export function buildFixture() {
       description: "Public test key, standard profile. Signs the 40-byte signing hash of EIP-8141's mixed-signature vector.",
       provenance: {
         leanSphincs: "27c690a43fef4df2077002ab50bbbd0fd5c79f49",
-        eips: "ethereum/EIPs#12932 4cebdca7c381465dfe83f761be46786e8c63489c, assets/eip-8141/mixed-signatures.json#wideSigHash",
+        eips: "ethereum/EIPs 19ca3abf6cd6c1ded15cc53ac2dfc9f414987ab0, assets/eip-8141/mixed-signatures.json#wideSigHash",
         profile: "standard (b = 10)",
       },
       seedLabel: FIXTURE_LABEL,

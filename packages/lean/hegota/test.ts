@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { bytesToHex, concat, fromRlp, hexToBytes, sha256, size, slice, type Hex } from "viem";
-import mixed from "./fixtures/eip-8141-mixed-signatures-4cebdca7c.json" with { type: "json" };
+import mixed from "../../../scripts/fixtures/eip-8141-19ca3abf/mixed-signatures.json" with { type: "json" };
 import { buildFixture, FIXTURE_PATH } from "./fixture.ts";
 import {
   AUTOMATED_SIGNING_LIMIT,
@@ -52,7 +52,7 @@ test("local vectors are the lean-sphincs 27c690a43 evm/test/LeanSphincs.t.sol ca
   );
 });
 
-test("sizes and signing limits match Spec.lean and EIP-8141 (#12932)", () => {
+test("sizes and signing limits match Spec.lean and EIP-8141 at 19ca3abf", () => {
   assert.deepEqual([PK_LEN, MSG_LEN, SIG_LEN, VERIFIER_INPUT_LEN], [40, 40, 6772, 6854]);
   assert.deepEqual([STANDARD_SIGNING_LIMIT, AUTOMATED_SIGNING_LIMIT], [130_687, 33_981_680]);
   assert.deepEqual([PROFILES.standard.b, PROFILES.automated.b], [10, 20]);

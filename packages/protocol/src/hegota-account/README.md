@@ -16,7 +16,7 @@ The module is browser-safe. It imports only `viem`, the codec and [`packages/lea
 
 ## Account v3
 
-Experimental, and nobody has reviewed it. [`v3.ts`](v3.ts) holds the runtime, its initcode and address, and the calldata builders. It targets EIP-8141 master `d2bd6d42` plus EIPs #12932, the 160-bit leanSPHINCS that devnet-1 runs. The reference client runs 20 v3 cases, valid and invalid, in [`account-v3-report.json`](../../../../spikes/hegota-client/evidence/account-v3-report.json). See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#devnet-1-account-v3).
+Experimental, and nobody has reviewed it. [`v3.ts`](v3.ts) holds the runtime, its initcode and address, and the calldata builders. It targets EIP-8141 at `19ca3abf`, the version devnet-1 runs. The reference client runs 20 v3 cases, valid and invalid, in [`account-v3-report.json`](../../../../spikes/hegota-client/evidence/account-v3-report.json). See [spikes/hegota-client](../../../../spikes/hegota-client/README.md#devnet-1-account-v3).
 
 v2 is invalid on master. Its VERIFY calls `TXPARAM(0x08)`, which master removed, and an undefined `TXPARAM` halts. Its `HASCLAIM` takes the claim on the stack. On master, code writes the claim `k ‖ m ‖ key ‖ msg` to memory and calls `HASCLAIM(verifier, offset, length)`. A `msg` of exactly 40 zero bytes stands for the 40-byte signing hash. The claim key is the raw public key, not its hash.
 
@@ -104,7 +104,7 @@ How each path is authorized:
 
 ### Account gas
 
-The figures come from the reference client, on the patched harness described in [the spike](../../../../spikes/hegota-client/README.md#devnet-1-account-v3). The harness does not apply #12973 (the 48 gas per byte proof floor). The fee per gas is 8 and the chain ID is 1337.
+The figures come from the reference client, execution-specs `tests-hegota-devnet@v1.0.0`, run as [the spike](../../../../spikes/hegota-client/README.md#devnet-1-account-v3) describes. The fee per gas is 8 and the chain ID is 1337.
 
 | Frame | Execution gas used | State gas used |
 |---|---:|---:|
@@ -116,10 +116,10 @@ The figures come from the reference client, on the patched harness described in 
 
 | Transaction | Gas used | `maxGas` |
 |---|---:|---:|
-| Payment, self-paid | 452,712 | 452,712 |
-| Payment, a separate payer VERIFY approves payment | 454,696 | 454,696 |
-| Rotation (two lean proofs) | 902,824 | 902,824 |
-| `approveHash` | 551,720 | 551,720 |
+| Payment, self-paid | 347,360 | 347,360 |
+| Payment, a separate payer VERIFY approves payment | 349,344 | 349,344 |
+| Rotation (two lean proofs) | 689,120 | 689,120 |
+| `approveHash` | 446,368 | 446,368 |
 | Deployment, EIP-1559 to the deployer | 762,098 | |
 
 The calldata floor sets every frame transaction's cost. The deployment includes 703,800 state gas: 332 × 1,530 for the code deposit plus 2 × 97,920 for the two slots. PROOF + VERIFY uses 28,041 gas for a payment and 51,641 for a rotation. With a 10,000 VERIFY budget, the declared prefix that `MAX_VERIFY_GAS` (100,000) caps is 33,600 for a payment and 57,200 for a rotation.
@@ -136,7 +136,7 @@ The calldata floor sets every frame transaction's cost. The deployment includes 
 
 Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: onboarding deploys every account first. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
 
-`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × feeGas(tx)`. Two switches in [`../hegota.ts`](../hegota.ts) track EIPs #12973: `SIGNATURE_FLOOR_GAS_PER_BYTE` (48) is the spec reading behind `maxGas`, set it to 64 if #12973 is dropped; `PROOF_FLOOR_12973_LIVE` (false) says whether the network charges it, set it true once devnet-1 does, and `feeGas` drops to `maxGas`. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
+`buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × maxGas(tx)`. The repay is the whole `maxFee` at the fixed rate (3,000 USDC per ETH in the deployment), rounded up. Its own calldata raises `maxFee`, so it repeats until the repay covers the fee it produces.
 
 | Export | What it does |
 | --- | --- |
@@ -151,19 +151,19 @@ Extra lean proofs (a rotation's new key) follow the account's proof. There is no
 
 ### Gas per shape
 
-From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The harness does not apply #12973 (48 gas per proof byte in the floor), so its `max_gas` and gas used run higher than `maxGas`, which applies it. `buildV3` escrows `feeGas`: `maxGas` with proof bytes at the full 64 per byte until `PROOF_FLOOR_12973_LIVE` is set, so the maximum fee covers a network with or without #12973. The run asserts that `feeGas` equals the harness's `max_gas`.
+From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes/hegota-client/evidence/tx-v3-report.json)): `buildV3` transactions signed in TypeScript, executed by the reference client. The run asserts that `maxGas`, which `buildV3` escrows, equals the reference client's `max_gas`.
 
-| Shape | Frame statuses | Gas used | `maxGas` | Reference `max_gas` | Prefix execution |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Sponsored ETH payment | 1 1 1 1 1 1 | 569,960 | 644,168 | 753,560 | 41,700 |
-| Sponsored USDC transfer | 1 1 1 1 1 1 | 574,312 | 562,840 | 672,232 | 41,700 |
-| Sponsored atomic batch, last call reverts | 1 1 1 1 1 1 0 | 483,048 | 667,416 | 776,808 | 41,700 |
-| Sponsored rotation | 1 1 1 1 1 1 1 | 921,960 | 802,136 | 1,019,880 | 65,300 |
-| Station (self-paid, USDC repay) | 1 1 1 1 | 463,912 | 551,400 | 659,752 | 33,600 |
-| Self-paid ETH payment | 1 1 1 | 452,904 | 528,152 | 636,504 | 33,600 |
-| Sponsored sweep (USDC, tEUR, ETH) | 1 1 1 1 1 1 1 1 | 865,112 | 860,424 | 963,032 | 41,700 |
+| Shape | Frame statuses | Gas used | `maxGas` | Prefix execution |
+| --- | --- | ---: | ---: | ---: |
+| Sponsored ETH payment | 1 1 1 1 1 1 | 463,568 | 647,168 | 41,700 |
+| Sponsored USDC transfer | 1 1 1 1 1 1 | 467,920 | 565,840 | 41,700 |
+| Sponsored atomic batch, last call reverts | 1 1 1 1 1 1 0 | 376,656 | 670,416 | 41,700 |
+| Sponsored rotation | 1 1 1 1 1 1 1 | 707,216 | 805,136 | 65,300 |
+| Station (self-paid, USDC repay) | 1 1 1 1 | 358,560 | 554,400 | 33,600 |
+| Self-paid ETH payment | 1 1 1 | 347,552 | 531,152 | 33,600 |
+| Sponsored sweep (USDC, tEUR, ETH) | 1 1 1 1 1 1 1 1 | 758,656 | 863,424 | 41,700 |
 
-Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows `feeGas` × price, about 0.000038 ETH, and repays about 0.113 test USDC.
+Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows `maxGas` × price, about 0.000032 ETH, and repays about 0.097 test USDC.
 
 ## Sponsorship
 
