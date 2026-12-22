@@ -9,6 +9,8 @@ export type NetworkName = keyof typeof raw.networks;
 
 /** A record as stored: `chainId` and `genesisHash` stay null until the network's first block can be read. */
 export interface StoredNetwork {
+  /** The chain id its operators announced before launch. The first fill checks it (`pnpm set-network`); nothing else reads it. */
+  plannedChainId?: number;
   chainId: number | null;
   genesisHash: Hex | null;
   rpc: string;

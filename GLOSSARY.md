@@ -35,11 +35,11 @@ _Avoid_: change phrase, reset phrase, rotate phrase
 ### Fees
 
 **Sponsor**:
-The Qrypt service that covers an account's network fee in test ETH, so the account needs no ETH of its own. The account repays the sponsor in test USDC in the same transaction.
+The Qrypt service that covers an account's network fee in test ETH, so the account needs no ETH of its own. The account repays the sponsor in test USDC in the same transaction that used the fee.
 _Avoid_: paymaster, relayer, gas payer
 
 **Gas station**:
-The fallback form of sponsorship, in which the sponsor tops up an account that is low on test ETH. The account then pays its own fee and repays the sponsor in test USDC.
+How the sponsor normally covers a fee: it sends the account the test ETH it is short of, against a payment the user has already signed. The account then pays its own fee and repays the sponsor in test USDC.
 _Avoid_: faucet, top-up service, paymaster
 
 ### Network and status

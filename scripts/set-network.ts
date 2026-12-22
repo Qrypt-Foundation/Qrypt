@@ -6,6 +6,7 @@
 //   pnpm set-network devnet-1 --check               validate only, write nothing
 //   pnpm set-network devnet-1 --rpc https://...     also replaces the record's RPC
 //   pnpm set-network devnet-1 --refill              a relaunched devnet: overwrite chainId and genesisHash from the RPC
+//   pnpm set-network devnet-1 --chain-id N          the chain id to expect, when the operators changed the announced one
 //   pnpm set-network devnet-1 --genesis 0x...       the genesis hash to expect, when the published config cannot be read
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,19 +20,21 @@ const FILE = resolve(ROOT, "packages/protocol/src/networks.json");
 const CURRENT = resolve(ROOT, "deployments/current.json");
 
 const file = JSON.parse(readFileSync(FILE, "utf8")) as { active: string; networks: Record<string, StoredNetwork> };
-const usage = `usage: pnpm set-network <${Object.keys(file.networks).join("|")}> [--check] [--refill] [--rpc URL] [--genesis HASH]`;
+const usage = `usage: pnpm set-network <${Object.keys(file.networks).join("|")}> [--check] [--refill] [--rpc URL] [--chain-id N] [--genesis HASH]`;
 
 function options() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { check: { type: "boolean" }, refill: { type: "boolean" }, rpc: { type: "string" }, genesis: { type: "string" } },
+    options: { check: { type: "boolean" }, refill: { type: "boolean" }, rpc: { type: "string" }, "chain-id": { type: "string" }, genesis: { type: "string" } },
   });
   const [name, ...extra] = positionals;
   if (!name || extra.length) throw Error("give exactly one network");
   if (!Object.hasOwn(file.networks, name)) throw Error(`there is no network "${name}" in networks.json`);
   if (values.rpc !== undefined && !/^https?:$/.test(URL.parse(values.rpc)?.protocol ?? "")) throw Error(`--rpc "${values.rpc}" is not an http(s) URL`);
   if (values.genesis !== undefined && !isHash(values.genesis)) throw Error(`--genesis "${values.genesis}" is not a 32-byte hash`);
-  return { name, ...values, genesis: values.genesis?.toLowerCase() };
+  const chainId = values["chain-id"];
+  if (chainId !== undefined && !/^[1-9]\d*$/.test(chainId)) throw Error(`--chain-id "${chainId}" is not a chain id`);
+  return { name, ...values, chainId: chainId === undefined ? undefined : Number(chainId), genesis: values.genesis?.toLowerCase() };
 }
 
 interface Identity {
@@ -94,9 +97,14 @@ async function checkIdentity(name: string, record: StoredNetwork, live: Identity
 }
 
 async function main() {
-  const { name, check, refill, rpc, genesis } = options();
+  const { name, check, refill, rpc, chainId, genesis } = options();
   const record = { ...file.networks[name], ...(rpc && { rpc }) };
   const live = await readChain(record.rpc);
+
+  if (chainId !== undefined && chainId !== live.chainId) throw Error(`${record.rpc} serves chain ${live.chainId}, not the expected ${chainId}`);
+  const planned = record.chainId === null && chainId === undefined ? record.plannedChainId : undefined;
+  if (planned !== undefined && planned !== live.chainId)
+    throw Error(`${record.rpc} serves chain ${live.chainId}, but ${name} was announced as chain ${planned}. If its operators changed that, pass --chain-id ${live.chainId}.`);
 
   const fill = !same(record, live);
   if (fill) {

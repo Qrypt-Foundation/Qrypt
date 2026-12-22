@@ -12,6 +12,7 @@
       "deploymentFile": "deployments/705632405.json"
     },
     "devnet-1": {
+      "plannedChainId": 705537178,
       "chainId": null,
       "genesisHash": null,
       "rpc": "https://rpc.hegota-devnet-1.ethpandaops.io",

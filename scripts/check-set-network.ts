@@ -114,6 +114,17 @@ test("needs --genesis when the published config cannot be read", async () => {
   await refused(/not the expected/, "new", "--genesis", A);
   assert.equal((await run("new", "--genesis", B)).code, 0);
 });
+test("needs --chain-id when the live chain is not the announced one", async () => {
+  const file = read(NETWORKS);
+  file.networks.new.plannedChainId = 3;
+  write(NETWORKS, file);
+  await refused(/announced as chain 3.*--chain-id 2/, "new");
+  await refused(/not the expected 4/, "new", "--chain-id", "4");
+  await refused(/not a chain id/, "new", "--chain-id", "two");
+  const { code, out } = await run("new", "--chain-id", "2");
+  assert.equal(code, 0, out);
+  assert.equal((await run("new")).code, 0, "a filled record no longer needs the flag");
+});
 test("explains an RPC that has no genesis or does not speak JSON-RPC", async () => {
   chain.genesis = null;
   await refused(/eth_getBlockByNumber/, "new");
