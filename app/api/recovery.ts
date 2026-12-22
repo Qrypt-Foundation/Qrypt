@@ -1,13 +1,17 @@
-import { del, get, list, put } from "@vercel/blob"
 import { isAddress, isHex, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
-import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
+import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
+import { bursting, BURST_MESSAGE, clientIp, grantOf, lookupsPerIp, RECORDS_LIMIT_MESSAGE, recordsPerIp } from "./_limits.js"
+import { peek, persistent, StoreMissing, update } from "./_store.js"
+
+export const config = { maxDuration: 30 }
 
 /**
  * Face ID recovery blobs. Each record is a recovery phrase's 32 bytes of entropy AES-GCM-encrypted under a key only the user's
  * passkey can derive (WebAuthn PRF), so this store only ever holds ciphertext. One passkey keeps a record per account, so a
- * replaced recovery phrase and the one before it both come back on a restore. Each record is its own blob,
- * `recovery/<id>/<account>.json`, so two writes never overwrite each other's record.
+ * replaced recovery phrase and the one before it both come back on a restore. A passkey's records are one document,
+ * `recovery/<id>/records.json`, so a lookup is one read and never a listing, and a write that another one beat is decided
+ * again (`_store.ts`).
  *
  * GET ?id=<sha-256 of the credential id>  -> { records }, or 404
  * PUT { id, record, ts, auth, member? }   -> adds or replaces the record of `record.account`, if `auth` is that account's
@@ -17,10 +21,13 @@ import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
  *                                            When the id already holds records of other accounts, a new account joins only
  *                                            with `member: { account, auth }`: the same message signed by the current key of
  *                                            an account already recorded under the id. Without it the answer is 403.
+ * A key costs nothing to make, so an account that is not deployed may write only if its onboarding is on its way (a wallet
+ * saved right after it was created), if it replaces its own record, or if a deployed member co-signs (Replace recovery
+ * phrase, which saves the new phrase before it moves anything). A network (IP address) writes at most RECORDS_IP_LIMIT
+ * records a UTC day, shared with push.
  * A record is exactly { v: 2, account, iv (12 bytes), ct (48 bytes: 32 of entropy and the 16-byte tag), prfSalt (16 to 32 bytes) }.
  */
-const folder = (id: string) => `recovery/${id}/`
-const recordPath = (id: string, account: string) => `${folder(id)}${account.toLowerCase()}.json`
+const path = (id: Hex) => `recovery/${id}/records.json`
 const validId = (id: unknown): id is Hex => typeof id === "string" && /^0x[0-9a-f]{64}$/.test(id)
 /** Accounts one passkey can recover. */
 export const MAX_RECORDS = 16
@@ -52,44 +59,30 @@ export function admit(recorded: Address[], account: Address, member: Address | n
   return { ok: true, joins: true }
 }
 
-async function readRecord(path: string): Promise<RecoveryRecord | null> {
-  const blob = await get(path, { access: "private", useCache: false })
-  if (!blob || blob.statusCode !== 200) return null
-  try {
-    return cleanRecord(JSON.parse(await new Response(blob.stream).text()))
-  } catch {
-    return null
-  }
-}
-
-async function recordedAccounts(id: Hex): Promise<Address[]> {
-  const { blobs } = await list({ prefix: folder(id), limit: 1000 })
-  return blobs.flatMap((b) => {
-    const m = /\/(0x[0-9a-f]{40})\.json$/.exec(b.pathname)
-    return m ? [m[1] as Address] : []
-  })
-}
-
-/** Earlier blobs (`recovery/<id>.json`) held version 1 seeds that no Hegotá wallet reads, so they are not served. */
-async function readRecords(id: Hex): Promise<RecoveryRecord[]> {
-  const accounts = (await recordedAccounts(id)).slice(0, MAX_RECORDS)
-  return (await Promise.all(accounts.map((a) => readRecord(recordPath(id, a))))).filter((r): r is RecoveryRecord => r !== null)
+interface Records {
+  records: RecoveryRecord[]
 }
 
 export async function GET(request: Request): Promise<Response> {
+  if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
+  if (!persistent()) return json({ error: new StoreMissing().message }, 500)
   const id = new URL(request.url).searchParams.get("id")
   if (!validId(id)) return json({ error: "id must be a 32-byte hex hash" }, 400)
-  const records = await readRecords(id)
+  if (!lookupsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
+  let records: RecoveryRecord[]
+  try {
+    records = (await peek<Records>(path(id)))?.records ?? []
+  } catch {
+    return json({ error: "could not reach the store" }, 502)
+  }
   return records.length ? json({ records }) : json({ error: "no recovery record for this passkey" }, 404)
 }
 
 export async function PUT(request: Request): Promise<Response> {
-  let body: { id?: unknown; record?: unknown; ts?: unknown; auth?: unknown; member?: { account?: unknown; auth?: unknown } }
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: "expected a JSON body" }, 400)
-  }
+  if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
+  if (!persistent()) return json({ error: new StoreMissing().message }, 500)
+  const body = await signedBody<{ id: unknown; record: unknown; ts: unknown; auth: unknown; member: { account?: unknown; auth?: unknown } }>(request)
+  if (!body) return json({ error: "expected a JSON body" }, 400)
   const { id, ts, auth, member } = body
   if (!validId(id)) return json({ error: "id must be a 32-byte hex hash" }, 400)
   const record = cleanRecord(body.record)
@@ -102,22 +95,35 @@ export async function PUT(request: Request): Promise<Response> {
   const authorized = await accountSigned(record.account, message, auth)
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
 
-  const recorded = await recordedAccounts(id)
-  let cosigner: Address | null = null
-  if (member && recorded.some((r) => r.toLowerCase() === (member.account as string).toLowerCase())) {
-    const signed = await accountSigned(member.account as Address, message, member.auth)
-    if (!signed.ok) return json({ error: `member: ${signed.error}` }, signed.status)
-    cosigner = member.account as Address
-  }
-  const admission = admit(recorded, record.account, cosigner)
-  if (!admission.ok) return json({ error: admission.error }, admission.status)
+  if (!lookupsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
 
-  const path = recordPath(id, record.account)
-  await put(path, JSON.stringify(record), { access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" })
-  // Two new accounts joining at once can both pass the count; the one that finds the folder over the limit withdraws.
-  if (admission.joins && (await recordedAccounts(id)).length > MAX_RECORDS) {
-    await del(path)
-    return json({ error: `this passkey already recovers ${MAX_RECORDS} accounts` }, 409)
+  const save = async (): Promise<Response> => {
+    const recorded = ((await peek<Records>(path(id)))?.records ?? []).map((r) => r.account)
+    let cosigner: Address | null = null
+    let established = authorized.deployed
+    if (member && recorded.some((r) => r.toLowerCase() === (member.account as string).toLowerCase())) {
+      const signed = await accountSigned(member.account as Address, message, member.auth)
+      if (!signed.ok) return json({ error: `member: ${signed.error}` }, signed.status)
+      cosigner = member.account as Address
+      established ||= signed.deployed
+    }
+    const admission = admit(recorded, record.account, cosigner)
+    if (!admission.ok) return json({ error: admission.error }, admission.status)
+    if (!established && admission.joins && !(await grantOf(record.account))) return json({ error: "this account is not set up yet" }, 409)
+    if (!recordsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
+
+    // Admitted again on what is stored at the write, since another account may have joined meanwhile.
+    const saved = await update<Records, Admission>(path(id), (doc) => {
+      const records = doc?.records ?? []
+      const result = admit(records.map((r) => r.account), record.account, cosigner)
+      const others = records.filter((r) => r.account.toLowerCase() !== record.account.toLowerCase())
+      return { next: result.ok ? { records: [...others, record] } : undefined, result }
+    })
+    return saved.ok ? json({ ok: true }) : json({ error: saved.error }, saved.status)
   }
-  return json({ ok: true })
+  try {
+    return await save()
+  } catch {
+    return json({ error: "could not reach the store" }, 502)
+  }
 }

@@ -8,6 +8,8 @@ import { chain } from "./_chain.js"
  */
 const endpoint = chain.rpc
 
+export const config = { maxDuration: 30 }
+
 /** A frame transaction with two leanSPHINCS proofs (rotation) is about 11.4 kB and a swap adds calldata. */
 export const MAX_TX_BYTES = 32 * 1024
 /** Most `eth_getLogs` will scan in one request. */

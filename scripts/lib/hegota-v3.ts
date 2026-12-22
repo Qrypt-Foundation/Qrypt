@@ -7,7 +7,7 @@ import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { network } from "../../packages/protocol/src/networks.ts";
 import { encodeHegota, fillSecpProof, fullHash, sigHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { signHegota, verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
-import { RUNTIME_V3, SIGNER_CALLDATA, TIP_WEI, buildV3, decodeSigner, identityV3, type CallV3, type PaymentV3 } from "../../packages/protocol/src/hegota-account/index.ts";
+import { RUNTIME_V3, SIGNER_CALLDATA, TIP_WEI, buildV3, decodeSigner, identityV3, maxCostV3, type CallV3, type PaymentV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 
 export type Read = <T = Hex>(method: string, ...params: unknown[]) => Promise<T>;
@@ -17,7 +17,9 @@ export const TIP = TIP_WEI;
 export const USDC = deployment.usdc.toLowerCase() as Address;
 export const SPONSOR = deployment.sponsor.toLowerCase() as Address;
 export const terms = { sponsor: SPONSOR, usdc: USDC, usdcPerEth: BigInt(deployment.usdcPerEth) };
-export const paymentOf = (kind: Payer): PaymentV3 => (kind === "self" ? { kind } : { kind, ...terms });
+/** `balance` and `topUpFeeWei` price a `station` payment: the account's ETH, and `topUpFeeWei` of GET /api/sponsor. */
+export const paymentOf = (kind: Payer, balance = 0n, topUpFeeWei = 0n): PaymentV3 =>
+  kind === "self" ? { kind } : kind === "sponsor" ? { kind, ...terms } : { kind, ...terms, balance, topUpFeeWei };
 
 /** A v3 account of one 32-byte keygen seed: the key, and the address its first key gives. */
 export function leanAccount(seed: Uint8Array) {
@@ -67,12 +69,15 @@ export interface SendV3 {
   extra?: LeanSphincs[];
   /** For `sponsor`: returns the sponsor's 65-byte signature for the lean-signed transaction. */
   cosign?: (raw: Hex) => Promise<Hex>;
+  /** For `station`: asks the gas station to fund the signed transaction. Called only when the account cannot pay for it. */
+  fund?: (raw: Hex) => Promise<unknown>;
+  topUpFeeWei?: bigint;
 }
 
 /** Builds, signs and submits. Returns the hash the RPC answered with, which receipts are looked up by. */
 export async function sendV3(o: SendV3) {
-  const { nonce } = await accountOf(o.read, o.account);
-  const { tx, repay } = buildV3({
+  const { nonce, eth } = await accountOf(o.read, o.account);
+  const { tx, repay, topUp } = buildV3({
     chainId: network.chainId,
     account: o.account,
     publicKey: toHex(o.signer.publicKey),
@@ -80,7 +85,7 @@ export async function sendV3(o: SendV3) {
     calls: o.calls,
     atomic: o.atomic,
     fees: await feesOf(o.read),
-    payment: paymentOf(o.payer),
+    payment: paymentOf(o.payer, eth, o.topUpFeeWei),
     extraProofs: o.extra?.map((s) => toHex(s.publicKey)),
   });
   let signed = [o.signer, ...(o.extra ?? [])].reduce((t, s) => signHegota(t, s), tx);
@@ -88,6 +93,16 @@ export async function sendV3(o: SendV3) {
   if (o.payer === "sponsor") {
     assert(o.cosign, "a sponsored send needs the sponsor");
     signed = await cosigned(signed, await o.cosign(encodeHegota(signed)));
+  }
+  if (topUp) {
+    assert(o.fund, "a transaction the account cannot pay for needs the gas station");
+    await o.fund(encodeHegota(signed));
+    const need = maxCostV3(signed).account;
+    const end = Date.now() + 180_000;
+    while ((await accountOf(o.read, o.account)).eth < need) {
+      assert(Date.now() < end, "the top-up arrived within three minutes");
+      await new Promise((res) => setTimeout(res, 3000));
+    }
   }
   const hash = (await o.read<Hex>("eth_sendRawTransaction", encodeHegota(signed))).toLowerCase() as Hex;
   // EIPs #12974 names a transaction by its signing hash; clients without it answer keccak256 of the raw bytes.
