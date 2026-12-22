@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 5180",
-    "build": "node scripts/check-api-imports.mjs && tsc -b && vite build && node scripts/prerender.mjs",
+    "build": "node scripts/check-release.mjs && node scripts/check-api-imports.mjs && tsc -b && vite build && node scripts/prerender.mjs && node scripts/pack-extension.mjs",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
@@ -47,6 +47,7 @@
     "eslint": "^10",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
+    "fflate": "^0.8.4",
     "globals": "^17",
     "prettier": "^3.9.10",
     "prettier-plugin-tailwindcss": "^0.8.1",

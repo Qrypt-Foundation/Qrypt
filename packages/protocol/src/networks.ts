@@ -9,11 +9,17 @@ export type NetworkName = keyof typeof raw.networks;
 
 /** A record as stored: `chainId` and `genesisHash` stay null until the network's first block can be read. */
 export interface StoredNetwork {
+  /** The chain id its operators announced before launch. The first fill checks it (`pnpm set-network`); nothing else reads it. */
+  plannedChainId?: number;
   chainId: number | null;
   genesisHash: Hex | null;
   rpc: string;
   explorer: string;
   faucet: string;
+  /** The operators' published network config (genesis.json and the genesis block hash), or "" for a local network. */
+  published: string;
+  /** The Qrypt account version this network's rules can run. The app's build refuses production unless it is the one in the source. */
+  account: "v2" | "v3";
   /** Where `scripts/deploy-hegota.ts` writes this network's addresses. `deployments/current.json` mirrors the active one. */
   deploymentFile: string;
 }

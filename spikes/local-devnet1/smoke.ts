@@ -1,20 +1,21 @@
-// Sanity checks of the local Hegotá devnet-1 (spikes/local-devnet1/up.sh) with Qrypt's own codec and account v3.
-//   npx tsx spikes/local-devnet1/smoke.ts [--rpc URL] [--deployer-key PATH] [--sponsor-key PATH] [--usdc ADDRESS] [--json]
+// Does this node's public mempool take Qrypt's transactions? Built with Qrypt's own codec and account v3, on the local devnet
+// (spikes/local-devnet1/up.sh) or any other: the RPC and the chain id come from the command line and the node, not networks.json.
+//   pnpm check:mempool [--rpc URL] [--deployer-key PATH] [--sponsor-key PATH] [--usdc ADDRESS]
 //
 // 1. eth_chainId, the head advancing, and the Arachnid CREATE2 deployer.
 // 2. A throwaway leanSPHINCS key's v3 account: deploy it with a plain type-2 transaction from the deployer, fund it, and
-//    send one self-paid frame transaction (kind "self"). The receipt's frameReceipts must all succeed.
-// 3. The sponsored shape (kind "sponsor"): the sponsor EOA co-signs the 32-byte signature hash with secp256k1. Records
-//    whether this client's mempool admits the pay frame, and whether it is then included.
-// Key files default to .qpay/hegota-<role>.key (QPAY_DIR moves the directory). Reads no active network: the RPC and chain id come from the node. Keys are read from files and never printed.
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+//    send one self-paid frame transaction. The pool must admit it and every frame must succeed, or this exits 1. The gas
+//    station's transactions have the same validation prefix, so they need the same answer.
+// 3. The sponsor's `pay` shape, which decides nothing by itself: a public pool is expected to refuse it (ADR 0005).
+// Sends real transactions and spends about 1 test ETH of the deployer's. Key files default to .qpay/hegota-<role>.key
+// (QRYPT_QPAY moves the directory). Keys are read from files and never printed.
+import { readFileSync } from "node:fs";
 import {
-  bytesToHex, createPublicClient, createWalletClient, defineChain, encodeFunctionData, erc20Abi, formatEther, http, parseAbi, parseEther, toHex, type Address, type Hex,
+  bytesToHex, createPublicClient, createWalletClient, defineChain, encodeFunctionData, erc20Abi, formatEther, http, parseAbi, parseEther, type Address, type Hex,
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount, sign } from "viem/accounts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
-import { encodeHegota, fillSecpProof, fullHash, sigHash, txHash, TX_HASH_IS_SIG_HASH as sigHashIsTxHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
+import { encodeHegota, fillSecpProof, sigHash, txHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { signHegota, verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
 import { CREATE2_DEPLOYER, decodeSigner, deployCalldataV3, identityV3, SIGNER_CALLDATA } from "../../packages/protocol/src/hegota-account/v3.ts";
 import { buildV3, paymentCall, prefixExecution } from "../../packages/protocol/src/hegota-account/tx-v3.ts";
@@ -22,7 +23,7 @@ import { buildV3, paymentCall, prefixExecution } from "../../packages/protocol/s
 const args = process.argv.slice(2);
 const option = (name: string, fallback?: string) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
 const rpcUrl = option("rpc", "http://localhost:8545")!;
-const keyFile = (role: string) => option(`${role}-key`, `${process.env.QPAY_DIR ?? ".qpay"}/hegota-${role}.key`)!;
+const keyFile = (role: string) => option(`${role}-key`, `${process.env.QRYPT_QPAY ?? ".qpay"}/hegota-${role}.key`)!;
 const key = (role: string) => readFileSync(keyFile(role), "utf8").trim() as Hex;
 
 const call = async <T = Hex>(method: string, ...params: unknown[]): Promise<T> => {
@@ -32,11 +33,7 @@ const call = async <T = Hex>(method: string, ...params: unknown[]): Promise<T> =
   return body.result as T;
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const results: Record<string, unknown> = {};
-const note = (k: string, v: unknown) => {
-  results[k] = v;
-  console.log(`${k}: ${typeof v === "string" ? v : JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x))}`);
-};
+const note = (k: string, v: unknown) => console.log(`${k}: ${typeof v === "string" ? v : JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x))}`);
 
 async function waitReceipt(hash: Hex, ms = 90_000) {
   const end = Date.now() + ms;
@@ -113,11 +110,7 @@ async function submit(label: string, tx: HegotaTx) {
   }
   note(`${label}.admitted`, "true");
   note(`${label}.hash`, sent);
-  if (sent.toLowerCase() !== hash.toLowerCase())
-    note(
-      `${label}.hashMismatch`,
-      `node hash ${sent} = ${sent.toLowerCase() === fullHash(tx) ? "keccak256(raw tx), the pre-#12974 hash" : "neither the full-tx hash nor the signature hash"}; the codec's txHash is ${hash} (${sigHashIsTxHash ? "the 32-byte signature hash, #12974" : "the full-tx hash"})`,
-    );
+  if (sent.toLowerCase() !== hash.toLowerCase()) note(`${label}.hashMismatch`, `the node calls it ${sent}, the codec ${hash}`);
   let receipt: Record<string, any>;
   try {
     receipt = await waitReceipt(sent);
@@ -129,9 +122,10 @@ async function submit(label: string, tx: HegotaTx) {
   note(`${label}.included`, `true in block ${BigInt(receipt.blockNumber)} (gasUsed ${BigInt(receipt.gasUsed)}, payer ${receipt.payer ?? "n/a"})`);
   note(`${label}.frames`, frames.map((f, i) => ({ i, mode: tx.frames[i]?.mode, status: f.status, gasUsed: f.gasUsed, outcome: f.outcome })));
   const failed = frames.map((f, i) => [i, f.status] as const).filter(([, s]) => BigInt(s ?? 0) !== 1n);
-  note(`${label}.allFramesSucceeded`, String(frames.length === tx.frames.length && failed.length === 0));
-  if (failed.length || frames.length !== tx.frames.length) note(`${label}.receipt`, JSON.stringify(receipt));
-  return { admitted: true as const, included: true as const, receipt };
+  const succeeded = frames.length === tx.frames.length && failed.length === 0;
+  note(`${label}.allFramesSucceeded`, String(succeeded));
+  if (!succeeded) note(`${label}.receipt`, JSON.stringify(receipt));
+  return { admitted: true as const, included: true as const, receipt, succeeded };
 }
 
 const fees = { maxFeePerGas };
@@ -165,9 +159,7 @@ const sponsoredTx = fillSecpProof(leanSigned, sponsor, secp);
 note("sponsored.shape", sponsoredTx.frames.map((f) => `${f.mode}/${f.flags}`).join(" "));
 const sponsoredResult = await submit("sponsored", sponsoredTx);
 
-results.chainIdHex = toHex(chainId);
-if (args.includes("--json")) writeFileSync(resolve(import.meta.dirname, "smoke-result.json"), JSON.stringify(results, (_, x) => (typeof x === "bigint" ? x.toString() : x), 2) + "\n");
-const ok = selfResult.admitted && "receipt" in selfResult;
-console.log(ok ? "\nself-paid frame transaction: accepted and included" : "\nself-paid frame transaction: FAILED");
-console.log(sponsoredResult.admitted ? "sponsored frame transaction: admitted by the local pool" : "sponsored frame transaction: REJECTED by the local pool");
+const ok = selfResult.admitted && "receipt" in selfResult && selfResult.succeeded;
+console.log(ok ? "\nPASS self-paid frame transaction: admitted and included, so the gas station works here (SPONSOR_MODE=station)" : "\nFAIL self-paid frame transaction");
+console.log(`note the sponsor's pay frame was ${sponsoredResult.admitted ? "admitted by this node, which says nothing about its peers" : "refused, as the public mempool rules say"}`);
 process.exit(ok ? 0 : 1);

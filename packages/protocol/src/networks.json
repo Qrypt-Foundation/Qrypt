@@ -7,14 +7,19 @@
       "rpc": "https://rpc.hegota-devnet-0.ethpandaops.io",
       "explorer": "https://dora.hegota-devnet-0.ethpandaops.io",
       "faucet": "https://faucet.hegota-devnet-0.ethpandaops.io/",
+      "published": "https://raw.githubusercontent.com/ethpandaops/hegota-devnets/master/network-configs/devnet-0/metadata",
+      "account": "v2",
       "deploymentFile": "deployments/705632405.json"
     },
     "devnet-1": {
+      "plannedChainId": 705537178,
       "chainId": null,
       "genesisHash": null,
       "rpc": "https://rpc.hegota-devnet-1.ethpandaops.io",
       "explorer": "https://dora.hegota-devnet-1.ethpandaops.io",
       "faucet": "https://faucet.hegota-devnet-1.ethpandaops.io/",
+      "published": "https://raw.githubusercontent.com/ethpandaops/hegota-devnets/master/network-configs/devnet-1/metadata",
+      "account": "v3",
       "deploymentFile": "deployments/devnet-1.json"
     },
     "local": {
@@ -23,6 +28,8 @@
       "rpc": "http://localhost:8545",
       "explorer": "",
       "faucet": "",
+      "published": "",
+      "account": "v3",
       "deploymentFile": "deployments/local.json"
     }
   }

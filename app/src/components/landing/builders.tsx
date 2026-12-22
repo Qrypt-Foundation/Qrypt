@@ -25,7 +25,8 @@ function Block({ hash, n }: { hash: string; n: number }) {
   )
 }
 
-// Gas from the devnet-1 reference client, spikes/hegota-client/evidence/tx-v3-report.json.
+const gas = (n: number) => n.toLocaleString("en-US")
+
 const PANELS = [
   {
     id: "signature",
@@ -42,11 +43,11 @@ const PANELS = [
   {
     id: "transaction",
     label: "Transaction",
-    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. A sponsor pays the gas and takes test USDC back in the same transaction, so a new account needs no ETH. Swaps run as one atomic batch.",
+    body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. If your account is short of test ETH, the gas station tops it up and the same transaction repays it in test USDC, so a new account needs no ETH. Swaps run as one atomic batch.",
     rows: [
-      { k: "Sponsored payment", v: "569,960 gas" },
-      { k: "Validation prefix", v: "41,700 of 100,000 gas" },
-      { k: "Fee repaid", v: "about 0.097 test USDC" },
+      { k: "USDC payment", v: `${gas(__MEASURED__.paymentGas)} gas` },
+      { k: "Validation prefix", v: `${gas(__MEASURED__.prefixGas)} of 100,000 gas` },
+      { k: "Fee, with no ETH", v: `about ${__MEASURED__.repayUsdc.toFixed(2)} test USDC` },
       { k: "Chain ID", v: String(network.chainId) },
     ],
     link: { href: "/inspect", label: "Open the inspector" },
@@ -59,14 +60,14 @@ const PANELS = [
       { k: "Root", v: "24-word recovery phrase" },
       { k: "Unlock", v: "Password or passkey" },
       { k: "Cloud recovery", v: "Passkey encrypted" },
-      { k: "Key rotation", v: "Same address, 921,960 gas" },
+      { k: "Key rotation", v: `Same address, ${gas(__MEASURED__.rotationGas)} gas` },
     ],
     link: { href: blob("docs/adr/0002-recovery-phrase-is-the-root.md"), label: "Why the phrase is the root" },
   },
   {
     id: "next",
     label: "What's next",
-    body: "Qrypt runs its own account on Hegotá devnet-1 until the protocol's default account supports ERC-1271 app signatures. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh start. Daisugi retired on 14 December 2026, and its results are archived.",
+    body: `Qrypt runs its own account on ${networkLabel} until the protocol's default account supports ERC-1271 app signatures. Qrypt pins the chain ID, genesis and signature format, so a new network gets a fresh start. Daisugi retired on 14 December 2026, and its results are archived.`,
     rows: [
       { k: "Native verification", v: "23,600 gas incl. access" },
       { k: "Signing hash", v: "40 bytes" },

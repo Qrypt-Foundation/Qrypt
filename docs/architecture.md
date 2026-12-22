@@ -1,6 +1,6 @@
 # Architecture
 
-**15 December 2026.** Qrypt runs on Hegotá devnet-0, chain ID 705632405. Every section before [Daisugi Falcon archive](#daisugi-falcon-archive) describes it. The [transition guide](research/hegota-transition.md) has the live evidence. Everything after that heading describes the retired Daisugi build.
+**23 December 2026.** Qrypt runs on one Hegotá devnet at a time. This source is for devnet-1: account v3 needs its rules, and a production build for any other network is refused. Which network is active, with its chain ID and genesis, is in [`networks.json`](../packages/protocol/src/networks.json). Everything after [Daisugi Falcon archive](#daisugi-falcon-archive) describes the retired Daisugi build.
 
 Everything here uses test ETH and test tokens on a devnet. Nothing is audited.
 
@@ -15,34 +15,36 @@ The extension toolbar and wallet tab use the extension origin's leanSPHINCS vaul
 ```
 browser (app/)                          Qrypt API (Vercel)                        Hegotá devnet-1
 ──────────────                          ──────────────────                        ───────────────
+GET /api/sponsor: mode, prices, cap
 buildV3: frames + USDC repay
 sign the signing hash with leanSPHINCS
-  ── POST /api/sponsor { tx } ────────▶ checkSponsoredV3 (layout, caps, repay,
-                                        v3 code, current key, proofs verify)
-                                        chain checks: nonce, USDC, sponsor ETH, cap
-  ◀── { signature } ─────────────────── secp256k1 signature of sigHash(tx)
-fillSecpProof
-  ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: a recognized
-                                                                                  prefix within 100,000
-                                                                                  execution gas, then included
+  only if the account is short of ETH:
+  ── POST /api/station { tx } ────────▶ station layout, caps, repay, v3 code,
+                                        current key, proofs, nonce, USDC
+                                        ── sends exactly the shortfall ─────────▶ EIP-1559 transfer
+  ◀── { hash, topUp } ─────────────────
+wait until the balance covers the fee
+  ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: the sender
+     (the same bytes)                                                             approves its own payment,
+                                                                                  then included
 ```
 
-The sponsor only returns a signature. The wallet submits the transaction itself. A self-paid transaction skips `/api/sponsor`, and the account's VERIFY approves both execution and payment. If the pool refuses the sponsor's `pay` frame, the wallet falls back to the [gas station](#gas-sponsorship).
+The user signs once. The wallet always submits the transaction itself. An account that can cover its own fee and the ETH it sends skips the station, repays nothing and needs no Qrypt service except the relay. [ADR 0005](adr/0005-the-gas-station-takes-a-signed-transaction.md) explains why the station sees the signed transaction.
 
 ## The frames
 
-A sponsored transaction from account v3 has these frames, in order. [`buildV3`](../packages/protocol/src/hegota-account/tx-v3.ts) builds them in the mempool's "Canonical Paymaster, Basic Transaction" shape: proofs, `only_verify`, `pay`. There is no deploy frame; onboarding deploys every account first.
+A transaction from account v3 has these frames, in order. [`buildV3`](../packages/protocol/src/hegota-account/tx-v3.ts) builds them in the only shape the public mempool carries: proofs, then one VERIFY frame in which the sender approves execution and payment. There is no deploy frame. Onboarding deploys every account first.
 
 | Mode | Target | Execution budget | What it does |
 | --- | --- | ---: | --- |
 | PROOF | `0x…81a3` | 23,600 | The account key's leanSPHINCS signature of the 40-byte signing hash. A rotation adds a second one for the new key. |
-| PROOF | `0x…81a1` | 3,100 | The sponsor's secp256k1 signature of the hash's first 32 bytes |
-| VERIFY | account | 10,000 | HASCLAIM for the stored key, then APPROVE execution (flags 2) |
-| VERIFY | sponsor | 5,000 | The sponsor's default code approves payment (flags 1) |
-| SENDER | test USDC | 60,000 | `transfer(sponsor, repay)`. Outside any atomic batch. |
+| VERIFY | account | 10,000 | HASCLAIM for the stored key, then APPROVE execution and payment (flags 3) |
+| SENDER | test USDC | 60,000 | `transfer(sponsor, repay)`. Only when the station topped the account up. Outside any atomic batch. |
 | SENDER | anything | per call | One frame per call. An atomic batch marks every call but the last. |
 
-The signing hash commits only to proof lengths, so the account and the sponsor can sign in either order. The mempool caps the prefix's execution budgets at 100,000 gas (`MAX_VERIFY_GAS`; data costs do not count). A sponsored payment declares 41,700 and a sponsored rotation 65,300. `buildV3` refuses anything over the cap. Gas for every shape is in the [account README](../packages/protocol/src/hegota-account/README.md#gas-per-shape).
+In `SPONSOR_MODE=pay` the prefix is different: a second PROOF frame (`0x…81a1`, 3,100) holds the sponsor's secp256k1 signature, the account's VERIFY approves execution only (flags 2), and a VERIFY frame on the sponsor (flags 1) approves payment. That shape is valid in a block, but the public mempool refuses it.
+
+The signing hash commits to each proof's claim and length, not to its bytes, and its first 32 bytes are the transaction's hash. The mempool caps the prefix's execution budgets at 100,000 gas (`MAX_VERIFY_GAS`; data costs do not count). A payment declares 33,600 and a rotation 57,200. `buildV3` refuses anything over the cap. Gas for every shape is in the [account README](../packages/protocol/src/hegota-account/README.md#gas-per-shape).
 
 ## Account v3
 
@@ -58,21 +60,31 @@ The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, ov
 
 ## Gas sponsorship
 
-[`checkSponsoredV3`](../packages/protocol/src/hegota-account/sponsor.ts) is the pure policy, and the wallet's builder lives in the same package. [`app/api/sponsor.ts`](../app/api/sponsor.ts) reads the sender's code and `signer()`, runs the policy, then adds the checks that need the chain:
+[`app/api/sponsor.ts`](../app/api/sponsor.ts) and [`app/api/station.ts`](../app/api/station.ts) share one policy, in [`hegota-account/sponsor.ts`](../packages/protocol/src/hegota-account/sponsor.ts), and one set of limits. The server chooses the mode with `SPONSOR_MODE`:
 
-- the relay would forward the raw transaction,
-- the nonce is the sender's current one (HTTP 409 if stale),
-- the account holds the repay in test USDC,
-- the sponsor holds `maxFee` in ETH (HTTP 503 if not),
-- today's co-signed maximum fees stay under the daily cap (HTTP 503 `{ error, code: "sponsor-cap" }`).
+| Mode | What happens |
+| --- | --- |
+| `station` (default) | `/api/station` tops up accounts that are short. `/api/sponsor` signs nothing. |
+| `pay` | `/api/sponsor` co-signs the `pay` frame. For a network whose mempool admits it. |
+| `off` | Neither. Accounts with test ETH still pay for themselves. |
 
-The policy requires exactly the layout above, the sender running account v3, the first proof by its current key, every leanSPHINCS proof verifying, and exact proof budgets (a proof frame is charged its whole budget). The API caps `maxFee` at 0.01 test ETH and the tip at 1 gwei. `GET /api/sponsor` returns `{sponsor, usdc, usdcPerEth, station}`. `POST { tx }` returns `{ signature }`, 65 bytes over `sigHash(tx)` with no prefix, or an HTTP 422 with the reason.
+`GET /api/sponsor` returns `{ mode, sponsor, usdc, usdcPerEth, maxFeeWei, topUpFeeWei }`, with amounts as decimal strings.
 
-The repay is the whole maximum fee at 3,000 USDC per ETH, rounded up. Unused gas is not refunded in USDC.
+**What a payment costs the user.** The account needs its maximum fee plus the ETH it sends. The station sends only what is missing, and never more than the maximum fee. The repay is that top-up plus `topUpFeeWei`, the flat cost of the station's own transfer, at 3,000 USDC per ETH, rounded up. Unused fee is not refunded in USDC, but it stays in the account as test ETH and makes the next top-up smaller. At the wallet's price a payment from an account with no ETH repays about 0.08 to 0.10 test USDC.
 
-The sponsor cannot move a user's funds. Its signature only satisfies its own PROOF and VERIFY frames. Only the account's key approves execution. If the sponsor is down, an account that holds test ETH can still pay for itself.
+**What the station checks.** `POST /api/station { tx }` takes the raw signed transaction. It must have exactly the station layout, every proof must verify, the account must run v3 with the first proof by its current key, the nonce must be current, the maximum fee must be within the cap, the repay must cover the shortfall that the server computes from the account's balance, and the account must hold that USDC. The station then sends the shortfall and answers `{ account, hash, topUp }`. It never pays twice for one account and nonce, beyond the difference that a higher fee needs.
 
-**Gas station.** Devnet-1's first mempool may refuse any `pay` frame. Then `POST /api/station { account }` sends a v3 account 0.001 test ETH in a plain EIP-1559 transfer, if it holds less than 0.0002 test ETH and at least the top-up's worth in test USDC, at most once per account per 10 minutes, counted against the same daily cap. The wallet then builds with `payment.kind: "station"`: `[proof, self_verify, repay, calls]`, so the account pays its own gas and repays the sponsor in USDC.
+**Limits.** One transaction's maximum fee is at most 0.0002 test ETH. The sponsor commits at most 0.05 test ETH per UTC day in total, and one account takes at most a tenth of that. Requests are also limited per network address. The [runbook](runbook.md#environment-variables) lists the variables that change them. Payments do not depend on the Vercel Blob store. Onboarding, passkey recovery and notifications do.
+
+| Refusal | Status | Meaning |
+| --- | ---: | --- |
+| `sponsor-cap` | 503 | The day's total is used up, or the sponsor is out of test ETH |
+| `sponsor-account-limit` | 429 | This account has used its share of the day |
+| `station-ip-limit` | 429 | Too many requests from this network address |
+| `sponsor-off` | 503 | The mode does not offer this |
+| `stale` | 409 | The nonce or the balance moved. The wallet rebuilds. |
+
+The sponsor cannot move a user's funds. Only the account's key approves anything. If the sponsor is down, an account that holds test ETH can still pay for itself. What the sponsor risks is a top-up whose payment is never submitted: one maximum fee per account and nonce, inside the limits above.
 
 ## Onboarding
 
@@ -91,8 +103,8 @@ Every key comes from a 24-word BIP-39 phrase, by [lean-sphincs wallet/key-deriva
 - **Account N** is `account' = N - 1`. Its address comes from its index 0 key, and a rotation never changes it.
 - **Rotate key** moves the account to the next index. No new backup is needed, because the phrase already contains it.
 - **Create** shows the words and asks for three of them before the wallet opens. **Add account** opens the next `account'` of the same phrase in a new slot that unlocks with the same password or passkey.
-- **Restore** (phrase or passkey) derives each account's index 0 key to get its address, reads the account's current signer, scans indexes 0 to 50 for the key that matches, and sends a sponsored rotation to the next index before payments. The vault marks the account as securing until that rotation lands.
-- **Replace recovery phrase** stores a new phrase as another account, then moves test ETH, test USDC and tEUR to it in one sponsored atomic transaction. Other tokens stay behind and are listed. The old account still opens from the old phrase.
+- **Restore** (phrase or passkey) derives each account's index 0 key to get its address, reads the account's current signer, scans the first 256 indexes for the key that matches, and sends a rotation to the next index before payments. The vault marks the account as securing until that rotation lands.
+- **Replace recovery phrase** stores a new phrase as another account, then moves test ETH, test USDC and tEUR to it in one atomic transaction. Other tokens stay behind and are listed. The old account still opens from the old phrase.
 - The local signature counter is per key and reads its limit from the signer's profile.
 
 The vault keeps the phrase's entropy, `account'`, the key index, a securing flag and the address. The encrypted backup file is gone. Vaults from before recovery phrases hold a random seed and are not opened by this build.
@@ -103,53 +115,49 @@ The public RPC sends no CORS headers, so the website reaches it through [`/api/h
 
 ## Swaps
 
-[`scripts/deploy-hegota.ts`](../scripts/deploy-hegota.ts) deployed test USDC, tEUR, canonical Permit2 and the Uniswap v4 stack on Hegotá. It seeded a USDC/tEUR pool at 0.05% and an ETH/USDC pool at 0.30%. The wallet builds the approve, Permit2 and Universal Router calls with `lib/swap.ts`, as on Daisugi, and sends them as one atomic batch after the USDC repay. If the price moves past the minimum, the batch rolls back and only the repay lands. Block 3343 shows that case live.
+[`scripts/deploy-hegota.ts`](../scripts/deploy-hegota.ts) deployed test USDC, tEUR, canonical Permit2 and the Uniswap v4 stack on Hegotá. It seeded a USDC/tEUR pool at 0.05% and an ETH/USDC pool at 0.30%. The wallet builds the approve, Permit2 and Universal Router calls with `lib/swap.ts`, as on Daisugi, and sends them as one atomic batch after the USDC repay. If the price moves past the minimum, the batch rolls back and only the repay lands. Block 3343 of devnet-0 shows that case live.
 
 ## Dapp connection and message signing
 
-Live on Hegotá. The extension e2e (`scripts/e2e-extension.ts`) and the popup dapp e2e (`scripts/e2e-dapp.ts`) connect, sign and pay against the live network: a sponsored tip from a dapp landed in block 3699, and both `personal_sign` and `eth_signTypedData_v4` signatures return the ERC-1271 magic value.
+The extension suite (`scripts/e2e-extension.ts`) and the popup dapp suite (`scripts/e2e-dapp.ts`) connect, sign and pay against a live network, and check that `personal_sign` and `eth_signTypedData_v4` signatures return the ERC-1271 magic value.
 
 - Dapps reach Qrypt through the extension (EIP-6963) or through the web wallet's `/connect` popup. Both share one review screen.
-- `eth_sendTransaction` becomes a SENDER call. It is sponsored when the account lacks ETH for the fee, and the review shows the exact test USDC repay.
+- `eth_sendTransaction` becomes a SENDER call. When the account lacks ETH for the fee, the gas station tops it up, and the review shows the exact test USDC repay.
 - `personal_sign` and `eth_signTypedData_v4` become an `approveHash` transaction for the EIP-191 or EIP-712 digest. After it lands, the dapp checks the account's `isValidSignature`. The protocol's leanSPHINCS verifier answers only HASCLAIM inside a frame transaction, so a contract cannot check the signature during a dapp's `eth_call`. The approval has to live onchain.
-
-## Legacy v1 accounts
-
-The first Hegotá release created v1 accounts. Those have a 79-byte runtime with the key inlined, so they cannot rotate, sign for dapps or use a sponsor. When the key's v1 address holds ETH, the wallet offers one self-paid transaction that moves it to the key's v2 address.
 
 ## Payment notifications
 
-[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob every minute. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
+[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob once an hour. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
 
 ## Contracts
 
 Addresses are in [`deployments/current.json`](../deployments/current.json), a copy of the active network's deployment file that the app and the API bundle. The network itself (chain ID, genesis, RPC, explorer, faucet) is one record in [`packages/protocol/src/networks.json`](../packages/protocol/src/networks.json).
 
-| Contract | Address | Notes |
+| Contract | Address, or its field in the deployment file | Notes |
 | --- | --- | --- |
-| Account v2 | per user | CREATE2 over the initial key. No factory. |
+| Account v3 | per user | CREATE2 over the first key. No factory. |
 | leanSPHINCS verifier | `0x…81a3` | Native to the protocol. No code. |
-| secp256k1 verifier | `0x…81a1` | Native to the protocol. Checks the sponsor's proof. |
-| `MockUSDC` | `0x6892e6c72ac3F56655631ba2e50FD42325f0808B` | Test USDC, 6 decimals, open `mint` |
-| `MockToken` (tEUR) | `0x7be2b4B4B1deA01f7543a65aB01795E1c0824931` | Test euro, open `mint` |
+| secp256k1 verifier | `0x…81a1` | Native to the protocol. Checks the sponsor's proof in `pay` mode. |
+| `MockUSDC` | `usdc` | Test USDC, 6 decimals, open `mint` |
+| `MockToken` (tEUR) | under `tokens` | Test euro, open `mint` |
 | Permit2 | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | Canonical address |
 | Uniswap v4 | under `uniswap` | PoolManager, PositionManager, Universal Router, V4Quoter, StateView |
-| Sponsor | `0x0EC79739d89762E4A07843805580dBD5c28A1651` | EOA. Pays gas in test ETH, repaid in test USDC. |
-| Onboarding | `0x8Ad64056b1bA7fA663E4BFB28C76A3698AD2123A` | EOA. Deploys accounts and mints their test USDC. |
+| Sponsor | `sponsor` | EOA. Tops accounts up in test ETH, repaid in test USDC. |
+| Onboarding | `onboard` | EOA. Deploys accounts and mints their test USDC. |
 
 ## Why the Falcon profile stays on Daisugi
 
-A Falcon-512 proof checked by a contract verifier costs about 295,000 gas. That is nearly three times the 100,000 cap, and the live mempool refused it ([probe](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p4-falcon-proof.ts)). Hegotá devnet-0 has no native Falcon verifier. The Falcon profile is therefore a Daisugi archive.
+A Falcon-512 proof checked by a contract verifier costs about 295,000 gas. That is nearly three times the 100,000 cap, and the live mempool refused it ([probe](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p4-falcon-proof.ts)). Hegotá has no native Falcon verifier. The Falcon profile is therefore a Daisugi archive.
 
 ## Trust and limits
 
 - The signer, the account runtime and the sponsor are experimental and unaudited.
-- Minting is open and onboarding is free, so sponsored gas costs an attacker nothing. The only limit is the 0.01 test ETH cap per transaction.
+- Minting is open and onboarding is free, so an attacker pays nothing for a sponsored transaction. What bounds the sponsor is its [limits](#gas-sponsorship), and using them up closes the station for everyone until midnight UTC.
 - An `approveHash` approval is permanent. There is no revoke, and it survives a key rotation.
-- The sponsor charges the maximum fee. Unused gas is not refunded in USDC.
+- The repay covers the maximum fee. The unused part stays in the account as test ETH, not USDC.
 - The Uniswap pools are test liquidity we seeded. Their prices are what we set.
 - Recovery and notifications use our private Blob store. Notifications also need the push watcher running.
-- Devnet-1 and larger leanSPHINCS parameters may change the signature format, which would need new accounts.
+- A later devnet may change the signature or the transaction format, which would need new accounts.
 
 ## Daisugi Falcon archive
 
