@@ -32,10 +32,10 @@ export const daisugiLean = {
   proof: (signature: Hex) => bytes(signature, 7740),
 } as const;
 
-// EIP-8141 master d2bd6d42 with EIPs #12932, #12973 and #12974 (open on 19 Dec), leanSPHINCS at lean-sphincs 27c690a4.
+// EIP-8141 at 19ca3abf, the commit hegota-devnet-1 pins, with leanSPHINCS at lean-sphincs 27c690a4.
 export const hegotaFixture = {
-  id: "hegota-devnet-1-d2bd6d42",
-  envelope: "8141-shake256-40-d2bd6d42",
+  id: "hegota-devnet-1-19ca3abf",
+  envelope: "8141-shake256-40-19ca3abf",
   signer: "lean-sphincs-27c690a4",
   /** The sizes of packages/lean/hegota, the one definition. */
   publicKeyBytes: PK_LEN,

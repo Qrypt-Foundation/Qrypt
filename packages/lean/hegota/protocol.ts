@@ -1,5 +1,5 @@
 /**
- * EIP-8141's LEANSPHINCS_VERIFIER (0x81a3) as ethereum/EIPs PR #12932 (head 4cebdca7c) defines it, and the signer's
+ * EIP-8141's LEANSPHINCS_VERIFIER (0x81a3) as the EIP defines it at 19ca3abf, and the signer's
  * seam for callers: `signDigest` signs a 40-byte message, the signing hash or an explicit claim message, as given.
  * Building the claim, resolving a zero message to the signing hash and filling proof frames belong to
  * packages/protocol. Offline only: no RPC, no key storage, no submission.

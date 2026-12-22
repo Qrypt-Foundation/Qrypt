@@ -99,7 +99,7 @@ export interface BuildV3Params {
   calls: CallV3[];
   /** All calls succeed or none take effect (ATOMIC_BATCH on all but the last). A repay stays outside the batch. */
   atomic?: boolean;
-  /** `maxFee = maxFeePerGas x feeGas(tx)` (`maxGas` with the 64 floor until #12973 is live). The tip defaults to `maxFeePerGas`. */
+  /** `maxFee = maxFeePerGas x maxGas(tx)`. The tip defaults to `maxFeePerGas`. */
   fees: { maxFeePerGas: bigint; priorityFeePerGas?: bigint };
   payment: PaymentV3;
   /** More 40-byte keys that sign the transaction, such as a rotation's new key. */

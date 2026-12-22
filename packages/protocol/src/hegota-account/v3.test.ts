@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { concat, encodeFunctionResult, keccak256, toHex, type Address, type Hex } from "viem";
 import { LeanSphincs, signDigest } from "../../../lean/hegota/protocol.js";
-import { feeGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { maxGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { signHegota } from "../hegota-sign.js";
 import { authMessage40, authorizeAccount } from "./server.js";
 import { StaleTransaction, checkSponsoredV3, checkStationV3, type SponsorPolicyV3, type StationPolicyV3 } from "./sponsor.js";
@@ -80,10 +80,10 @@ describe("buildV3", () => {
     assert.ok(repay >= repayUsdc(tx.maxFee, terms.usdcPerEth));
     assert.equal(prefixExecution(tx), GAS_V3.proof + GAS_V3.secpProof + GAS_V3.verify + GAS_V3.pay);
   });
-  it("escrows feeGas, within the few hundred gas its calldata's zero bytes save", () => {
+  it("escrows max_gas, within the few hundred gas its calldata's zero bytes save", () => {
     for (const calls of [[paymentCall(TO, 1000n)], Array.from({ length: 6 }, () => erc20TransferCall(TEUR, TO, 2n))]) {
       const { tx } = buildV3(params({ calls }));
-      const least = 50_000_000n * feeGas(tx);
+      const least = 50_000_000n * maxGas(tx);
       assert.ok(tx.maxFee >= least && tx.maxFee < least + 50_000_000n * 200n);
     }
   });
@@ -106,7 +106,7 @@ describe("buildV3", () => {
           assert.equal(topUp, short < 0n ? 0n : short > tx.maxFee ? tx.maxFee : short);
           assert.equal(repay, repayUsdc(topUp + TOP_UP_FEE, terms.usdcPerEth));
           assert.equal(tx.frames[2].data, erc20TransferData(SPONSOR, repay));
-          assert.ok(tx.maxFee >= maxFeePerGas * feeGas(tx));
+          assert.ok(tx.maxFee >= maxFeePerGas * maxGas(tx));
           const s = buildV3(params({ calls, fees: { maxFeePerGas } }));
           assert.equal(s.repay, repayUsdc(s.tx.maxFee, terms.usdcPerEth));
         }

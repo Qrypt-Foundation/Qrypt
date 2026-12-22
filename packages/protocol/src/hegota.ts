@@ -1,4 +1,4 @@
-// EIP-8141 frame transactions for hegota-devnet-1: master d2bd6d42 plus EIPs #12932 and #12973, with #12974 behind a switch.
+// EIP-8141 frame transactions for hegota-devnet-1: the EIP at 19ca3abf, as execution-specs tests-hegota-devnet@v1.0.0 runs it.
 // Offline only. No signer, RPC or admission policy.
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
 import { LEANSPHINCS_VERIFIER } from "../../lean/hegota/protocol.js";
@@ -31,28 +31,20 @@ export const SECP_CLAIM_PREFIX: Hex = "0x2020";
 export const LEAN_CLAIM_PREFIX: Hex = toHex(new Uint8Array([hegotaFixture.publicKeyBytes, hegotaFixture.messageBytes]));
 
 const WARM_ACCESS = 100n;
-/** EIPs #12932: 23,500 for the native verifier, plus warm access to it. */
+/** 23,500 for the native verifier, plus warm access to it. */
 export const LEANSPHINCS_PROOF_GAS = 23_500n + WARM_ACCESS;
 export const SECP256K1_PROOF_GAS = 3_000n + WARM_ACCESS;
-export const FRAME_TX_INTRINSIC_COST = 9_000n;
+/** The EIP's text says 9,000, which is deferred to devnet-2. Devnet-1 and its release charge 12,000. */
+export const FRAME_TX_INTRINSIC_COST = 12_000n;
 export const FRAME_TX_PER_FRAME_COST = 475n;
 export const TX_VALUE_COST = 6_000n;
 export const FLOOR_GAS_PER_BYTE = 64n;
-/**
- * EIPs #12973 (open): proof bytes for the two protocol verifiers. `maxGas` reads the spec with it. If #12973 is dropped,
- * set this to FLOOR_GAS_PER_BYTE.
- */
-export const SIGNATURE_FLOOR_GAS_PER_BYTE = 48n;
-/**
- * Whether the network runs #12973's lower proof floor. Off, `feeGas` (what the builders escrow) prices proof bytes at the
- * full 64 per byte, which covers the network either way. Set true once devnet-1 is seen charging the 48 floor.
- */
-export const PROOF_FLOOR_12973_LIVE: boolean = false;
-/**
- * EIPs #12974 (open): JSON-RPC would name a transaction by its 32-byte signature hash. Off: reth hegota-devnet-1 at
- * 8e77317 names it by `keccak256(raw)` and returns null for `eth_getTransactionByHash(sigHash)`. Set true if #12974 lands.
- */
-export const TX_HASH_IS_SIG_HASH: boolean = false;
+/** Proof bytes of the two protocol verifiers. */
+export const PROOF_FLOOR_GAS_PER_BYTE = 48n;
+export const TX_MAX_GAS_LIMIT = 16_777_216n;
+export const TX_MAX_TOTAL_GAS_LIMIT = 4_294_967_295n;
+/** Marks a proof frame whose proof is elided, in the preimage of the signature hash only. */
+export const ELIDED_FLAG = 0x40;
 
 type Item = Hex | Item[];
 function requireField(ok: boolean, field: string): asserts ok {
@@ -115,19 +107,20 @@ export function decodeClaim(data: Hex): Claim & { claim: Hex; proof: Hex } {
 const claimsSigHash = (msg: Hex) => (size(msg) === 32 || size(msg) === 40) && isZero(msg);
 
 function frameItem(f: ProofFrame, signing: boolean): Item {
-  const data = bytes(f.data);
-  let elided: Item = data;
+  let flags = f.flags;
+  let data = bytes(f.data);
   if (signing && f.mode === 3) {
     const { claim, proof } = decodeClaim(data);
-    elided = [claim, integer(BigInt(size(proof)))];
+    flags |= ELIDED_FLAG;
+    data = concat([claim, toHex(size(proof), { size: 4 })]);
   }
   return [
     integer(BigInt(f.mode)),
-    integer(BigInt(f.flags)),
+    integer(BigInt(flags)),
     f.target === null ? "0x" : bytes(f.target, 20),
     [integer(f.execution, 64), integer(f.state, 64)],
     integer(f.value),
-    elided,
+    data,
   ];
 }
 
@@ -135,21 +128,22 @@ function encode(tx: HegotaTx, signing: boolean) {
   requireField(tx.revision === hegotaFixture.envelope && !("signatures" in tx), "revision");
   requireField(tx.frames.length > 0 && tx.frames.length <= 64, "frame count");
   requireField(tx.nonce < (1n << 64n) - 1n, "nonce");
-  let total = 0n;
   const frames = tx.frames.map((f, i) => {
+    requireField(!(f.flags & ELIDED_FLAG), "elided proof (flag 0x40): this is a signing preimage, not a transaction");
     requireField(
       [0, 1, 2, 3].includes(f.mode) && Number.isInteger(f.flags) && f.flags >= 0 && f.flags <= 7,
       "mode or flags",
     );
     requireField(f.mode === 2 || f.value === 0n, "value");
-    total += f.execution + f.state;
-    requireField(total < 1n << 64n, "gas sum");
     if (f.mode === 3) {
       requireField((!i || tx.frames[i - 1].mode === 3) && f.flags === 0 && f.state === 0n, "proof position or limits");
       claimLength(f.data);
     }
     return frameItem(f, signing);
   });
+  const gas = gasLimits(tx);
+  requireField(gas.execution <= TX_MAX_GAS_LIMIT, "execution gas: over 16,777,216");
+  requireField(gas.execution + gas.state <= TX_MAX_TOTAL_GAS_LIMIT, "total gas: over 4,294,967,295");
   const blobs = tx.blobs.map((hash) => {
     requireField(bytes(hash, 32).startsWith("0x01"), "blob version");
     return hash;
@@ -162,7 +156,7 @@ function encode(tx: HegotaTx, signing: boolean) {
       integer(tx.nonce),
       bytes(tx.sender, 20),
       frames,
-      [integer(tx.maxFee), integer(tx.priorityFee)],
+      [integer(tx.maxFee, 128), integer(tx.priorityFee, 128)],
       blobs,
     ]),
   ]);
@@ -201,15 +195,16 @@ export function decodeHegota(raw: Hex): HegotaTx {
   return tx;
 }
 
-/** `0x06 ‖ rlp(tx)` with each proof elided to `[claim, len(proof)]`, the claim as encoded. */
+/** `0x06 ‖ rlp(tx)` with each proof frame's flags gaining 0x40 and its data `claim ‖ uint32be(len(proof))`, the claim as encoded. */
 export const signingPreimage = (tx: HegotaTx) => encode(tx, true);
 /** `compute_sig_hash_40`. */
 export const sigHash40 = (tx: HegotaTx): Hex => bytesToHex(shake256(hexToBytes(signingPreimage(tx)), 40));
 /** What a secp256k1 key signs: the first 32 bytes of `sigHash40`, not a Keccak hash. */
 export const sigHash = (tx: HegotaTx): Hex => part(sigHash40(tx), 0, 32);
-/** The hash peers use for the exact bytes, proofs included. */
+/** The hash that names the transaction in JSON-RPC. Proofs of the same length share it. */
+export const txHash = sigHash;
+/** EIP-8141's payload hash, over the exact bytes, proofs included. Peers request and relay by it; JSON-RPC does not use it. */
 export const fullHash = (tx: HegotaTx): Hex => keccak256(encodeHegota(tx));
-export const txHash = (tx: HegotaTx): Hex => (TX_HASH_IS_SIG_HASH ? sigHash(tx) : fullHash(tx));
 
 export interface ResolvedClaim {
   verifier: Address;
@@ -243,9 +238,8 @@ export function hegotaHashes(tx: HegotaTx) {
         verifierInput: concat([resolved, proof]),
       };
     });
-  const full = fullHash(tx);
   const narrow = part(wide, 0, 32);
-  return { sigHash40: wide, sigHash: narrow, txHash: TX_HASH_IS_SIG_HASH ? narrow : full, fullHash: full, claims };
+  return { sigHash40: wide, sigHash: narrow, txHash: narrow, fullHash: fullHash(tx), claims };
 }
 
 function tokens(data: Hex) {
@@ -254,8 +248,8 @@ function tokens(data: Hex) {
   return n;
 }
 
-/** `calculate_frame_transaction_intrinsic_cost`, with the proof floor of EIPs #12973 unless `proofFloor` says otherwise. */
-export function intrinsicGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_BYTE): { execution: bigint; floor: bigint } {
+/** `calculate_frame_transaction_intrinsic_cost`. */
+export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint } {
   let execution = FRAME_TX_INTRINSIC_COST + FRAME_TX_PER_FRAME_COST * BigInt(tx.frames.length);
   let floor = FRAME_TX_INTRINSIC_COST;
   for (const f of tx.frames) {
@@ -264,8 +258,8 @@ export function intrinsicGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_
       const { claim, proof } = decodeClaim(f.data);
       const proofBytes = BigInt(size(proof));
       execution += 4n * (tokens(claim) + 4n * proofBytes);
-      const signature = same(f.target, SECP256K1_VERIFIER) || same(f.target, LEANSPHINCS_VERIFIER) ? proofBytes : 0n;
-      floor += FLOOR_GAS_PER_BYTE * (frameBytes - signature) + proofFloor * signature;
+      const priced = same(f.target, SECP256K1_VERIFIER) || same(f.target, LEANSPHINCS_VERIFIER) ? proofBytes : 0n;
+      floor += FLOOR_GAS_PER_BYTE * (frameBytes - priced) + PROOF_FLOOR_GAS_PER_BYTE * priced;
     } else {
       execution += 4n * tokens(f.data);
       floor += FLOOR_GAS_PER_BYTE * frameBytes;
@@ -275,16 +269,20 @@ export function intrinsicGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_
   return { execution, floor };
 }
 
-/** `validate_frame_transaction(tx).max_gas`: the gas the max fee must cover at the base fee. */
-export function maxGas(tx: HegotaTx, proofFloor = SIGNATURE_FLOOR_GAS_PER_BYTE): bigint {
-  const { execution, floor } = intrinsicGas(tx, proofFloor);
-  const budget = tx.frames.reduce((s, f) => s + f.execution + f.state, 0n);
-  const state = tx.frames.reduce((s, f) => s + f.state, 0n);
-  return execution + budget > floor + state ? execution + budget : floor + state;
+/** The transaction's total gas limit in its two dimensions. The calldata floor counts against the execution one. */
+function gasLimits(tx: HegotaTx) {
+  const { execution, floor } = intrinsicGas(tx);
+  const standard = tx.frames.reduce((s, f) => s + f.execution, execution);
+  return { execution: standard > floor ? standard : floor, state: tx.frames.reduce((s, f) => s + f.state, 0n) };
 }
 
-/** The gas a builder escrows (`maxFee = maxFeePerGas x feeGas(tx)`): `maxGas`, with the 64 floor until PROOF_FLOOR_12973_LIVE. */
-export const feeGas = (tx: HegotaTx): bigint => maxGas(tx, PROOF_FLOOR_12973_LIVE ? SIGNATURE_FLOOR_GAS_PER_BYTE : FLOOR_GAS_PER_BYTE);
+/** `validate_frame_transaction(tx).max_gas`: the gas the max fee must cover at the base fee, and what a builder escrows. */
+export function maxGas(tx: HegotaTx): bigint {
+  const { execution, state } = gasLimits(tx);
+  return execution + state;
+}
+/** The account builders' name for `maxGas`. */
+export const feeGas = maxGas;
 
 /**
  * A leanSPHINCS PROOF frame. With no `message`, the 40 zero bytes on the wire stand for the 40-byte signature hash,

@@ -1,7 +1,8 @@
 import { endpoint } from "../hegota/rpc"
+import { hegotaHashes } from "../../../../packages/protocol/src/hegota"
 import { hegota, rebuildHegota, type HegotaRpcTx } from "../../../../packages/protocol/src/hegota-network"
 import { network } from "../../../../packages/protocol/src/networks"
-import { decodeHegotaTx, decodeDaisugi } from "./decode"
+import { decodeHegotaTx, decodeDaisugi, describeError, REVISIONS } from "./decode"
 // Read-only lookup. Four public JSON-RPC reads; nothing is signed or sent.
 import { keccak256, isAddressEqual, type Address, type Hex } from "viem"
 import { checkNetwork, daisugi } from "../../../../packages/protocol/src/profiles"
@@ -126,7 +127,7 @@ export interface Live {
   archived?: boolean
   hash: Hex
   tx: Inspected
-  /** The rebuilt envelope hashes to the requested hash, so the decoded fields are the signed ones. */
+  /** The rebuilt envelope hashes to the requested hash, so the decoded fields are the ones it names. */
   rebuiltMatches: boolean
   raw: Hex
   receipt?: Receipt
@@ -148,6 +149,30 @@ function checkChain() {
 }
 
 const bit = (h: Hex) => (BigInt(h) === 1n ? 1 : 0)
+
+/** A node on devnet-1's rules names a frame transaction by its signature hash. One that uses the payload hash still decodes. */
+function inspectHegota(json: HegotaRpcTx, hash: Hex) {
+  let rebuilt: ReturnType<typeof rebuildHegota>
+  try {
+    rebuilt = rebuildHegota(json)
+  } catch (e) {
+    throw Error(`The node returned a transaction that ${REVISIONS.hegota.envelope} does not accept. ${describeError(e)}.`, { cause: e })
+  }
+  const { txHash, fullHash } = hegotaHashes(rebuilt.tx)
+  const inspected = decodeHegotaTx(rebuilt.raw)
+  const names = { [txHash]: "transaction", [fullHash]: "payload" } as Record<Hex, "transaction" | "payload" | undefined>
+  const named = names[json.hash.toLowerCase() as Hex]
+  if (named !== "transaction")
+    inspected.findings.unshift({
+      title: named ? "This node names the transaction by its payload hash" : "This node names the transaction by another hash",
+      detail: named
+        ? `EIP-8141 names a frame transaction by its signature hash, ${txHash}. This node uses ${fullHash}, the hash of the exact bytes with their proofs, so a node on the final rules does not find it under that name.`
+        : `Its fields give the transaction hash ${txHash}, but the node reports ${json.hash}. The node may run other Hegotá rules, or its JSON may differ from what was signed.`,
+      source: "derived",
+      tone: named ? "warn" : "bad",
+    })
+  return { raw: rebuilt.raw, inspected, matches: names[hash] !== undefined }
+}
 
 export async function lookup(hash: Hex, signal: AbortSignal, native = false): Promise<Live> {
   if (!native) {
@@ -209,30 +234,33 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
     query<RpcReceipt | null>("eth_getTransactionReceipt", [hash], signal),
   ])
   if (!json)
-    throw Error("This network has no transaction with this hash. It may be on another network or dropped from the mempool.")
+    throw Error(
+      "This network has no transaction with this hash. It may be on another network or dropped from the mempool." +
+        (native ? " Hegotá names a transaction by its signature hash, not by the Keccak hash of its bytes." : "")
+    )
   if (BigInt(json.type) !== 6n)
     throw Error(`This is a type ${BigInt(json.type)} transaction, not an EIP-8141 frame transaction.`)
-  if (json.hash?.toLowerCase() !== hash.toLowerCase()) throw Error("Node returned a different transaction than requested.")
+  const requested = hash.toLowerCase() as Hex
   const { raw, matches, inspected } = (() => {
-    if (native) {
-      const { raw } = rebuildHegota(json as unknown as HegotaRpcTx)
-      return { raw, matches: true, inspected: decodeHegotaTx(raw) }
-    }
+    if (native) return inspectHegota(json as unknown as HegotaRpcTx, requested)
     const { tx, raw, matches } = rebuild(json, LIMITS.frames)
     return { raw, matches, inspected: fromDaisugi(tx, raw) }
   })()
-  inspected.hashes[0] = {
-    label: "Transaction hash",
-    value: hash.toLowerCase() as Hex,
-    source: "node",
-    note: matches
-      ? "Requested hash. The rebuilt envelope hashes to it."
-      : "Requested hash. The rebuilt envelope does not hash to it.",
-  }
+  if (json.hash.toLowerCase() !== requested && !(native && matches))
+    throw Error("Node returned a different transaction than requested.")
+  if (!native)
+    inspected.hashes[0] = {
+      label: "Transaction hash",
+      value: requested,
+      source: "node",
+      note: matches
+        ? "Requested hash. The rebuilt envelope hashes to it."
+        : "Requested hash. The rebuilt envelope does not hash to it.",
+    }
   const live: Live = { hash, tx: inspected, rebuiltMatches: matches, raw }
   if (rpcReceipt) {
     if (
-      rpcReceipt.transactionHash?.toLowerCase() !== hash.toLowerCase() ||
+      rpcReceipt.transactionHash?.toLowerCase() !== json.hash.toLowerCase() ||
       json.blockHash !== rpcReceipt.blockHash ||
       json.blockNumber !== rpcReceipt.blockNumber
     )
@@ -242,7 +270,8 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
     const gasUsed = BigInt(rpcReceipt.gasUsed)
     const price = rpcReceipt.effectiveGasPrice ? BigInt(rpcReceipt.effectiveGasPrice) : undefined
     const frames: FrameOutcome[] = (rpcReceipt.frameReceipts ?? []).map((f) => {
-      const outcome = RESULTS.includes(f.outcome as FrameResult) ? f.outcome : undefined
+      // EIP-8141 status 2 is a frame that never ran, because an earlier frame of its atomic batch failed.
+      const outcome = RESULTS.includes(f.outcome as FrameResult) ? f.outcome : BigInt(f.status) === 2n ? "skipped" : undefined
       return {
         status: outcome ? (outcome === "succeeded" ? 1 : 0) : bit(f.status),
         outcome,
@@ -279,7 +308,7 @@ export async function lookup(hash: Hex, signal: AbortSignal, native = false): Pr
 
 function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
   const out: Finding[] = []
-  if (!rebuiltMatches)
+  if (!rebuiltMatches && tx.revision === "daisugi")
     out.push({
       title: "Rebuilt envelope does not match the hash",
       detail: "The node's JSON re-encodes to different bytes, so some decoded fields may differ from what was signed.",
@@ -340,7 +369,7 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
       })
       continue
     }
-    const failed = batch.filter((i) => frames[i]?.status === 0)
+    const failed = batch.filter((i) => frames[i]?.status === 0 && frames[i].outcome !== "skipped")
     const succeeded = batch.filter((i) => frames[i]?.status === 1)
     if (failed.length && succeeded.length)
       out.push({
@@ -352,7 +381,8 @@ function liveFindings({ tx, receipt, rebuiltMatches }: Live): Finding[] {
   }
   for (const f of tx.frames) {
     const deadline = f.call?.raw.name === "execute" ? f.call.raw.args[2] : undefined
-    if (typeof deadline === "bigint" && frames[f.index]?.status === 0 && receipt.block.timestamp > deadline)
+    const outcome = frames[f.index]
+    if (typeof deadline === "bigint" && outcome?.status === 0 && outcome.outcome !== "skipped" && receipt.block.timestamp > deadline)
       out.push({
         title: `Frame ${f.index} likely failed on its deadline`,
         detail: `The block timestamp ${receipt.block.timestamp} is ${receipt.block.timestamp - deadline}s past the router deadline ${deadline}.`,

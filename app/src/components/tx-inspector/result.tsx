@@ -152,27 +152,33 @@ function Summary({ tx, hash, receipt, pending, raw, origin }: ResultProps) {
 }
 
 function Fees({ tx, receipt }: { tx: Inspected; receipt?: Receipt }) {
-  const ceiling = tx.intrinsicBound === undefined ? undefined : tx.declaredGas + tx.intrinsicBound
+  const ceiling = tx.gasLimit ?? (tx.intrinsicBound === undefined ? undefined : tx.declaredGas + tx.intrinsicBound)
   const rows: { label: string; value: string; source: Source; note?: string }[] = [
     {
-      label: tx.revision === "daisugi" ? "Max fee (total cap)" : "Max fee field",
+      label: "Max fee (total cap)",
       value: wei(tx.maxFee),
       source: "decoded",
-      note: tx.revision === "daisugi" ? "Total wei the payer can be charged, not a per-gas price" : "As encoded in this revision",
+      note: "Total wei the payer can be charged, not a per-gas price",
     },
     { label: "Max priority fee", value: gwei(tx.priorityFee), source: "decoded", note: "Per gas" },
     { label: "Declared frame gas", value: num(tx.declaredGas), source: "derived", note: "Sum of execution and state limits" },
   ]
-  if (tx.intrinsicBound !== undefined && ceiling)
-    rows.push(
-      { label: "Intrinsic gas bound", value: num(tx.intrinsicBound), source: "derived", note: "Qrypt builder upper bound" },
-      {
-        label: "Implied max fee per gas",
-        value: gwei(tx.maxFee / ceiling),
-        source: "inferred",
-        note: "Max fee ÷ (frame gas + intrinsic bound), if the builder used that bound",
-      },
-    )
+  if (tx.intrinsicBound !== undefined)
+    rows.push({ label: "Intrinsic gas bound", value: num(tx.intrinsicBound), source: "derived", note: "Qrypt builder upper bound" })
+  if (tx.gasLimit !== undefined)
+    rows.push({
+      label: "Total gas limit",
+      value: num(tx.gasLimit),
+      source: "derived",
+      note: "The larger of intrinsic plus frame execution gas and the calldata floor, plus state gas. The max fee must cover it at the base fee",
+    })
+  if (ceiling)
+    rows.push({
+      label: "Implied max fee per gas",
+      value: gwei(tx.maxFee / ceiling),
+      source: "inferred",
+      note: tx.gasLimit === undefined ? "Max fee ÷ (frame gas + intrinsic bound), if the builder used that bound" : "Max fee ÷ total gas limit",
+    })
   if (receipt) {
     rows.push({ label: "Gas used", value: num(receipt.gasUsed), source: "node" })
     if (receipt.effectiveGasPrice !== undefined)
@@ -393,7 +399,7 @@ function Frames({ tx, receipt }: { tx: Inspected; receipt?: Receipt }) {
   const rolledBack = new Set<number>()
   if (receipt)
     for (const b of tx.batches)
-      if (!b.some((i) => receipt.frames[i]?.outcome) && b.some((i) => receipt.frames[i]?.status === 0))
+      if (b.some((i) => receipt.frames[i]?.status === 0))
         b.forEach((i) => receipt.frames[i]?.status === 1 && rolledBack.add(i))
   return (
     <Card>

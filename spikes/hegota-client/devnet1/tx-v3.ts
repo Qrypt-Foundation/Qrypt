@@ -1,12 +1,11 @@
 // Qrypt's own devnet-1 transactions in the reference client: packages/protocol builds them (buildV3, buildSweepV3,
 // deployCalldataV3), packages/lean signs them, the sponsor policy (checkSponsoredV3) judges them against the reference
-// chain's own reads, and frames_v3.py executes them in the execution-specs client (PR #4209 + eels.patch). Offline,
+// chain's own reads, and frames_v3.py executes them in execution-specs tests-hegota-devnet@v1.0.0, unpatched. Offline,
 // public test keys only. Writes spikes/hegota-client/evidence/tx-v3-report.json.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   concat,
@@ -21,7 +20,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { LeanSphincs } from "../../../packages/lean/hegota/protocol.ts";
-import { FLOOR_GAS_PER_BYTE, encodeHegota, feeGas, fillSecpProof, hegotaHashes, intrinsicGas, maxGas, sigHash, type HegotaTx } from "../../../packages/protocol/src/hegota.ts";
+import { encodeHegota, fillSecpProof, hegotaHashes, intrinsicGas, maxGas, sigHash, type HegotaTx } from "../../../packages/protocol/src/hegota.ts";
 import { signHegota } from "../../../packages/protocol/src/hegota-sign.ts";
 import { checkSponsoredV3 } from "../../../packages/protocol/src/hegota-account/sponsor.ts";
 import {
@@ -47,19 +46,12 @@ import {
   identityV3,
 } from "../../../packages/protocol/src/hegota-account/v3.ts";
 import mockUsdc from "../fixtures/mock-usdc.json" with { type: "json" };
-import { here } from "../env.ts";
-
-const cache = process.env.QRYPT_HEGOTA_DEVNET1_CACHE ?? join(homedir(), ".cache", "qrypt-hegota-devnet1");
-const python = join(cache, "execution-specs", ".venv", "bin", "python");
+import { here, python } from "../env.ts";
 
 const CHAIN_ID = 1337n;
 const ETH = 10n ** 18n;
 const USDC = 10n ** 6n;
-/**
- * The wallet's price (0.05 gwei) over the harness block's base fee of 7. The harness does not apply EIPs #12973 (48 gas
- * per proof byte in the floor) as `maxGas` does, so its `max_gas` is higher. `feeGas`, what `buildV3` escrows, prices
- * proof bytes at 64 until #12973 is live, so it must equal the harness's `max_gas`.
- */
+/** The wallet's price (0.05 gwei) over the harness block's base fee of 7. */
 const FEES = { maxFeePerGas: 50_000_000n, priorityFeePerGas: 1n };
 const RATE = 3_000n * USDC;
 
@@ -120,8 +112,10 @@ interface Sent {
   gasUsed?: number;
   payer?: Hex;
   sigHash40?: Hex;
+  txHash?: Hex;
   maxGas?: number;
   intrinsicExecution?: number;
+  calldataFloor?: number;
   receiptFrames?: FrameReceipt[];
 }
 const send = async (raw: Hex) => (await ask({ op: "send", raw })) as Sent;
@@ -138,7 +132,7 @@ async function type2(from: typeof operator, to: Address, data: Hex, value: bigin
 const terms = { sponsor: sponsor.address.toLowerCase() as Address, usdc: TOKEN, usdcPerEth: RATE };
 const pays = {
   sponsor: { kind: "sponsor", ...terms } as PaymentV3,
-  station: { kind: "station", ...terms } as PaymentV3,
+  station: { kind: "station", ...terms, balance: 0n, topUpFeeWei: 0n } as PaymentV3,
   self: { kind: "self" } as PaymentV3,
 };
 const params = async (signer: LeanSphincs, payment: PaymentV3, calls: CallV3[], extra: Partial<BuildV3Params> = {}): Promise<BuildV3Params> => ({
@@ -176,9 +170,7 @@ interface Shape {
   statuses?: number[];
   payer?: Hex;
   gasUsed?: number;
-  tsMaxGas: string;
-  tsFeeGas?: string;
-  referenceMaxGas?: number;
+  maxGas: string;
   maxFee: string;
   prefixExecution: string;
   frameExecutionGas?: number[];
@@ -191,20 +183,17 @@ async function run(name: string, why: string, tx: HegotaTx, signers: LeanSphincs
   const out = await send(encodeHegota(signed));
   assert.equal(out.rawIsCanonical, true, `${name}: canonical encoding`);
   assert.equal(out.sigHash40, hegotaHashes(signed).sigHash40, `${name}: the reference signing hash equals sigHash40`);
-  assert.equal(BigInt(out.intrinsicExecution!), intrinsicGas(signed).execution, `${name}: intrinsic execution gas`);
-  if (out.maxGas !== undefined) {
-    assert.equal(BigInt(out.maxGas), maxGas(signed, FLOOR_GAS_PER_BYTE), `${name}: max_gas without #12973`);
-    assert.ok(feeGas(signed) >= BigInt(out.maxGas), `${name}: the escrow covers the network without #12973`);
-  }
+  assert.equal(out.txHash, hegotaHashes(signed).txHash, `${name}: the reference transaction hash equals txHash`);
+  assert.deepEqual({ execution: BigInt(out.intrinsicExecution!), floor: BigInt(out.calldataFloor!) }, intrinsicGas(signed), `${name}: intrinsic gas and calldata floor`);
+  assert.equal(BigInt(out.maxGas!), maxGas(signed), `${name}: max_gas`);
+  assert.equal(signed.maxFee, FEES.maxFeePerGas * BigInt(out.maxGas!), `${name}: the escrow is max_gas at the wallet's price`);
   shapes.push({
     name,
     why,
     statuses: out.receiptFrames?.map((f) => f.status),
     payer: out.payer,
     gasUsed: out.gasUsed,
-    tsMaxGas: maxGas(signed).toString(),
-    tsFeeGas: feeGas(signed).toString(),
-    referenceMaxGas: out.maxGas,
+    maxGas: maxGas(signed).toString(),
     maxFee: signed.maxFee.toString(),
     prefixExecution: prefixExecution(signed).toString(),
     frameExecutionGas: out.receiptFrames?.map((f) => f.executionGasUsed),
@@ -288,16 +277,16 @@ assert.equal(await tokenBalance(TOKEN, account), 100n * USDC, "100 test USDC min
   assert.match(policy?.message ?? "", /not by the account's current key/, "the sponsor policy refuses the old key");
   const out = await send(encodeHegota(signed));
   assert.equal(out.included, false, "the old key's transaction is invalid");
-  shapes.push({ name: "old-key-after-rotation", why: "Key A after the rotation: the policy refuses it and the reference client rejects it (VERIFY reverts).", tsMaxGas: maxGas(tx).toString(), maxFee: tx.maxFee.toString(), prefixExecution: prefixExecution(tx).toString() });
+  shapes.push({ name: "old-key-after-rotation", why: "Key A after the rotation: the policy refuses it and the reference client rejects it (VERIFY reverts).", maxGas: maxGas(tx).toString(), maxFee: tx.maxFee.toString(), prefixExecution: prefixExecution(tx).toString() });
 }
 
 // ---- Gas station: top-up, then a self-paid transaction that repays in USDC -----------------------------------------------------
 {
-  const topUp = 10n ** 15n;
-  await type2(sponsor, account, "0x", topUp, 60_000n);
-  const before = { eth: await eth(account), sponsorUsdc: await tokenBalance(TOKEN, sponsor.address) };
+  const sponsorUsdc = await tokenBalance(TOKEN, sponsor.address);
   const { tx, repay } = buildV3(await params(B, pays.station, [erc20TransferCall(TOKEN, RECIPIENT, 1n * USDC)]));
-  const { out } = await run("station", "Top-up of 0.001 test ETH from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.", tx, [B], repay);
+  await type2(sponsor, account, "0x", tx.maxFee, 60_000n);
+  const before = { eth: await eth(account), sponsorUsdc };
+  const { out } = await run("station", "Top-up of the maximum fee from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.", tx, [B], repay);
   assert.deepEqual(statuses(out), [1, 1, 1, 1]);
   assert.equal(lower(out.payer!), account);
   const spent = before.eth - (await eth(account));
@@ -331,8 +320,5 @@ assert.equal(await tokenBalance(TOKEN, account), 100n * USDC, "100 test USDC min
 child.stdin.end();
 const out = join(here, "evidence", "tx-v3-report.json");
 writeFileSync(out, JSON.stringify({ account, newAccount, sponsor: sponsor.address, fees: FEES.maxFeePerGas.toString(), baseFee: 7, shapes }, null, 2) + "\n");
-for (const s of shapes) console.log(`${s.name.padEnd(26)} statuses ${JSON.stringify(s.statuses ?? "rejected").padEnd(18)} gasUsed ${String(s.gasUsed ?? "-").padStart(9)} maxGas ts ${s.tsMaxGas.padStart(9)} ref ${String(s.referenceMaxGas ?? "-").padStart(9)} prefix ${s.prefixExecution}`);
+for (const s of shapes) console.log(`${s.name.padEnd(26)} statuses ${JSON.stringify(s.statuses ?? "rejected").padEnd(18)} gasUsed ${String(s.gasUsed ?? "-").padStart(9)} maxGas ${s.maxGas.padStart(9)} prefix ${s.prefixExecution}`);
 console.log(`ok: ${shapes.length} TypeScript-built shapes; wrote ${out}`);
-console.log(
-  "note: the reference client is EELS #4209 plus Qrypt's eels.patch. The patch, not upstream code, makes a 40-byte zero message in a HASCLAIM claim stand for the signing hash, as the EIP-8141 master text reads; a pass here checks v3 against that reading.",
-);
