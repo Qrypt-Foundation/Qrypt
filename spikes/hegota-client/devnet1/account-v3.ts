@@ -1,11 +1,11 @@
-// Qrypt account v3 on Hegotá devnet-1 rules, judged by the execution-specs reference client (PR #4209 + eels.patch).
+// Qrypt account v3 on Hegotá devnet-1 rules, judged by execution-specs tests-hegota-devnet@v1.0.0, unpatched.
 // Qrypt supplies the account bytes and calldata (packages/protocol/src/hegota-account/v3.ts); account_v3.py builds,
 // signs and executes every transaction with the reference client's own code. Offline, public test seeds only.
 // Writes spikes/hegota-client/evidence/account-v3-report.json.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { concat, keccak256, pad, size, slice, toHex, type Hex } from "viem";
 import {
@@ -24,10 +24,7 @@ import {
   SIGNER_CALLDATA,
   storageWords,
 } from "../../../packages/protocol/src/hegota-account/v3.ts";
-import { here } from "../env.ts";
-
-const cache = process.env.QRYPT_HEGOTA_DEVNET1_CACHE ?? join(homedir(), ".cache", "qrypt-hegota-devnet1");
-const python = join(cache, "execution-specs", ".venv", "bin", "python");
+import { here, python } from "../env.ts";
 const script = join(here, "devnet1", "account_v3.py");
 
 interface FrameReceipt { status: number; executionGasUsed: number; stateGasUsed: number; logTopics: Hex[][] }
@@ -206,6 +203,3 @@ const out = join(here, "evidence", "account-v3-report.json");
 writeFileSync(out, JSON.stringify({ runtime: RUNTIME_V3, runtimeKeccak: keccak256(RUNTIME_V3), keys: pks, address, artifacts, gas, verdicts, reference: report }, null, 2) + "\n");
 console.log(JSON.stringify({ ok: true, cases: Object.keys(verdicts).length, gas }, null, 2));
 console.log(`wrote ${out}`);
-console.log(
-  "note: the reference client is EELS #4209 plus Qrypt's eels.patch. The patch, not upstream code, makes a 40-byte zero message in a HASCLAIM claim stand for the signing hash, as the EIP-8141 master text reads; a pass here checks v3 against that reading.",
-);

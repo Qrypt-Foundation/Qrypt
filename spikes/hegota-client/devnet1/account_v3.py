@@ -1,6 +1,6 @@
 """
-Qrypt account v3 in the execution-specs reference client, at PR #4209's
-head with eels.patch (EIP-8141 master d2bd6d42 plus EIPs #12932).
+Qrypt account v3 in the execution-specs reference client, at the release
+hegota-devnet-1 clients are tested against (tests-hegota-devnet@v1.0.0).
 
 Every transaction is built from the reference client's own types
 (`FrameTransaction`, `Frame`, `FeeMarketTransaction`), hashed with its
@@ -17,7 +17,6 @@ account-v3.ts judges them.
 Public test seeds only. Never fund any address printed here.
 """
 
-import hashlib
 import json
 import os
 import sys
@@ -41,6 +40,7 @@ from ethereum.forks.bogota.transactions import (
     FeeMarketTransaction,
     decode_transaction,
     encode_transaction,
+    get_transaction_hash,
     signing_hash_1559,
 )
 from ethereum.forks.bogota.transactions.frame_transaction import (
@@ -274,6 +274,7 @@ class Chain:
         if isinstance(decoded, FrameTransaction):
             validation = validate_frame_transaction(decoded)
             result["sigHash40"] = hx(compute_frame_signature_hash_40(decoded))
+            result["txHash"] = hx(get_transaction_hash(raw))
             result["maxGas"] = int(validation.max_gas)
             result["intrinsicExecution"] = int(validation.intrinsic.execution)
             result["calldataFloor"] = int(validation.intrinsic.calldata_floor)
@@ -451,8 +452,7 @@ def run(artifacts: Dict[str, Any]) -> Dict[str, Any]:
     step("receive-eth", "type2", lambda: chain.send(type2_tx(chain.nonce(operator), account, b"", 5, 100_000)))
 
     return {
-        "client": "spencer-tb/execution-specs (ethereum/execution-specs PR #4209) + eels.patch",
-        "eelsPatchSha256": hashlib.sha256(Path(__file__).with_name("eels.patch").read_bytes()).hexdigest(),
+        "client": "ethereum/execution-specs tests-hegota-devnet@v1.0.0 (370d8cba2b165287e5c99c9828ece9e869358d5a)",
         "pyLeanPq": py_lean_pq.__version__,
         "chainId": CHAIN_ID,
         "deployerCodeHashMatches": deployer_hash == DEPLOYER_CODE_HASH,

@@ -1,7 +1,7 @@
 """
 A line-oriented reference chain for frame transactions that Qrypt's
 TypeScript builds and signs (buildV3 in packages/protocol). Same client
-and patch as account_v3.py, whose `Chain` it reuses: one block over an
+as account_v3.py, whose `Chain` it reuses: one block over an
 explicit prestate, transactions in the order they arrive.
 
 Each stdin line is one JSON request, and each answer is one JSON line:

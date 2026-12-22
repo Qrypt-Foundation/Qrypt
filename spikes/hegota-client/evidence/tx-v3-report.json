@@ -17,11 +17,9 @@
         1
       ],
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
-      "gasUsed": 569960,
-      "tsMaxGas": "644168",
-      "tsFeeGas": "753560",
-      "referenceMaxGas": 753560,
-      "maxFee": "37678000000000",
+      "gasUsed": 463568,
+      "maxGas": "647168",
+      "maxFee": "32358400000000",
       "prefixExecution": "41700",
       "frameExecutionGas": [
         23600,
@@ -31,7 +29,7 @@
         29912,
         3000
       ],
-      "repay": "113034"
+      "repay": "97076"
     },
     {
       "name": "sponsored-usdc-transfer",
@@ -45,11 +43,9 @@
         1
       ],
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
-      "gasUsed": 574312,
-      "tsMaxGas": "562840",
-      "tsFeeGas": "672232",
-      "referenceMaxGas": 672232,
-      "maxFee": "33611600000000",
+      "gasUsed": 467920,
+      "maxGas": "565840",
+      "maxFee": "28292000000000",
       "prefixExecution": "41700",
       "frameExecutionGas": [
         23600,
@@ -59,7 +55,7 @@
         29912,
         15012
       ],
-      "repay": "100835"
+      "repay": "84876"
     },
     {
       "name": "sponsored-atomic-revert",
@@ -74,11 +70,9 @@
         0
       ],
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
-      "gasUsed": 483048,
-      "tsMaxGas": "667416",
-      "tsFeeGas": "776808",
-      "referenceMaxGas": 776808,
-      "maxFee": "38840400000000",
+      "gasUsed": 376656,
+      "maxGas": "670416",
+      "maxFee": "33520800000000",
       "prefixExecution": "41700",
       "frameExecutionGas": [
         23600,
@@ -89,7 +83,7 @@
         14405,
         5674
       ],
-      "repay": "116522"
+      "repay": "100563"
     },
     {
       "name": "sponsored-rotation",
@@ -104,11 +98,9 @@
         1
       ],
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
-      "gasUsed": 921960,
-      "tsMaxGas": "802136",
-      "tsFeeGas": "1019880",
-      "referenceMaxGas": 1019880,
-      "maxFee": "50994000000000",
+      "gasUsed": 707216,
+      "maxGas": "805136",
+      "maxFee": "40256800000000",
       "prefixExecution": "65300",
       "frameExecutionGas": [
         23600,
@@ -119,18 +111,18 @@
         29912,
         22108
       ],
-      "repay": "152982"
+      "repay": "120771"
     },
     {
       "name": "old-key-after-rotation",
       "why": "Key A after the rotation: the policy refuses it and the reference client rejects it (VERIFY reverts).",
-      "tsMaxGas": "644040",
-      "maxFee": "37671600000000",
+      "maxGas": "647040",
+      "maxFee": "32352000000000",
       "prefixExecution": "41700"
     },
     {
       "name": "station",
-      "why": "Top-up of 0.001 test ETH from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.",
+      "why": "Top-up of the maximum fee from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.",
       "statuses": [
         1,
         1,
@@ -138,11 +130,9 @@
         1
       ],
       "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
-      "gasUsed": 463912,
-      "tsMaxGas": "551400",
-      "tsFeeGas": "659752",
-      "referenceMaxGas": 659752,
-      "maxFee": "32987600000000",
+      "gasUsed": 358560,
+      "maxGas": "554400",
+      "maxFee": "27720000000000",
       "prefixExecution": "33600",
       "frameExecutionGas": [
         23600,
@@ -150,7 +140,7 @@
         29912,
         15012
       ],
-      "repay": "98963"
+      "repay": "83160"
     },
     {
       "name": "self",
@@ -161,11 +151,9 @@
         1
       ],
       "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
-      "gasUsed": 452904,
-      "tsMaxGas": "528152",
-      "tsFeeGas": "636504",
-      "referenceMaxGas": 636504,
-      "maxFee": "31825200000000",
+      "gasUsed": 347552,
+      "maxGas": "531152",
+      "maxFee": "26557600000000",
       "prefixExecution": "33600",
       "frameExecutionGas": [
         23600,
@@ -187,11 +175,9 @@
         1
       ],
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
-      "gasUsed": 865112,
-      "tsMaxGas": "860424",
-      "tsFeeGas": "963032",
-      "referenceMaxGas": 963032,
-      "maxFee": "48151600000000",
+      "gasUsed": 758656,
+      "maxGas": "863424",
+      "maxFee": "43171200000000",
       "prefixExecution": "41700",
       "frameExecutionGas": [
         23600,
@@ -203,7 +189,7 @@
         29912,
         3000
       ],
-      "repay": "144455"
+      "repay": "129514"
     }
   ]
 }
