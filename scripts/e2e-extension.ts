@@ -10,14 +10,13 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
-import { encodeFunctionData, getAddress, hashMessage, hashTypedData, hexToString, parseAbi, stringToHex, type Address, type Hex } from "viem";
+import { encodeFunctionData, getAddress, hashMessage, hashTypedData, parseAbi, stringToHex, type Address, type Hex } from "viem";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
 import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
-  feePayer,
   USDC,
   balanceOf,
   button,
@@ -98,9 +97,9 @@ try {
   }, 300_000);
   assert.equal(sent.status, "included", JSON.stringify(sent));
   const payment = await waitReceipt(sent.hash);
-  assert.equal(payment.payer?.toLowerCase(), feePayer(address), "the sponsor paid the gas, or the account with the station's ETH");
+  assert.equal(payment.payer?.toLowerCase(), address.toLowerCase(), "the account paid its own gas with the station's test ETH");
   assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "the sponsor was repaid in test USDC");
-  step("popup sent 1 test USDC, gas sponsored and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
+  step("popup sent 1 test USDC, topped up by the gas station and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
   await popup.close();
 
   // 3. A dapp finds the extension through EIP-6963 and connects; the approval opens in the extension's own window.
@@ -158,7 +157,7 @@ try {
   assert(await accepts(address, hashTypedData(typed), typedSig!), "eth_signTypedData_v4 signature rejected by the account");
   step("eth_signTypedData_v4 signature accepted by isValidSignature at the node", { signature: typedSig!.slice(0, 18) + "…" });
 
-  // 6. eth_sendTransaction: the dapp's "Tip" button sends 0.01 test USDC; the account has no ETH, so the sponsor pays the gas.
+  // 6. eth_sendTransaction: the dapp's "Tip" button sends 0.01 test USDC; the station covers what the account's test ETH does not.
   const tipBefore = await balanceOf(USDC, TIP_JAR);
   await approveIn(context, "Sign and send", () => dapp.getByRole("button", { name: "Tip 0.01 test USDC" }).click(), {
     text: /Network fee [0-9.]+ test USDC/,
@@ -168,9 +167,9 @@ try {
   await included.waitFor({ timeout: 300_000 });
   const tip = (await journal(tab, address))[0];
   const tipReceipt = await waitReceipt(tip.hash);
-  assert.equal(tipReceipt.payer?.toLowerCase(), feePayer(address));
+  assert.equal(tipReceipt.payer?.toLowerCase(), address.toLowerCase());
   assert.equal((await balanceOf(USDC, TIP_JAR)) - tipBefore, 10_000n, "the tip arrived");
-  step("dapp eth_sendTransaction: tip of 0.01 test USDC, gas sponsored", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
+  step("dapp eth_sendTransaction: tip of 0.01 test USDC, fee repaid in test USDC", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
 
   // 7. Locked: closing the browser session locks the wallet, so a dapp request asks for the password before it shows.
   await worker.evaluate(() => chrome.storage.session.clear());

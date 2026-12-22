@@ -1,26 +1,29 @@
 // Probe 8: every account v3 shape the wallet sends, live on the network in networks.json, from a fresh account that
 // holds only test USDC. The account is deployed the way onboarding does it (an EOA through the CREATE2 deployer).
-// 1 sponsored USDC payment, 2 approveHash then ERC-1271, 3 atomic USDC->tEUR swap, 4 the same swap past its minimum
-// (the batch rolls back, the repay stays), 5 rotation proved by both keys, 6 payment with the new key, 7 gas-station
-// shape (an ETH top-up, then a self-paid transaction that repays in USDC), 8 self-paid ETH payment, 9 replace-phrase sweep.
+// 1 USDC payment, 2 approveHash then ERC-1271, 3 atomic USDC->tEUR swap, 4 the same swap past its minimum
+// (the batch rolls back, the repay stays), 5 rotation proved by both keys, 6 payment with the new key, all in the
+// gas-station shape (an ETH top-up, then a self-paid transaction that repays in USDC), 7 self-paid USDC payment, 8 self-paid
+// ETH payment, 9 replace-phrase sweep through the station.
 // Spends test ETH and USDC from the devnet keys under .qpay/ (QRYPT_QPAY=<dir> elsewhere). Writes p8-v3-shapes.<network>.json.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createPublicClient, erc20Abi, http, keccak256, parseAbi, stringToHex, toHex, type Address, type Hex } from "viem";
 import { chain, checkLive, eoa, read, waitReceipt, walletOf } from "../../scripts/lib/hegota-live.ts";
-import { accountOf, cosigned, feesOf, frameOk, paymentOf, receiptOf, sendV3, type Payer, type ReceiptV3 } from "../../scripts/lib/hegota-v3.ts";
+import { accountOf, feesOf, frameOk, paymentOf, receiptOf, sendV3, type Payer, type ReceiptV3 } from "../../scripts/lib/hegota-v3.ts";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { network } from "../../packages/protocol/src/networks.ts";
 import {
   CREATE2_DEPLOYER,
   ERC1271_MAGIC,
+  TIP_WEI,
   approveHashCall,
   buildSweepV3,
   deployCalldataV3,
   erc20TransferCall,
   identityV3,
   isValidSignatureCalldata,
+  maxCostV3,
   paymentCall,
   prefixExecution,
   rotationCallsV3,
@@ -59,6 +62,13 @@ const allowance = () => client.readContract({ address: USDC, abi: erc20Abi, func
 const mint = parseAbi(["function mint(address,uint256)"]);
 
 const rows: Record<string, unknown>[] = [];
+const TOP_UP_FEE = 60_000n * TIP_WEI;
+/** What /api/station does: sends the account exactly what its signed transaction lacks. */
+async function fund(raw: Hex) {
+  const value = maxCostV3(decodeHegota(raw)).account - (await accountOf(read, A)).eth;
+  const top = await waitReceipt(await walletOf(eoa("sponsor").key).sendTransaction({ to: A, value }));
+  rows.push({ label: "station-top-up", tx: top.transactionHash, block: Number(top.blockNumber), gasUsed: Number(top.gasUsed), wei: String(value) });
+}
 async function send(label: string, signer: LeanSphincs, payer: Payer, calls: CallV3[], o: { atomic?: boolean; extra?: LeanSphincs[] } = {}) {
   await checkLive();
   const sent = await sendV3({
@@ -69,7 +79,8 @@ async function send(label: string, signer: LeanSphincs, payer: Payer, calls: Cal
     atomic: o.atomic,
     payer,
     extra: o.extra,
-    cosign: (raw) => sponsor.sign({ hash: sigHash(decodeHegota(raw)) }),
+    fund,
+    topUpFeeWei: TOP_UP_FEE,
   });
   const r = await receiptOf(read, sent.hash, 180_000);
   const row = {
@@ -97,16 +108,16 @@ let state = await accountOf(read, A);
 assert(state.deployed && state.key === toHex(alice.publicKey) && state.eth === 0n && state.usdc === 100_000_000n);
 rows.push({ label: "deploy-eip1559", tx: deployed.transactionHash, block: Number(deployed.blockNumber), gasUsed: Number(deployed.gasUsed) });
 
-// 1. Sponsored USDC payment.
+// 1. USDC payment through the gas station.
 const sp0 = await usdcOf(sponsor.address);
-let r = await send("sponsored-usdc", alice, "sponsor", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
+let r = await send("station-usdc", alice, "station", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
 assert(ok(r));
-assert.equal(r.payer?.toLowerCase(), sponsor.address.toLowerCase());
+assert.equal(r.payer?.toLowerCase(), A);
 assert((await usdcOf(sponsor.address)) > sp0, "sponsor repaid in USDC");
 
 // 2. approveHash, then ERC-1271.
 const H = keccak256(stringToHex("Sign in to example.dapp, nonce 1"));
-r = await send("approve-hash", alice, "sponsor", [approveHashCall(H)]);
+r = await send("approve-hash", alice, "station", [approveHashCall(H)]);
 assert(ok(r));
 const isValid = async (h: Hex) => (await read<Hex>("eth_call", { to: A, data: isValidSignatureCalldata(h) }, "latest")).slice(0, 10);
 assert.equal(await isValid(H), ERC1271_MAGIC);
@@ -123,32 +134,31 @@ const swap = (min: bigint): CallV3[] => {
   return calls.map((c, i) => ({ to: c.to, value: c.value ?? 0n, data: c.data ?? "0x", execution: c.gas!.execution, state: STATE_SLOT * (i === calls.length - 1 ? 4n : 2n) }));
 };
 const t0 = await teurOf(A);
-r = await send("swap-atomic", alice, "sponsor", swap((q.amountOut * 99n) / 100n), { atomic: true });
+r = await send("swap-atomic", alice, "station", swap((q.amountOut * 99n) / 100n), { atomic: true });
 assert(ok(r));
 assert((await teurOf(A)) - t0 >= (q.amountOut * 99n) / 100n, "swap paid out at least the minimum");
 
 // 4. The same swap past its minimum: the batch rolls back, the repay outside it stays.
 const sp1 = await usdcOf(sponsor.address);
 const usdc1 = await usdcOf(A);
-r = await send("swap-atomic-rollback", alice, "sponsor", swap(q.amountOut * 10n), { atomic: true });
+r = await send("swap-atomic-rollback", alice, "station", swap(q.amountOut * 10n), { atomic: true });
 const last = r.frameReceipts!.at(-1)!;
 assert(last.outcome ? last.outcome === "failed" : Number(last.status) === 0, "the swap frame fails");
 assert.equal(await allowance(), 0n, "the Permit2 approval rolled back");
 assert.equal(usdc1 - (await usdcOf(A)), (await usdcOf(sponsor.address)) - sp1, "the account lost only the repay");
 
 // 5. Rotate to carol, proven by both keys.
-r = await send("rotate", alice, "sponsor", rotationCallsV3(toHex(carol.publicKey)).calls, { extra: [carol] });
+r = await send("rotate", alice, "station", rotationCallsV3(toHex(carol.publicKey)).calls, { extra: [carol] });
 assert(ok(r));
 assert.equal((await accountOf(read, A)).key, toHex(carol.publicKey));
 
 // 6. Payment signed by carol at the same address.
-r = await send("payment-new-key", carol, "sponsor", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
+r = await send("payment-new-key", carol, "station", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
 assert(ok(r));
 
-// 7. Gas station: a top-up from the sponsor, then a self-paid transaction that repays the sponsor in USDC.
-const top = await waitReceipt(await walletOf(eoa("sponsor").key).sendTransaction({ to: A, value: 10n ** 15n }));
-rows.push({ label: "station-top-up", tx: top.transactionHash, block: Number(top.blockNumber), gasUsed: Number(top.gasUsed) });
-r = await send("station", carol, "station", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
+// 7. The account's own ETH, enough for the fee: nothing to top up, nothing to repay.
+await waitReceipt(await deployer.sendTransaction({ to: A, value: 10n ** 15n }));
+r = await send("self-paid-usdc", carol, "self", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
 assert(ok(r));
 assert.equal(r.payer?.toLowerCase(), A);
 
@@ -157,23 +167,23 @@ r = await send("self-paid-eth", carol, "self", [paymentCall(recipient, 10n ** 14
 assert(ok(r));
 assert.equal(r.payer?.toLowerCase(), A);
 
-// 9. Replace recovery phrase: sweep USDC, tEUR and the ETH to a fresh account in one atomic, sponsored batch.
+// 9. Replace recovery phrase: sweep USDC, tEUR and the ETH to a fresh account in one atomic batch, the station paying the fee.
 state = await accountOf(read, A);
 const dest = identityV3(toHex(newKey("dave").publicKey)).address;
 const sweep = buildSweepV3(
-  { chainId: network.chainId, account: A, publicKey: toHex(carol.publicKey), nonce: state.nonce, fees: await feesOf(read), payment: paymentOf("sponsor") },
+  { chainId: network.chainId, account: A, publicKey: toHex(carol.publicKey), nonce: state.nonce, fees: await feesOf(read), payment: paymentOf("station", state.eth, TOP_UP_FEE) },
   dest,
   { eth: state.eth, tokens: [{ token: USDC, amount: state.usdc }, { token: TEUR, amount: await teurOf(A) }] },
 );
-const leanSigned = signHegota(sweep.tx, carol);
-const signed = await cosigned(leanSigned, await sponsor.sign({ hash: sigHash(leanSigned) }));
+const signed = signHegota(sweep.tx, carol);
+await fund(encodeHegota(signed));
 const hash = (await read<Hex>("eth_sendRawTransaction", encodeHegota(signed))).toLowerCase() as Hex;
 assert([sigHash(signed), fullHash(signed)].includes(hash));
 r = await receiptOf(read, hash, 180_000);
 assert(ok(r));
 assert.equal(await usdcOf(A), 0n);
 assert.equal(await teurOf(A), 0n);
-assert.equal(BigInt(await read("eth_getBalance", A, "latest")), 0n);
+assert.equal(BigInt(await read("eth_getBalance", dest, "latest")), state.eth, "all of its own ETH moved; what is left is unused fee");
 rows.push({ label: "sweep", tx: hash, block: Number(r.blockNumber), gasUsed: Number(r.gasUsed), frames: r.frameReceipts?.map((f) => f.outcome ?? Number(f.status)).join(","), repayUsdc: Number(sweep.repay) / 1e6 });
 console.log(JSON.stringify(rows.at(-1)));
 

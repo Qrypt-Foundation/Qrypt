@@ -69,20 +69,16 @@ export async function faceId(page: Page) {
   });
 }
 
-/** Every page of the context pays through the gas station, as when the pool refuses the sponsor's pay frame. */
-export const forceStation = (context: BrowserContext) => context.addInitScript(() => {
-    // Opaque documents (about:blank, sandboxed frames) have no storage; only the wallet's own pages need the flag.
-    try {
-      localStorage.setItem("qrypt.payment", "station");
-    } catch {}
-  });
-/** QRYPT_PAYMENT=station runs a suite through the gas station instead of the sponsor's pay frame. */
-export const STATION = process.env.QRYPT_PAYMENT === "station";
-/** Who a sponsored send's receipt names as payer: the sponsor, or the account itself after a gas-station top-up. */
-export const feePayer = (account: Address) => (STATION ? account : SPONSOR).toLowerCase();
+/**
+ * Every transaction is paid by its own account: in its own test ETH (`self`), or topped up by the gas station and repaying it
+ * in test USDC (`station`).
+ */
+export function assertPaid(r: { attempt: Attempt; receipt: Receipt }, account: Address, via: "self" | "station") {
+  assert.equal(r.attempt.via, via);
+  assert.equal(r.receipt.payer?.toLowerCase(), account.toLowerCase(), "the account pays its own gas");
+}
 
 export function watch(context: BrowserContext) {
-  if (STATION) void forceStation(context);
   const errors: string[] = [];
   context.on("page", (page) => page.on("pageerror", (e) => errors.push(e.message)));
   context.setDefaultTimeout(45_000);
