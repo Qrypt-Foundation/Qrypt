@@ -27,7 +27,7 @@ import {
   fundEth,
   go,
   keyOf,
-  readPhrase,
+  showPhrase,
   shot,
   signAndSettle,
   step,
@@ -93,8 +93,7 @@ try {
 
     // 5. Rotation: read the phrase back, then move to the next key index. No backup step.
     await go(p, "Recovery phrase");
-    await click(p, "Show my recovery phrase");
-    assert.equal(await readPhrase(p), phrase, "Settings shows the phrase the wallet was created with");
+    assert.equal(await showPhrase(p), phrase, "Settings shows the phrase the wallet was created with");
     await go(p, "Rotate key");
     await click(p, "Rotate to the next key");
     await p.getByText("Review key change").waitFor();
