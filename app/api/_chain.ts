@@ -60,7 +60,7 @@ export interface Signed {
  */
 const used = new Map<Address, { next: number; at: number }>()
 const NONCE_MS = 60_000
-export const useNonce = (key: Hex, nonce: number) => void used.set(privateKeyToAccount(key).address, { next: nonce + 1, at: Date.now() })
+export const spendNonce = (key: Hex, nonce: number) => void used.set(privateKeyToAccount(key).address, { next: nonce + 1, at: Date.now() })
 
 /**
  * Signs `calls` as the EOA's next EIP-1559 transactions, without sending them, so their hashes can be recorded first.
@@ -92,7 +92,7 @@ export async function broadcast(raw: Hex): Promise<void> {
 export const refused = (err: unknown) => err instanceof BaseError && Boolean(err.walk((e) => e instanceof RpcRequestError))
 /** An error in one line, in the node's words when it has any. */
 export const reason = (err: unknown) => ((err instanceof BaseError && err.details) || (err as Error).message).split("\n")[0]
-/** The nonce went to another instance's transaction first: note it with `useNonce` and sign again. */
+/** The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. */
 export const nonceTaken = (err: unknown) => refused(err) && /nonce|underpriced/i.test((err as Error).message)
 
 /** Those of the EOA's `sent` transactions that can never land: their nonce is used, by something else. */

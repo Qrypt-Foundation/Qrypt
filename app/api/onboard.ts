@@ -3,7 +3,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { broadcast, chain, client, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, useNonce, type Call } from "./_chain.js"
+import { broadcast, chain, client, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call } from "./_chain.js"
 import { bookGrant, bursting, BURST_MESSAGE, clientIp, dropGrant, grantOf, knownFull, limited, ONBOARD_LIMIT_MESSAGE, type Grant } from "./_limits.js"
 import { serially } from "./_store.js"
 
@@ -69,7 +69,7 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
     try {
       for (const t of signed) {
         await broadcast(t.raw)
-        useNonce(key, t.nonce)
+        spendNonce(key, t.nonce)
       }
       return { deploy: deployed ? null : signed[0].hash }
     } catch (err) {
@@ -78,7 +78,7 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
         await counted(dropGrant(ip, account, hash))
       }
       if (attempt >= 2 || !nonceTaken(err)) throw err
-      useNonce(key, signed[0].nonce)
+      spendNonce(key, signed[0].nonce)
     }
   }
 }

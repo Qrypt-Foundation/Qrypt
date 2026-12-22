@@ -3,7 +3,7 @@ import type { Address, Hex } from "viem"
 import { txHash, type HegotaTx } from "../../packages/protocol/src/hegota.js"
 import { checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
 import { bookTopUp, unbook, waitingFor, type Funding } from "./_budget.js"
-import { broadcast, chain, client, eoaPrice, lostOf, nonceTaken, refused, signNext, useNonce } from "./_chain.js"
+import { broadcast, chain, client, eoaPrice, lostOf, nonceTaken, refused, signNext, spendNonce } from "./_chain.js"
 import { clientIp } from "./_limits.js"
 import { answer, chainState, checkPrice, checked, outOfEth, overLimit, policyOf, sponsorKey, TOP_UP_GAS, transactionIn } from "./_sponsor.js"
 import { serially } from "./_store.js"
@@ -28,12 +28,12 @@ async function send(key: Hex, ask: Ask): Promise<Exclude<Funding, { kind: "limit
     }
     try {
       await broadcast(booked.topUp.raw)
-      useNonce(key, booked.topUp.nonce)
+      spendNonce(key, booked.topUp.nonce)
       return booked
     } catch (err) {
       if (refused(err)) unbook(ask.account, booked.topUp, ask.ip)
       if (attempt >= 2 || !nonceTaken(err)) throw err
-      useNonce(key, booked.topUp.nonce)
+      spendNonce(key, booked.topUp.nonce)
     }
   }
 }
