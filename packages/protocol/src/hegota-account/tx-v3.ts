@@ -76,9 +76,17 @@ export interface SponsorTerms {
  * Who pays the gas.
  * - `self`: the account, in ETH. `[proof, self_verify, calls]`.
  * - `sponsor`: the sponsor EOA's `pay` frame, repaid in USDC. `[proof, secp proof, only_verify, pay, repay, calls]`.
- * - `station`: the account, in ETH a top-up from the sponsor gave it, repaid in USDC. `[proof, self_verify, repay, calls]`.
+ * - `station`: the account, in its own ETH and a top-up from the sponsor for the part it lacks, repaid in USDC.
+ *   `[proof, self_verify, repay, calls]`.
  */
-export type PaymentV3 = { kind: "self" } | ({ kind: "sponsor" | "station" } & SponsorTerms);
+export type PaymentV3 = { kind: "self" } | ({ kind: "sponsor" } & SponsorTerms) | ({ kind: "station" } & StationTerms);
+
+export interface StationTerms extends SponsorTerms {
+  /** The account's ETH balance now, in wei. */
+  balance: bigint;
+  /** What the sponsor's own transfer costs, a flat amount the account also repays. */
+  topUpFeeWei: bigint;
+}
 
 export interface BuildV3Params {
   chainId: bigint;
@@ -103,6 +111,8 @@ export interface BuiltV3 {
   tx: HegotaTx;
   /** Test USDC base units the repay frame moves to the sponsor, 0 for `self`. */
   repay: bigint;
+  /** ETH the gas station must send before the account can pay for this, in wei. 0 for `self` and `sponsor`. */
+  topUp: bigint;
 }
 
 const lower = (a: Address) => a.toLowerCase() as Address;
@@ -117,8 +127,21 @@ function address(a: Address, what: string): Address {
   return lower(a);
 }
 
-/** The whole maximum fee in USDC at the fixed rate, rounded up. Unused gas is not refunded in USDC. */
-export const repayUsdc = (maxFee: bigint, usdcPerEth: bigint) => (maxFee * usdcPerEth + 10n ** 18n - 1n) / 10n ** 18n;
+/** Wei in USDC at the fixed rate, rounded up. Unused gas is not refunded in USDC. */
+export const repayUsdc = (wei: bigint, usdcPerEth: bigint) => (wei * usdcPerEth + 10n ** 18n - 1n) / 10n ** 18n;
+
+/** ETH the calls send to other addresses. What an account sends itself never leaves it. */
+export const valueOut = (tx: Pick<HegotaTx, "sender" | "frames">): bigint =>
+  tx.frames.reduce((s, f) => (f.target === null || same(f.target, tx.sender) ? s : s + f.value), 0n);
+
+/**
+ * What the gas station sends an account holding `balance`: the part of the maximum fee it lacks once it has set aside the
+ * ETH it sends. Never more than the maximum fee, so the station does not fund the payment itself.
+ */
+export function stationTopUp(maxFee: bigint, value: bigint, balance: bigint): bigint {
+  const short = maxFee + value - balance;
+  return short <= 0n ? 0n : short < maxFee ? short : maxFee;
+}
 
 export const erc20TransferData = (to: Address, amount: bigint): Hex =>
   encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [lower(to), amount] });
@@ -234,12 +257,32 @@ export function prefixExecution(tx: HegotaTx): bigint {
 }
 
 /**
- * The unsigned transaction. For `sponsor` and `station` the repay grows until it covers the maximum fee it produces
- * (its own calldata bytes count towards the fee).
+ * The largest number as many bytes long as `n`. Calldata is priced by its nonzero bytes, so a transaction priced with this
+ * in place of an amount costs at least as much as with any amount up to `n`. That breaks the circle in which the repay
+ * depends on the maximum fee and the fee on the repay's bytes: the fee is fixed first, then the amounts, exactly.
  */
-export const buildV3 = (p: BuildV3Params): BuiltV3 => build(p, 1n);
+const widest = (n: bigint) => (1n << BigInt(8 * size(toHex(n)))) - 1n;
+const WIDEST_REPAY = (1n << 64n) - 1n;
 
-function build(p: BuildV3Params, leastRepay: bigint): BuiltV3 {
+/** What the sponsor puts up for a transaction, and the USDC that repays it. */
+function owed(payment: PaymentV3, maxFee: bigint, value: bigint): { topUp: bigint; repay: bigint } {
+  if (payment.kind === "self") return { topUp: 0n, repay: 0n };
+  if (payment.kind === "sponsor") return { topUp: 0n, repay: repayUsdc(maxFee, payment.usdcPerEth) };
+  const topUp = stationTopUp(maxFee, value, payment.balance);
+  return { topUp, repay: repayUsdc(topUp + payment.topUpFeeWei, payment.usdcPerEth) };
+}
+
+/** The unsigned transaction, the USDC it repays and the top-up it needs first. */
+export function buildV3(p: BuildV3Params): BuiltV3 {
+  const maxFee = priceV3(p);
+  const { topUp, repay } = owed(p.payment, maxFee, valueOut(draft(p, 0n, 0n)));
+  return { tx: draft(p, repay, maxFee), repay, topUp };
+}
+
+/** The maximum fee in wei, whatever the repay turns out to be. */
+const priceV3 = (p: BuildV3Params): bigint => p.fees.maxFeePerGas * feeGas(draft(p, WIDEST_REPAY, 0n));
+
+function draft(p: BuildV3Params, repay: bigint, maxFee: bigint): HegotaTx {
   const account = address(p.account, "account");
   key40(p.publicKey);
   if (p.chainId <= 0n || p.chainId >= 1n << 64n) throw Error("Expected a chain ID.");
@@ -255,36 +298,24 @@ function build(p: BuildV3Params, leastRepay: bigint): BuiltV3 {
     if (same(address(p.payment.sponsor, "sponsor"), account)) throw Error("The sponsor cannot be the account.");
     if (p.payment.usdcPerEth <= 0n) throw Error("Expected a USDC rate.");
   }
+  if (p.payment.kind === "station" && (p.payment.balance < 0n || p.payment.topUpFeeWei < 0n)) throw Error("Expected a balance and a top-up fee of zero or more.");
   const { maxFeePerGas } = p.fees;
   const tip = p.fees.priorityFeePerGas ?? maxFeePerGas;
   if (maxFeePerGas <= 0n) throw Error("Expected a positive max fee per gas.");
   if (tip < 0n || tip > maxFeePerGas) throw Error("The tip must be between zero and the max fee per gas.");
-
-  const make = (repay: bigint): HegotaTx => {
-    const tx: HegotaTx = {
-      revision: hegotaFixture.envelope,
-      chainId: p.chainId,
-      nonce: p.nonce,
-      sender: account,
-      frames: frames(p, account, repay),
-      maxFee: 0n,
-      priorityFee: tip,
-      blobs: [],
-    };
-    if (tx.frames.length > 64) throw Error("Too many calls for one transaction.");
-    if (prefixExecution(tx) > MAX_VERIFY_GAS) throw Error("Too many proofs for the public mempool.");
-    tx.maxFee = maxFeePerGas * feeGas(tx);
-    return tx;
+  const tx: HegotaTx = {
+    revision: hegotaFixture.envelope,
+    chainId: p.chainId,
+    nonce: p.nonce,
+    sender: account,
+    frames: frames(p, account, repay),
+    maxFee,
+    priorityFee: tip,
+    blobs: [],
   };
-  if (p.payment.kind === "self") return { tx: make(0n), repay: 0n };
-  let repay = leastRepay;
-  for (let i = 0; i < 6; i++) {
-    const tx = make(repay);
-    const need = repayUsdc(tx.maxFee, p.payment.usdcPerEth);
-    if (repay >= need) return { tx, repay };
-    repay = need;
-  }
-  throw Error("Could not price the network fee. Try again.");
+  if (tx.frames.length > 64) throw Error("Too many calls for one transaction.");
+  if (prefixExecution(tx) > MAX_VERIFY_GAS) throw Error("Too many proofs for the public mempool.");
+  return tx;
 }
 
 /** Worst-case wei leaving each party: values, plus the fee escrow for whoever pays it. */
@@ -312,32 +343,37 @@ function mergeTokens(tokens: SweepAssets["tokens"]): SweepAssets["tokens"] {
 
 /**
  * Replace recovery phrase: move `held` (ETH and every token, USDC included) from the account to `to` in one atomic
- * batch. The repay comes out of the USDC and, unless the sponsor pays, the maximum fee out of the ETH. The account ends
- * with none of these tokens. When the account pays (`self`, `station`) it keeps the part of the maximum fee that the
- * transaction does not use, refunded in ETH. Throws when the assets cannot cover the fee, or when nothing would be left to
- * move after it.
+ * batch. The repay comes out of the USDC. The maximum fee comes out of the ETH for `self`; for `station` all the ETH moves
+ * and the top-up is the whole maximum fee. The account ends with none of these tokens. When the account pays (`self`,
+ * `station`) it keeps the part of the maximum fee that the transaction does not use, refunded in ETH. Throws when the
+ * assets cannot cover the fee, or when nothing would be left to move after it.
  */
 export function buildSweepV3(p: Omit<BuildV3Params, "calls" | "atomic">, to: Address, held: SweepAssets): SweepV3 {
   if (held.eth < 0n) throw Error("Expected an ETH balance of zero or more.");
+  const { payment } = p;
+  if (payment.kind === "station" && payment.balance !== held.eth) throw Error("A sweep through the gas station moves the account's whole ETH balance.");
   const tokens = mergeTokens(held.tokens);
-  const usdc = p.payment.kind === "self" ? undefined : address(p.payment.usdc, "USDC");
-  const sponsored = p.payment.kind === "sponsor";
-  const heldUsdc = usdc ? (tokens.find((t) => t.token === usdc)?.amount ?? 0n) : 0n;
-  let fee = 0n;
-  let repay = usdc ? 1n : 0n;
-  for (let i = 0; i < 6; i++) {
-    const moved: SweepAssets = {
-      eth: sponsored ? held.eth : held.eth - fee,
-      tokens: tokens.map((t) => (t.token === usdc ? { ...t, amount: t.amount - repay } : t)).filter((t) => t.amount > 0n),
-    };
-    if (moved.eth < 0n || repay > heldUsdc) throw Error("Not enough test ETH or test USDC to cover the network fee.");
-    if (moved.eth === 0n && !moved.tokens.length) throw Error("Nothing would be left to move after the network fee.");
-    const built = build({ ...p, calls: sweepCalls(to, moved), atomic: true }, repay || 1n);
-    const nextFee = sponsored ? 0n : built.tx.maxFee;
-    // The repay only grows, so it settles; the ETH kept back may exceed the final fee by a few wei of escrow.
-    if (built.repay === repay && nextFee <= fee) return { ...built, moved };
-    repay = built.repay;
-    if (nextFee > fee) fee = nextFee;
+  const self = payment.kind === "self";
+  const usdc = self ? undefined : address(payment.usdc, "USDC");
+  /** The asset the fee or the repay comes out of. */
+  const paying = self ? held.eth : (tokens.find((t) => t.token === usdc)?.amount ?? 0n);
+  const moving = (amount: bigint): SweepAssets =>
+    self ? { eth: amount, tokens } : { eth: held.eth, tokens: tokens.map((t) => (t.token === usdc ? { ...t, amount } : t)).filter((t) => t.amount > 0n) };
+  const plan = (moved: SweepAssets): BuildV3Params => ({ ...p, calls: sweepCalls(to, moved), atomic: true });
+
+  let left = 0n;
+  // First with a transfer of what is left of that asset, then, if nothing is, without one and so a lower fee.
+  for (const transfer of [true, false]) {
+    const priced = moving(transfer ? widest(paying) : 0n);
+    if (!priced.eth && !priced.tokens.length) break;
+    const maxFee = priceV3(plan(priced));
+    const { topUp, repay } = owed(payment, maxFee, held.eth);
+    left = paying - (self ? maxFee : repay);
+    if (left < 0n || (transfer && !left)) continue;
+    const moved = moving(transfer ? left : 0n);
+    // Without a transfer, USDC too little to move goes to the sponsor with the repay.
+    const paid = transfer || self ? repay : paying;
+    return { tx: draft(plan(moved), paid, maxFee), repay: paid, topUp, moved };
   }
-  throw Error("Could not price the network fee. Try again.");
+  throw Error(left ? "Not enough test ETH or test USDC to cover the network fee." : "Nothing would be left to move after the network fee.");
 }

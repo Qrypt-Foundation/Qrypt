@@ -2,7 +2,17 @@
 // (sponsor.ts). server.ts holds the auth check for Qrypt's own APIs. Browser-safe: no RPC, keys or broadcast.
 export * from "./v3.js";
 export * from "./tx-v3.js";
-export { SPONSOR_MAX_FEE_WEI, SPONSOR_MAX_TIP_WEI, checkSponsoredV3, type SponsorPolicyV3, type Sponsorable } from "./sponsor.js";
+export {
+  SPONSOR_MAX_FEE_WEI,
+  SPONSOR_MAX_TIP_WEI,
+  StaleTransaction,
+  checkSponsoredV3,
+  checkStationV3,
+  type Fundable,
+  type SponsorPolicyV3,
+  type Sponsorable,
+  type StationPolicyV3,
+} from "./sponsor.js";
 export { feeGas, maxGas } from "../hegota.js";
 
 /** The caller of every non-SENDER frame. */
