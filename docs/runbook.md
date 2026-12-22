@@ -227,7 +227,9 @@ Set these on the Vercel project, for Production. Amounts are in wei.
 | `SPONSOR_MAX_FEE_WEI` | no | 0.0002 ETH | The highest maximum fee of one sponsored transaction |
 | `SPONSOR_DAILY_CAP_WEI` | no | 0.05 ETH | What the sponsor may spend per UTC day |
 | `SPONSOR_ACCOUNT_DAILY_WEI` | no | a tenth of the cap | What one account may take of it |
+| `STATION_IP_LIMIT` | no | 200 | Top-ups per network address and UTC day |
 | `ONBOARD_IP_LIMIT` | no | 5 | New wallets per network address and UTC day |
+| `RECORDS_IP_LIMIT` | no | 40 | Recovery and notification records per network address and UTC day |
 | `LIMITS_PREFIX` | no | `limits` | Where the counts are kept in the Blob store. For tests. |
 | `QPAY_NODE_RPC` | no | `rpc` in `networks.json` | The node behind the relay, the API and the push watcher |
 
