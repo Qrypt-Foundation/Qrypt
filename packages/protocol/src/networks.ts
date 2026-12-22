@@ -14,6 +14,10 @@ export interface StoredNetwork {
   rpc: string;
   explorer: string;
   faucet: string;
+  /** The operators' published network config (genesis.json and the genesis block hash), or "" for a local network. */
+  published: string;
+  /** The Qrypt account version this network's rules can run. The app's build refuses production unless it is the one in the source. */
+  account: "v2" | "v3";
   /** Where `scripts/deploy-hegota.ts` writes this network's addresses. `deployments/current.json` mirrors the active one. */
   deploymentFile: string;
 }
