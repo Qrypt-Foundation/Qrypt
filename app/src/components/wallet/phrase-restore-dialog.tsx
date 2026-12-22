@@ -48,18 +48,16 @@ export function PhraseRestoreDialog({
       setError((e as Error).message)
     }
   }
-  const close = (o: boolean) => {
-    if (working) return
-    onOpenChange(o)
-    if (!o) {
-      setText("")
-      setPhrase(null)
-      setError(null)
-    }
+  /** Closing drops the words from memory. */
+  const finish = () => {
+    setText("")
+    setPhrase(null)
+    setError(null)
+    onOpenChange(false)
   }
 
   return (
-    <Dialog open={open} onOpenChange={close}>
+    <Dialog open={open} onOpenChange={(o) => !o && !working && finish()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Restore with your recovery phrase</DialogTitle>
@@ -103,7 +101,7 @@ export function PhraseRestoreDialog({
                 setWorking(true)
                 try {
                   await onRestore(phrase, p)
-                  onOpenChange(false)
+                  finish()
                 } catch (e) {
                   setError((e as Error).message)
                   setPhrase(null)

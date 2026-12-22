@@ -14,8 +14,10 @@ import {
   seal,
   type Sealed,
   type SharedProtection,
+  type Unlock,
   type VaultApi,
 } from "../vault/core"
+import { AccountMoved } from "../wallet/driver"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
 import { identityV3 } from "../../../../packages/protocol/src/hegota-account"
@@ -33,9 +35,32 @@ export const exclusive = <T>(fn: () => Promise<T>) =>
 
 /** Signatures one key may make, from the signer's standard profile. */
 export const SIGNING_LIMIT: number = STANDARD_SIGNING_LIMIT
-/** Key indexes tried when a restore looks for the account's current key, and how many it derives at once. */
-export const SCAN_LIMIT = 256
-const SCAN_BATCH = 8
+/**
+ * Signing requests of that limit only a rotation may use, so a key that has reached it can still hand over to the next one
+ * after several failed tries: the limit counts requests, whether or not a signature came out or a transaction landed.
+ */
+const ROTATION_RESERVE = 32
+/** Left before the reserve when the wallet starts asking for a rotation. */
+const ROTATE_SOON = 1000
+/**
+ * Key indexes an account can use, 0 to KEY_LIMIT - 1. A restore looks through all of them and no rotation goes past them.
+ * "Rotate key" stops RESTORE_RESERVE short, because each restore needs one more rotation.
+ */
+export const KEY_LIMIT = 256
+const RESTORE_RESERVE = 32
+/** Keys derived at once. More than this slows every one of them down. */
+const PARALLEL = Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
+
+/** Runs `fn` over `items` in order, `PARALLEL` at a time, until all are done or one returns true. */
+async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
+  let next = 0
+  let stop = false
+  await Promise.all(
+    Array.from({ length: Math.min(PARALLEL, items.length) }, async () => {
+      while (!stop && next < items.length) if (await fn(items[next++])) stop = true
+    })
+  )
+}
 
 const lower = (a: string) => a.toLowerCase() as Address
 export type Key = {
@@ -55,7 +80,7 @@ type Job = { tx?: HegotaTx; digest?: Hex }
 /** Visible time a signer worker gets to answer. A key and a signature take a few seconds even on a phone. */
 const STALL_MS = 30000
 
-function inWorker(seed: Hex, job: Job) {
+function inWorker(seed: Hex, job: Job, signal?: AbortSignal) {
   return new Promise<SignerResult | "stalled">((resolve) => {
     let w: Worker
     try {
@@ -75,11 +100,14 @@ function inWorker(seed: Hex, job: Job) {
       last = now
       if (visible >= STALL_MS) done("stalled")
     }, 1000)
+    const cancel = () => done({ error: "Cancelled." })
     const done = (r: SignerResult | "stalled") => {
       clearInterval(tick)
+      signal?.removeEventListener("abort", cancel)
       w.terminate()
       resolve(r)
     }
+    signal?.addEventListener("abort", cancel)
     w.onerror = () => done("stalled")
     w.onmessage = ({ data }) => done(data)
     w.postMessage({ seed, ...job })
@@ -88,11 +116,19 @@ function inWorker(seed: Hex, job: Job) {
 
 /**
  * Signs in a short-lived worker. If the worker fails to start or never answers (seen on a phone right after the Face ID
- * sheet), the same code runs on this thread, which already holds the seed.
+ * sheet), the same code runs on this thread, which already holds the seed. `request` runs before each of the two, since the
+ * worker may have signed before it went quiet.
  */
-async function derive(seed: Hex, job: Job = {}): Promise<Signed> {
-  let r = await inWorker(seed, job)
+async function derive(
+  seed: Hex,
+  job: Job = {},
+  { signal, request }: { signal?: AbortSignal; request?: () => void } = {}
+): Promise<Signed> {
+  signal?.throwIfAborted()
+  request?.()
+  let r = await inWorker(seed, job, signal)
   if (r === "stalled") {
+    request?.()
     console.warn("Hegotá signer worker did not answer; signing on the main thread.")
     r = (await import("./signer-core")).runSigner({ seed, ...job })
   }
@@ -148,24 +184,28 @@ export const phraseId = (entropy: Hex) =>
 
 export function keys(vault: VaultApi) {
   const cache = new Map<Hex, Hex>()
+  async function publicKey(seed: Hex, signal?: AbortSignal) {
+    const id = keccak256(seed)
+    let pk = cache.get(id)
+    if (!pk) {
+      pk = (await derive(seed, {}, { signal })).pk.toLowerCase() as Hex
+      cache.set(id, pk)
+    }
+    return pk
+  }
   async function describe(
     seed: Hex,
     account: Address | undefined,
     path: number,
     index: number
   ): Promise<Key> {
-    const id = keccak256(seed)
-    let pk = cache.get(id)
-    if (!pk) {
-      pk = (await derive(seed)).pk.toLowerCase() as Hex
-      cache.set(id, pk)
-    }
+    const pk = await publicKey(seed)
     return {
       pk,
       account: lower(account ?? identityV3(pk).address),
       index,
       path,
-      id,
+      id: keccak256(seed),
     }
   }
   /** The keys of one account at the given indexes, from one phrase. `account` is the address, once known. */
@@ -201,10 +241,13 @@ export function keys(vault: VaultApi) {
       throw Error("Invalid local usage count.")
     return n
   }
-  function count(pk: Hex) {
+  /** Counts one signing request before it is made. Only a rotation may dip into the reserve. */
+  function count(pk: Hex, rotating = false) {
     const n = used(pk)
     if (n >= SIGNING_LIMIT)
-      throw Error("Local signing limit reached. Rotate your key.")
+      throw Error("This key has made every signature it safely can on this device.")
+    if (!rotating && n >= SIGNING_LIMIT - ROTATION_RESERVE)
+      throw Error("This key has reached its signing limit. Rotate your key to keep using this account.")
     localStorage.setItem(counter(pk), String(n + 1))
   }
 
@@ -248,70 +291,80 @@ export function keys(vault: VaultApi) {
     }
   }
 
-  async function install(
-    w: Wallet,
-    protection: Parameters<VaultApi["create"]>[0]
-  ) {
-    const key = (await keysAt(w.entropy, w.path, [w.index], w.address))[0]
-    await exclusive(async () => {
-      if ((await vault.state()) !== "none")
-        throw Error("Wallet already exists.")
-      await vault.create(protection, encodeWallet(w))
+  /** Writes a wallet's record into a slot. `replace` allows a slot that holds the same account already. */
+  const write = (target: VaultApi, replace: boolean, seal: () => Promise<void>) =>
+    exclusive(async () => {
+      if (!replace && (await target.state()) !== "none")
+        throw Error("Another tab just added an account here. Review again.")
+      await seal()
     })
-    return key
-  }
 
   return {
-    describe,
     wallet,
-    install,
     keysAt,
-    async share() {
-      return vault.share()
-    },
-    /** Another vault of this device, opened by the same password or passkey. */
-    async adopt(
-      target: VaultApi,
-      shared: SharedProtection,
-      w: Wallet
-    ) {
-      await exclusive(async () => {
-        if ((await target.state()) !== "none")
-          throw Error("Another tab just added an account here. Review again.")
-        await target.createShared(shared, encodeWallet(w))
-      })
-    },
+    /** Puts a wallet into a slot under a new password or passkey, and leaves that slot unlocked. */
+    install: (target: VaultApi, w: Wallet, protection: Parameters<VaultApi["create"]>[0], replace = false) =>
+      write(target, replace, () => target.create(protection, encodeWallet(w))),
+    share: () => vault.share(),
+    /** Puts a wallet into another slot, opened by the same password or passkey, and leaves it locked. */
+    adopt: (target: VaultApi, shared: SharedProtection, w: Wallet, replace = false) =>
+      write(target, replace, () => target.createShared(shared, encodeWallet(w))),
     /**
-     * The index of the key the account holds on-chain (`signer()`'s raw key), scanning from 0 in parallel batches, each
-     * from one derivation of the phrase's seed.
+     * The index of the key the account holds on-chain (`signer()`'s raw key), or null past KEY_LIMIT. Each rotation is a
+     * transaction, so the account's `nonce` bounds the index and those come first. Index 0 is known from the address.
      */
-    async locate(entropy: Hex, path: number, onchain: Hex) {
-      for (let from = 0; from < SCAN_LIMIT; from += SCAN_BATCH) {
-        const indexes = Array.from({ length: SCAN_BATCH }, (_, i) => from + i)
-        const found = (await keysAt(entropy, path, indexes)).find((k) => k.pk === onchain)
-        if (found) return found.index
+    async locate(entropy: Hex, path: number, onchain: Hex, nonce: bigint) {
+      const d = await phraseDeriver(fromHex(entropy))
+      const found = new AbortController()
+      let index: number | null = null
+      const look = (from: number, to: number) =>
+        pool(Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i), async (i) => {
+          try {
+            if ((await publicKey(d.at(path, i), found.signal)) !== onchain) return
+          } catch (e) {
+            if (found.signal.aborted) return
+            throw e
+          }
+          index = i
+          found.abort()
+          return true
+        })
+      const likely = nonce < BigInt(KEY_LIMIT) ? Number(nonce) : KEY_LIMIT
+      try {
+        await look(0, 1)
+        if (index === null) await look(1, likely)
+        if (index === null) await look(Math.max(1, likely), KEY_LIMIT)
+        return index
+      } finally {
+        found.abort()
+        d.wipe()
       }
-      return null
     },
-    /** Account `account'` 0 to `count - 1` of a phrase, each with the address its index 0 key gives, in parallel. */
-    async wallets(entropy: Hex, count: number) {
+    /** Account `account'` `from` to `to - 1` of a phrase, each with the address its index 0 key gives. */
+    async wallets(entropy: Hex, from: number, to: number) {
       const out: Wallet[] = []
-      for (let from = 0; from < count; from += SCAN_BATCH / 2)
-        out.push(
-          ...(await Promise.all(
-            Array.from({ length: Math.min(SCAN_BATCH / 2, count - from) }, (_, i) => wallet(entropy, from + i))
-          ))
-        )
+      await pool(Array.from({ length: to - from }, (_, i) => i), async (i) => {
+        out[i] = await wallet(entropy, from + i)
+      })
       return out
     },
     async current() {
       const r = await read()
       return { key: r.key, wallet: r.wallet }
     },
-    /** The 24 words, for the owner to read. Needs the unlocked vault. */
-    async phrase() {
-      return entropyToPhrase(fromHex((await read()).wallet.entropy))
+    /** The 24 words, for an owner who just gave the password or passkey again. */
+    async phrase(unlock: Unlock) {
+      return entropyToPhrase(fromHex(parse(await vault.reveal(unlock)).entropy))
     },
+    /** Points the open wallet's record at the key a scan found. */
+    async save(w: Wallet) {
+      await exclusive(async () => {
+        if ((await read()).wallet.address !== w.address) throw Error("Wallet changed.")
+        await vault.keyStore.save(encodeWallet(w))
+      })
+    },
+    /** True when the key is close enough to its signing limit that the user should rotate it. */
+    rotateSoon: (key: Key) => used(key.pk) >= SIGNING_LIMIT - ROTATION_RESERVE - ROTATE_SOON,
     entropy: async () => (await read()).wallet.entropy,
     /** The passkey-sealed phrase for Qrypt's recovery store: this wallet's, or `entropy`'s. */
     async wrapRecovery(kek: CryptoKey, entropy?: Hex) {
@@ -325,8 +378,7 @@ export function keys(vault: VaultApi) {
     async signAs(entropy: Hex, path: number, index: number, digest: Hex) {
       const seed = await seedOf(entropy, path, index)
       const { pk } = await derive(seed)
-      count(pk.toLowerCase() as Hex)
-      const { signature } = await derive(seed, { digest })
+      const { signature } = await derive(seed, { digest }, { request: () => count(pk.toLowerCase() as Hex) })
       if (!signature) throw Error("Signing key changed.")
       return { pk: pk.toLowerCase() as Hex, signature }
     },
@@ -342,16 +394,14 @@ export function keys(vault: VaultApi) {
       const nextKey = next && (await nextOf(r))
       if (next && nextKey?.pk !== next.pk)
         throw Error("Wallet changed. Refresh and review again.")
-      count(key.pk)
-      let signed = (await derive(r.seed, { tx })).tx
+      let signed = (await derive(r.seed, { tx }, { request: () => count(key.pk, !!next) })).tx
       if (next && nextKey) {
-        count(next.pk)
         const nextSeed = await seedOf(
           r.wallet.entropy,
           r.wallet.path,
           next.index
         )
-        signed = signed && (await derive(nextSeed, { tx: signed })).tx
+        signed = signed && (await derive(nextSeed, { tx: signed }, { request: () => count(next.pk, true) })).tx
       }
       if (!signed || (await check(key)).seed !== r.seed)
         throw Error("Signing key changed.")
@@ -360,22 +410,25 @@ export function keys(vault: VaultApi) {
     /** A bare leanSPHINCS signature of `digest`, for Qrypt's own APIs and app signatures. */
     async signDigest(key: Key, digest: Hex) {
       const r = await check(key)
-      count(key.pk)
-      const { pk, signature } = await derive(r.seed, { digest })
+      const { pk, signature } = await derive(r.seed, { digest }, { request: () => count(key.pk) })
       if (pk.toLowerCase() !== key.pk || !signature)
         throw Error("Signing key changed.")
       return signature
     },
-    /** The key a rotation moves to: the next index of the same account. */
+    /** The key a rotation moves to: the next index of the same account, as long as a restore can still find it. */
     async next(key: Key) {
-      return nextOf(await check(key))
+      const r = await check(key)
+      const last = KEY_LIMIT - 1 - (r.wallet.securing ? 0 : RESTORE_RESERVE)
+      if (r.wallet.index >= last)
+        throw Error("This account has used the keys Qrypt can restore from its recovery phrase. Use Replace recovery phrase to move to a new one.")
+      return nextOf(r)
     },
     /**
-     * Follows the onchain key, `signer()`'s raw 40-byte key. Once this device's own rotation to the next index has landed
-     * (`ours`), the record moves to it and stops asking for one. A move this device did not make, even to the next index,
-     * means another device holds that key and has signed with it, so this one must restore and move past it (#117).
+     * Follows the onchain key, `signer()`'s raw 40-byte key. The record moves to the next index only once a receipt shows
+     * that this device's own rotation put it there (`made`). A move this device did not make, even to the next index, means
+     * another device holds that key and has signed with it, so this one must restore and move past it (#117).
      */
-    async reconcile(key: Key, onchain: Hex, ours: (pk: Hex) => boolean) {
+    async reconcile(key: Key, onchain: Hex, made: (pk: Hex) => "yes" | "no" | "unknown") {
       if (onchain === key.pk)
         return { key, securing: (await read()).wallet.securing }
       return exclusive(async () => {
@@ -384,14 +437,17 @@ export function keys(vault: VaultApi) {
         if (onchain === r.key.pk)
           return { key: r.key, securing: r.wallet.securing }
         const next = await nextOf(r)
-        if (onchain === next.pk && ours(next.pk)) {
+        const own = onchain === next.pk ? made(next.pk) : "no"
+        if (own === "unknown")
+          throw Error("Checking which device moved this account to its new key. This can take two minutes.")
+        if (own === "yes") {
           await vault.keyStore.save(
             encodeWallet({ ...r.wallet, index: next.index, securing: false })
           )
           return { key: next, securing: false }
         }
-        throw Error(
-          "Another device moved this account to a new key. Restore your recovery phrase on this device to keep using it."
+        throw new AccountMoved(
+          "Another device moved this account to a new key. Restore it here to keep using it on this device. The other device then has to restore it before it can pay again."
         )
       })
     },
