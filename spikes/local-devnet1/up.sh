@@ -21,6 +21,10 @@ find_kurtosis
 "$KURTOSIS" engine start >/dev/null 2>&1 || "$KURTOSIS" engine restart
 "$KURTOSIS" enclave rm -f "$ENCLAVE" >/dev/null 2>&1 || true
 
+# The tag moves with the spec, and Docker reuses a cached copy without asking: that would test last week's rules.
+say "Pulling $image"
+docker pull -q "$image" >&2
+
 say "Launching enclave $ENCLAVE on $image (first run pulls about 500 MB of images)"
 "$KURTOSIS" run github.com/ethpandaops/ethereum-package --enclave "$ENCLAVE" --args-file "$params" > "$here/kurtosis-run.log" 2>&1 \
   || { tail -30 "$here/kurtosis-run.log" >&2; say "kurtosis run failed, full log: $here/kurtosis-run.log"; exit 1; }
