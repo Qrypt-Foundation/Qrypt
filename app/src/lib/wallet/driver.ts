@@ -14,8 +14,11 @@ export type FeePayer = "self" | "sponsor" | "station"
 export type Activity = {
   hash: Hex
   kind: Intent["kind"]
-  /** `dropped`: no receipt by either hash, and the account's nonce moved on or the wait ran out. */
-  status: "pending" | "included" | "failed" | "unconfirmed" | "rejected" | "dropped"
+  /**
+   * `delayed`: the wait ran out, but it can still land; sending again replaces it. `dropped`: final, since the account's
+   * nonce moved past it and it has no receipt by either hash.
+   */
+  status: "pending" | "delayed" | "included" | "failed" | "unconfirmed" | "rejected" | "dropped"
   label: string
   block?: number
   fee?: string
@@ -23,11 +26,17 @@ export type Activity = {
   /** How the fee was paid. Missing on entries written before account v3. */
   via?: FeePayer
 }
-/** `sponsorFee` set: the sponsor pays the gas and the account repays it in test USDC, even if the rest fails. */
+/**
+ * `maximumFee`: the most of its own test ETH the account spends on the fee. `sponsorFee`: the test USDC it repays the
+ * sponsor for the rest, even if the transaction's other calls fail. Unset when the account pays alone.
+ */
 export type Review = { intent: Intent; maximumFee: bigint; sponsorFee?: bigint; payer?: FeePayer; approve(): Promise<Hex> }
 /** A signature from the account's current key for Qrypt's own APIs. No transaction. */
 export type Auth = { pk: Hex; signature: Hex }
-/** A new recovery phrase, already stored in `slot`, and the sweep that moves the current account's assets to it. */
+/**
+ * A new recovery phrase for `slot`, and the sweep that moves the current account's assets to it. Approving the review
+ * stores the phrase, creates its account, and only then moves anything.
+ */
 export type Replacement = { slot: number; account: Address; review: Review; left: Left[] }
 export type View = {
   account: Account
@@ -53,6 +62,8 @@ export type View = {
   rotate(): Promise<Review>
   /** Replace recovery phrase: stores the new phrase as another account, then reviews the sweep into it. */
   replace(phrase: string): Promise<Replacement>
+  /** A replacement that has not finished, to continue. `sent`: its sweep is on its way. */
+  move: { slot: number; sent: boolean; resume(): Promise<Replacement> } | null
   /** The onchain approval of `digest` for review, or null when the account already approved it (no transaction, no fee). */
   approval(digest: Hex): Promise<Review | null>
   /** Approves `digest` onchain (one transaction, unless already approved) and returns `pk ‖ signature`. */

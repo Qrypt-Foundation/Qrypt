@@ -22,4 +22,5 @@ export type Sweep = {
   /** Balances of tokens Qrypt does not know, which stay behind. */
   left: Left[]
 }
-export type Left = { address: Address; symbol: string; decimals: number; balance: bigint }
+/** `balance` is null when it could not be read. */
+export type Left = { address: Address; symbol: string; decimals: number; balance: bigint | null }

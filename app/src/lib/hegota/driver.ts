@@ -24,6 +24,7 @@ import {
   identityV3,
   paymentCall,
   rotationCallsV3,
+  valueOut,
   type BuiltV3,
   type CallV3,
   type PaymentV3,
@@ -32,9 +33,9 @@ import {
 import { authMessage40 } from "../../../../packages/protocol/src/hegota-account/server"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import {
+  decodeHegota,
   encodeHegota,
   fillSecpProof,
-  fullHash,
   sigHash,
   txHash,
   type HegotaTx,
@@ -56,17 +57,20 @@ import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
 import { keys, exclusive, phraseId, profile, SCAN_LIMIT, type Key, type Wallet } from "./keys"
 import { phraseToEntropy } from "./phrase"
-import { prefix, readMeta, writeMeta } from "./slots"
+import { readMeta, writeMeta } from "./slots"
 import { read, RpcRejection } from "./rpc"
-import { amount, sponsorTerms, token, uniswap, usdc } from "./assets"
+import { amount, sponsor, token, uniswap, usdc } from "./assets"
 import {
-  chooseSponsorship,
+  SPONSOR_OFF,
+  outbid,
   parseTerms,
-  refusesSponsorFrame,
-  topUpFor,
+  refusal,
+  standing,
+  type Fees,
   type SponsorTerms,
-  type Sponsorship,
+  type Unsettled,
 } from "./payment"
+import { clearMove, readMove, writeMove, type Move } from "./move"
 import {
   accountState,
   block,
@@ -82,8 +86,7 @@ import {
   type AccountState,
 } from "./chain"
 
-/** The sponsor co-signs nothing above its per-transaction cap, and the wallet holds every send to it. */
-const FEE_CAP = SPONSOR_MAX_FEE_WEI
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const mintCall = (asset: Address, to: Address, value: bigint): CallV3 => ({
   to: asset,
   value: 0n,
@@ -107,78 +110,60 @@ const message = (e: unknown, fallback: string) =>
 type Attempt = Activity & {
   frames: number
   payer?: Address
-  /** The transaction's nonce and when it was sent, to tell a dropped transaction from a slow one. */
+  /** Its nonce, its fee and price per gas, and the block it was sent at, to tell a dropped transaction from a slow one. */
   nonce?: string
-  at?: number
-  /** The other name a node may give it: the full hash when `hash` is the signing hash, or the reverse. */
-  alt?: Hex
+  maxFee?: string
+  price?: string
+  tip?: string
+  sent?: number
+  /** The block at which the wallet first saw the account's nonce past it. */
+  passed?: number
+  /** The signed bytes, until it settles, so a closed tab can still deliver them. Resending costs no signature. */
+  raw?: Hex
   /** A rotation's new key, so the wallet adopts only rotations this device made. */
   next?: Hex
 }
-/** How long a transaction with no receipt by either hash stays pending while the account's nonce stands still. */
-const PENDING_MS = 10 * 60 * 1000
 const journal = (address: Address) =>
   profile + ".activity." + getAddress(address)
 function history(address: Address): Attempt[] {
   const entries = JSON.parse(localStorage.getItem(journal(address)) ?? "[]")
   return Array.isArray(entries) ? entries : []
 }
-function save(address: Address, entry: Attempt, replaces?: Hex) {
-  const rest = history(address).filter(
-    (x) => x.hash !== entry.hash && x.hash !== replaces
-  )
-  localStorage.setItem(
-    journal(address),
-    JSON.stringify([entry, ...rest].slice(0, 50))
-  )
+function write(address: Address, entries: Attempt[]) {
+  const kept = entries.slice(0, 50).map((a) => (unsettled(a) ? a : { ...a, raw: undefined }))
+  localStorage.setItem(journal(address), JSON.stringify(kept))
 }
-function forget(address: Address, hash: Hex) {
-  localStorage.setItem(
-    journal(address),
-    JSON.stringify(history(address).filter((x) => x.hash !== hash))
-  )
+const unsettled = (a: Attempt): a is Attempt & Unsettled =>
+  a.status === "pending" || a.status === "delayed"
+/** Changes an entry that can still land, in place. Reads it afresh: another view may have settled it, and that stands. */
+const update = (address: Address, hash: Hex, change: (a: Unsettled) => Partial<Attempt>) =>
+  write(address, history(address).map((a) => (a.hash === hash && unsettled(a) ? { ...a, ...change(a) } : a)))
+const forget = (address: Address, hash: Hex) =>
+  write(address, history(address).filter((a) => a.hash !== hash))
+/** No client is sure to queue a second transaction of an account, so the next one waits for the first. */
+function assertIdle(address: Address) {
+  const first = history(address).find((a) => a.status === "pending")
+  if (first)
+    throw new Changed(
+      "Your last transaction (" + first.label + ") is still waiting for a block. The network takes one at a time from an account, so try again once it is included."
+    )
 }
 
 /**
- * Settles the newest pending attempt from its receipt, looked up by both names a node may give it: every frame must
- * succeed, paid by the expected payer. Without a receipt it is dropped once the account's nonce (`nonce`, at block `at`)
- * has passed it or the wait has run out, so a transaction that never propagates does not block the account for good.
+ * Settles every attempt that can still land, at block `at` where the account's nonce is `nonce`. Older ones too: a delayed
+ * transaction and the one sent after it share a nonce, and either may be the one that lands.
  */
-async function settle(
-  address: Address,
-  at: number,
-  nonce?: bigint
-): Promise<Attempt | null> {
-  const attempt = history(address)[0] ?? null
-  if (attempt?.status !== "pending") return attempt
-  let r = await receipt(attempt.hash)
-  if (!r && attempt.alt) {
-    r = await receipt(attempt.alt)
-    if (r) {
-      const named = r.transactionHash.toLowerCase() as Hex
-      save(address, { ...attempt, hash: named, alt: attempt.hash }, attempt.hash)
-      attempt.alt = attempt.hash
-      attempt.hash = named
-    }
-  }
-  if (!r) {
-    const passed =
-      nonce !== undefined &&
-      attempt.nonce !== undefined &&
-      nonce > BigInt(attempt.nonce)
-    // A receipt can trail the nonce on a lagging upstream, so a passed nonce counts only after a short wait.
-    const waited = Date.now() - (attempt.at ?? 0)
-    if ((passed && waited > 120_000) || waited > PENDING_MS) {
-      attempt.status = "dropped"
-      save(address, attempt)
-    }
-    return attempt
-  }
-  if (Number(r.blockNumber) > at) return attempt
-  if (
-    r.transactionHash.toLowerCase() !== attempt.hash.toLowerCase() ||
-    (await block(r.blockNumber)).hash !== r.blockHash
-  )
+async function settle(address: Address, at: number, nonce: bigint) {
+  for (const a of history(address).filter(unsettled)) await look(address, a, at, nonce)
+  return history(address)[0] ?? null
+}
+
+/** One attempt's receipt: every frame must succeed, paid by the expected payer. */
+async function look(address: Address, attempt: Attempt & Unsettled, at: number, nonce: bigint) {
+  const r = await receipt(attempt.hash)
+  if (!r) return update(address, attempt.hash, (a) => standing(a, { block: at, nonce }))
+  if (Number(r.blockNumber) > at) return
+  if (r.transactionHash.toLowerCase() !== attempt.hash || (await block(r.blockNumber)).hash !== r.blockHash)
     throw Error("Receipt mismatch. Refresh before retrying.")
   if (
     r.payer &&
@@ -189,112 +174,180 @@ async function settle(
   // A frame receipt has no transaction-level status (EIP-8141), and the devnet's upstreams disagree on the one the RPC
   // adds, so the outcome is the frames' outcome.
   const frames = r.frameReceipts
-  attempt.status =
-    frames?.length !== attempt.frames
-      ? "unconfirmed"
-      : frames.every(frameSucceeded)
-        ? "included"
-        : "failed"
-  attempt.block = Number(r.blockNumber)
-  if (!attempt.fee && r.effectiveGasPrice)
-    attempt.fee =
-      formatEther(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice)) + " ETH"
-  save(address, attempt)
-  return attempt
+  update(address, attempt.hash, () => ({
+    status:
+      frames?.length !== attempt.frames
+        ? "unconfirmed"
+        : frames.every(frameSucceeded)
+          ? "included"
+          : "failed",
+    block: Number(r.blockNumber),
+    ...(!attempt.fee &&
+      r.effectiveGasPrice && {
+        fee: formatEther(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice)) + " ETH",
+      }),
+  }))
 }
 
 /** Waits for a submitted transaction to settle. */
 async function settled(address: Address, hash: Hex) {
   const end = Date.now() + 180_000
   while (Date.now() < end) {
-    const tip = await block("latest")
-    const latest = await settle(address, Number(tip.number))
-    if ((latest?.hash === hash || latest?.alt === hash) && latest.status !== "pending")
-      return latest
-    await new Promise((r) => setTimeout(r, 3000))
+    const { number } = await block("latest")
+    const [nonce, funds] = await Promise.all([
+      read<Hex>("eth_getTransactionCount", address, number),
+      read<Hex>("eth_getBalance", address, number),
+    ])
+    await settle(address, Number(number), BigInt(nonce))
+    await nudge(address, BigInt(funds), BigInt(nonce))
+    const found = history(address).find((a) => a.hash === hash)
+    if (found && !unsettled(found)) return found
+    await sleep(3000)
   }
   throw Error(
     "Still waiting for inclusion. Check Activity before trying again."
   )
 }
 
-/** The RPC refused the transaction. Final: nothing was admitted. `reason` is the node's own words. */
-class Refused extends Error {
-  reason: string
-  constructor(reason: string) {
-    super("The network rejected this transaction. Refresh and review it again.")
-    this.reason = reason
+/** The most the account can lose to a transaction: its values, and its maximum fee unless the sponsor pays it. */
+const needs = (tx: HegotaTx, via?: FeePayer) => valueOut(tx) + (via === "sponsor" ? 0n : tx.maxFee)
+const TOP_UP_MS = 180_000
+/** How long the same bytes are offered again: a few blocks, for the nodes behind the RPC to agree. */
+const RESEND_MS = 60_000
+const MAY_ARRIVE = " It may still arrive. If you send it again, only one of the two can go through."
+/** A node holds another transaction at this nonce, so only one that pays more replaces it. */
+class Outbid extends Error {}
+
+/** Hands the bytes to the RPC. A node that has them already is as good as one that takes them. */
+const broadcast = (raw: Hex) =>
+  read<Hex>("eth_sendRawTransaction", raw).then(
+    () => undefined,
+    (e) => {
+      if (!/already known|already imported|known transaction/i.test(message(e, ""))) throw e
+    }
+  )
+
+/**
+ * Delivers a recorded attempt: waits until its test ETH is there, then offers the same bytes until a node takes them. The
+ * RPC fronts many nodes of several clients, so one may refuse what the next takes: it has not seen the top-up yet, or its
+ * first check of a proof timed out. It never signs again. Bytes the gas station holds, or that a node may have taken, can
+ * still land, so then the attempt ends `delayed` and not `rejected`.
+ */
+async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: Hex }) {
+  const tx = decodeHegota(raw)
+  let funded = via !== "station"
+  let end = Date.now() + (funded ? RESEND_MS : TOP_UP_MS)
+  let loose = via === "station"
+  const give = (error: Error) => {
+    update(address, hash, () => ({ status: loose ? "delayed" : "rejected" }))
+    throw error
+  }
+  while (history(address).some((a) => a.hash === hash && unsettled(a))) {
+    try {
+      const [funds, nonce] = await Promise.all([
+        read<Hex>("eth_getBalance", address, "latest"),
+        read<Hex>("eth_getTransactionCount", address, "latest"),
+      ])
+      if (BigInt(nonce) > tx.nonce) return
+      if (BigInt(funds) >= needs(tx, via)) {
+        if (!funded) end = Date.now() + RESEND_MS
+        funded = true
+        await broadcast(raw)
+        return
+      }
+    } catch (e) {
+      const reason = message(e, "")
+      console.warn("Hegotá RPC did not take the transaction: " + reason)
+      if (/underpriced|replacement/i.test(reason))
+        give(new Outbid("The network still holds an earlier transaction from this account. Replacing it costs a little more. Review it again."))
+      loose ||= !(e instanceof RpcRejection)
+    }
+    if (Date.now() > end)
+      give(
+        Error(
+          !funded
+            ? "The test ETH for the network fee has not arrived yet." + MAY_ARRIVE
+            : loose
+              ? "The network has not taken this transaction yet." + MAY_ARRIVE
+              : "The network rejected this transaction. Refresh and review it again."
+        )
+      )
+    await sleep(3000)
   }
 }
 
+/** Attempts the gas station has answered this page about. */
+const shown = new Set<Hex>()
 /**
- * Submits after the caller's checks. The attempt is kept under the hash the codec predicts (EIPs #12974: the signing
- * hash), then under the hash the RPC returns, which is what receipts are looked up by. Anything but a refusal may still
- * land, so the attempt stays pending.
+ * Has the gas station fund a recorded attempt. It keeps nothing it refused at once. After a lost answer it may hold the
+ * bytes, and asking about the same ones again never pays twice.
  */
-async function submit(
-  address: Address,
-  signed: HegotaTx,
-  entry: Omit<Attempt, "hash" | "status">
-) {
-  const expected = txHash(signed)
-  const other = expected === sigHash(signed) ? fullHash(signed) : sigHash(signed)
-  const attempt: Attempt = {
-    ...entry,
-    hash: expected,
-    alt: other,
-    nonce: String(signed.nonce),
-    at: Date.now(),
-    status: "pending",
-  }
-  save(address, attempt)
-  let result: unknown
-  try {
-    result = await read<Hex>("eth_sendRawTransaction", encodeHegota(signed))
-  } catch (e) {
-    if (e instanceof RpcRejection) {
-      save(address, { ...attempt, status: "rejected" })
-      throw new Refused(e.message)
+async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
+  for (let tries = 0; ; tries++) {
+    try {
+      await askSponsor("/api/station", raw)
+    } catch (e) {
+      if (!(e instanceof Refused)) {
+        if (tries < 2) {
+          await sleep(3000)
+          continue
+        }
+        update(address, hash, () => ({ status: "delayed" }))
+        throw Error("The gas station did not answer." + MAY_ARRIVE, { cause: e })
+      }
+      if (!tries) {
+        forget(address, hash)
+        throw e
+      }
     }
-    throw Error("Submission uncertain. Check Activity before trying again.", {
-      cause: e,
-    })
+    shown.add(hash)
+    return
   }
-  if (!isHex(result) || size(result) !== 32)
-    throw Error("Submission uncertain. Check Activity before trying again.")
-  const hash = result.toLowerCase() as Hex
-  if (hash !== expected) {
-    if (hash !== other)
-      console.warn("Hegotá RPC named the transaction " + hash + ", neither of its hashes.")
-    save(address, { ...attempt, hash, alt: expected }, expected)
-  }
-  return hash
+}
+/**
+ * Picks up a delivery nobody is making, such as one a closed tab left: the newest attempt that can still land is shown to
+ * the gas station again if its test ETH is missing, and to the network otherwise. Both take the same bytes twice.
+ */
+async function nudge(address: Address, funds: bigint, nonce: bigint) {
+  await navigator.locks.request(profile, { ifAvailable: true }, async (idle) => {
+    const a = history(address).find(unsettled)
+    if (!idle || !a?.raw || a.nonce !== String(nonce)) return
+    if (funds >= needs(decodeHegota(a.raw), a.via)) return broadcast(a.raw)
+    if (a.via !== "station" || shown.has(a.hash)) return
+    await askSponsor("/api/station", a.raw)
+    shown.add(a.hash)
+  }).catch((e) => console.warn("Could not deliver a waiting transaction: " + message(e, "")))
 }
 
 const json = async (res: Response) =>
   (await res.json().catch(() => ({}))) as Record<string, unknown>
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined)
 
-/**
- * The sponsor co-signs only after its own checks; its signature must recover to the sponsor in the deployment. A limit
- * (`code` set) comes back as the service's own sentence.
- */
-async function cosign(signed: HegotaTx) {
-  const res = await fetch(API_BASE + "/api/sponsor", {
+/** The sponsor or the gas station refused, so it keeps nothing. Any other failure may hide an answer. */
+class Refused extends Error {}
+/** Refused because the account has moved since the transaction was built. */
+class Stale extends Refused {}
+/** Asks a sponsoring service about a signed transaction. A refusal is worded for the user to read. */
+async function askSponsor(path: string, tx: Hex) {
+  const res = await fetch(API_BASE + path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tx: encodeHegota(signed) }),
+    body: JSON.stringify({ tx }),
+    signal: AbortSignal.timeout(45_000),
   }).catch(() => null)
   const body = res ? await json(res) : {}
-  const error = text(body.error)
-  if (error && text(body.code)) throw Error(error)
-  const sig = body.signature
-  if (!res?.ok || !isHex(sig) || size(sig) !== 65)
-    throw Error(
-      error
-        ? "The gas sponsor declined (" + error + ")."
-        : "The gas sponsor is unavailable. Try again."
-    )
+  if (res?.ok) return body
+  const code = text(body.code)
+  if (code === "stale") throw new Stale()
+  if (code === "sponsor-off") terms = undefined
+  const reason = refusal(code, text(body.error))
+  throw res && (code || res.status < 500) ? new Refused(reason) : Error(reason)
+}
+
+/** The sponsor co-signs only after its own checks; its signature must recover to the sponsor in the deployment. */
+async function cosign(signed: HegotaTx) {
+  const sig = (await askSponsor("/api/sponsor", encodeHegota(signed))).signature
+  if (!isHex(sig) || size(sig) !== 65) throw Error(refusal())
   const v = Number(slice(sig, 64))
   const signer = await recoverAddress({
     hash: sigHash(signed),
@@ -304,52 +357,30 @@ async function cosign(signed: HegotaTx) {
       yParity: v >= 27 ? v - 27 : v,
     },
   })
-  if (!isAddressEqual(signer, sponsorTerms.sponsor))
+  if (!isAddressEqual(signer, sponsor))
     throw Error("Invalid sponsor signature.")
-  return fillSecpProof(signed, sponsorTerms.sponsor, sig)
+  return fillSecpProof(signed, sponsor, sig)
 }
 
-let terms: Promise<SponsorTerms> | undefined
-/** `GET /api/sponsor`, once per page. Unreadable terms fall back to the defaults and the sponsor frame. */
-function sponsorTermsLive() {
-  terms ??= fetch(API_BASE + "/api/sponsor")
-    .then((res) => (res.ok ? res.json() : {}))
-    .catch(() => ({}))
+const TERMS_MS = 60_000
+let terms: { at: number; value: SponsorTerms } | undefined
+/** `GET /api/sponsor`, read again every minute. Null while the service cannot be read, or names another sponsor. */
+async function sponsorTerms() {
+  if (terms && Date.now() - terms.at < TERMS_MS) return terms.value
+  const value = await fetch(API_BASE + "/api/sponsor", { signal: AbortSignal.timeout(15_000) })
+    .then((res) => (res.ok ? res.json() : null))
     .then(parseTerms)
-  return terms
-}
-const REFUSED = profile + ".sponsor-refused"
-/** A build flag (`VITE_QRYPT_PAYMENT=station`) or a device flag (`localStorage["qrypt.payment"] = "station"`). */
-const stationForced = () =>
-  import.meta.env.VITE_QRYPT_PAYMENT === "station" ||
-  localStorage.getItem("qrypt.payment") === "station"
-async function sponsorship(): Promise<{ kind: Sponsorship; terms: SponsorTerms }> {
-  const t = await sponsorTermsLive()
-  const refusedAt = Number(localStorage.getItem(REFUSED)) || null
-  return {
-    kind: chooseSponsorship({ forced: stationForced(), terms: t, refusedAt, now: Date.now() }),
-    terms: t,
-  }
+    .catch(() => null)
+  const ours =
+    value && isAddressEqual(value.sponsor as Address, sponsor) && isAddressEqual(value.usdc as Address, usdc.address)
+  terms = ours ? { at: Date.now(), value } : undefined
+  return ours ? value : null
 }
 
-/** Asks the gas station for test ETH. Repeats within its window send nothing new, which is fine. */
-async function topUp(account: Address) {
-  const res = await fetch(API_BASE + "/api/station", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ account }),
-  }).catch(() => null)
-  const body = res ? await json(res) : {}
-  const error = text(body.error)
-  if (error && text(body.code)) throw Error(error)
-  if (!res?.ok)
-    throw Error(
-      error
-        ? "The gas station declined (" + error + ")."
-        : "The gas station is unavailable. Try again."
-    )
-  return { sent: body.sent === true, reason: text(body.reason) }
-}
+/** Something a review was built on is no longer true, so waiting will not help: the user reviews again. */
+class Changed extends Error {}
+/** The account cannot cover the network fee in its own test ETH. */
+class FeeShort extends Error {}
 
 /** A key controls its account: the onchain key, or the counterfactual address while undeployed. */
 async function checkControl(key: Key) {
@@ -635,13 +666,11 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         securing = followed.securing
       } else if (identityV3(key.pk).address !== key.account)
         throw Error("This key does not match the account.")
-      const { kind: sponsored, terms: live } = await sponsorship()
+      const live = await sponsorTerms()
       const authorize = async (message: string) => ({
         pk: key.pk,
         signature: await store.signDigest(key, authMessage40(message)),
       })
-      const price = state.base * 2n + TIP_WEI
-
       const usdcHeld = state.holdings.find((h) => isAddressEqual(h.address, usdc.address))?.balance
       const unfunded =
         state.active && state.nonce <= 1n && state.funds === 0n && usdcHeld === 0n
@@ -656,6 +685,18 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           }
 
       const attempt = await settle(key.account, state.block, state.nonce)
+      void nudge(key.account, state.funds, state.nonce)
+      // The nonce is the chain's, so sending again while an earlier transaction is delayed reuses its nonce and replaces it.
+      const priced = <T extends { tx: HegotaTx }>(at: (fees: Fees) => T) =>
+        outbid(
+          at,
+          { maxFeePerGas: state.base * 2n + TIP_WEI, priorityFeePerGas: TIP_WEI },
+          history(key.account).flatMap((a) =>
+            a.nonce === String(state.nonce) && a.maxFee && a.price && a.tip
+              ? [{ maxFee: BigInt(a.maxFee), maxFeePerGas: BigInt(a.price), priorityFeePerGas: BigInt(a.tip) }]
+              : []
+          )
+        )
       const balance = (now: AccountState, asset: Currency) => {
         const held = now.holdings.find((h) =>
           isAddressEqual(h.address, asset.address)
@@ -671,45 +712,44 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         tokens?: { asset: Currency; value: bigint }[]
       }
       /** One way to pay for an intent, built against an account state. */
-      type Planned = BuiltV3 & { payer: FeePayer; spend: Spend }
+      type Planned = BuiltV3 & { payer: FeePayer; spend: Spend; fees: Fees; block: number }
       type Maker = (payer: FeePayer, now: AccountState) => Planned
-      const paymentOf = (payer: FeePayer): PaymentV3 =>
-        payer === "self" ? { kind: "self" } : { kind: payer, ...sponsorTerms }
-      const base = (now: AccountState, extraProofs?: Hex[]) => ({
+      const paymentOf = (payer: FeePayer, now: AccountState): PaymentV3 => {
+        if (payer === "self" || !live) return { kind: "self" }
+        const to = { sponsor, usdc: usdc.address, usdcPerEth: live.usdcPerEth }
+        return payer === "sponsor"
+          ? { kind: "sponsor", ...to }
+          : { kind: "station", ...to, balance: now.funds, topUpFeeWei: live.topUpFeeWei }
+      }
+      const base = (now: AccountState, fees: Fees, extraProofs?: Hex[]) => ({
         chainId: hegota.chainId,
         account: key.account,
         publicKey: key.pk,
         nonce: now.nonce,
-        fees: { maxFeePerGas: price, priorityFeePerGas: TIP_WEI },
+        fees,
         extraProofs,
       })
       const callsMaker =
         (calls: CallV3[], spend: Spend, atomic?: boolean, extraProofs?: Hex[]): Maker =>
-        (payer, now) => ({
-          ...buildV3({ ...base(now, extraProofs), calls, atomic, payment: paymentOf(payer) }),
-          payer,
-          spend,
-        })
-      /** The station's top-up counts as ETH the account will have; it lands before the transaction is signed. */
-      const projected = (now: AccountState, payer: FeePayer) =>
-        payer === "station"
-          ? { ...now, funds: now.funds + topUpFor(now.funds, live.station) }
-          : now
-      function afford(now: AccountState, p: Planned) {
-        if (p.tx.maxFee > (live.maxFeeWei ?? FEE_CAP))
-          throw Error("Network fees are unusually high. Try again later.")
-        const fee = p.payer === "sponsor" ? 0n : p.tx.maxFee
-        if (now.funds < p.spend.eth + fee)
-          throw Error(
-            p.payer === "sponsor" || p.spend.eth
-              ? "Not enough test ETH for this amount and the network fee."
-              : "Add test ETH or test USDC to cover the network fee."
+        (payer, now) => {
+          const built = priced((fees) =>
+            buildV3({ ...base(now, fees, extraProofs), calls, atomic, payment: paymentOf(payer, now) })
           )
+          return { ...built, payer, spend, block: now.block }
+        }
+      function afford(now: AccountState, p: Planned) {
+        const cap = p.payer === "self" || !live ? SPONSOR_MAX_FEE_WEI : live.maxFeeWei
+        if (p.tx.maxFee > cap)
+          throw Error("Network fees are unusually high. Try again later.")
         for (const t of p.spend.tokens ?? [])
           if (balance(now, t.asset) < t.value)
             throw Error(
               "Not enough test " + t.asset.symbol + " for this amount."
             )
+        if (now.funds < p.spend.eth)
+          throw Error("Not enough test ETH for this amount.")
+        if (p.payer === "self" && now.funds < p.spend.eth + p.tx.maxFee)
+          throw new FeeShort("Not enough test ETH for the network fee.")
         const fromUsdc = (p.spend.tokens ?? [])
           .filter((t) => isAddressEqual(t.asset.address, usdc.address))
           .reduce((sum, t) => sum + t.value, 0n)
@@ -717,24 +757,21 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           throw Error("Add test ETH or test USDC to cover the network fee.")
       }
       /**
-       * Sponsorship first, so an account needs no ETH: the sponsor's pay frame, or the gas station when the pool refuses
-       * that frame. The account pays in test ETH only when it holds too little test USDC for the repay.
+       * The account's own test ETH first. When that falls short, whichever sponsorship the service runs, repaid in test USDC.
        */
-      function plan(make: Maker): Planned {
-        const attemptWith = (payer: FeePayer) => {
-          const now = projected(state, payer)
+      function plan(make: Maker, now: AccountState): Planned {
+        const paidBy = (payer: FeePayer) => {
           const p = make(payer, now)
           afford(now, p)
           return p
         }
         try {
-          return attemptWith(sponsored)
+          return paidBy("self")
         } catch (e) {
-          try {
-            return attemptWith("self")
-          } catch {
-            throw e
-          }
+          if (!(e instanceof FeeShort)) throw e
+          if (live?.mode === "station") return paidBy("station")
+          if (live?.mode === "pay") return paidBy("sponsor")
+          throw Error(live ? SPONSOR_OFF : refusal(), { cause: e })
         }
       }
       function review(
@@ -753,24 +790,31 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           throw Error(
             "Your wallet is moving to a fresh key. Try again in a moment."
           )
-        const planned = plan(make)
-        const reviewed = planned.payer === "self" ? undefined : planned.repay
+        assertIdle(key.account)
+        const planned = plan(make, state)
         const fresh = async () => {
           const now = await accountState(key.account, await head())
           if (
             opts.deadline !== undefined &&
             BigInt(Math.floor(Date.now() / 1000)) + 30n >= opts.deadline
           )
-            throw Error("Quote expired. Review the swap again.")
+            throw new Changed("Quote expired. Review the swap again.")
+          assertIdle(key.account)
           if (
-            history(key.account)[0]?.status === "pending" ||
-            now.nonce !== planned.tx.nonce ||
+            now.nonce !== state.nonce ||
             !now.active ||
             now.signer !== state.signer ||
-            now.base + TIP_WEI > price
+            now.base + planned.fees.priorityFeePerGas > planned.fees.maxFeePerGas
           )
-            throw Error("Account or fees changed. Review again.")
+            throw new Changed("Account or fees changed. Review again.")
           return now
+        }
+        /** The same intent for what the account holds now. It never costs more test USDC, or a higher fee, than reviewed. */
+        const replan = (now: AccountState) => {
+          const p = plan(make, now)
+          if (p.repay > planned.repay || p.tx.maxFee > planned.tx.maxFee)
+            throw new Changed("The network fee changed. Review again.")
+          return p
         }
         const unlocked = async () => {
           if (
@@ -779,76 +823,59 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           )
             throw Error("Unlock and review again.")
         }
-        const send = (signed: HegotaTx, p: Planned) =>
-          submit(key.account, signed, {
+        /** Recorded before anyone else sees the bytes: from then on they can land without this page. */
+        function record(signed: HegotaTx, p: Planned) {
+          const attempt = {
+            hash: txHash(signed),
+            raw: encodeHegota(signed),
+            nonce: String(signed.nonce),
+            status: "pending" as const,
             kind: intent.kind,
             label: opts.label,
             to: opts.to,
             next: opts.next?.pk,
             frames: p.tx.frames.length,
-            payer: p.payer === "sponsor" ? sponsorTerms.sponsor : key.account,
+            payer: p.payer === "sponsor" ? sponsor : key.account,
             via: p.payer,
             fee: p.payer === "self" ? undefined : amount(p.repay, usdc),
-          })
-        /** Tops the account up with test ETH unless it already holds enough, then self-pays and repays in test USDC. */
-        async function viaStation() {
-          let now = await fresh()
-          let p = make("station", projected(now, "station"))
-          if (now.funds < p.spend.eth + p.tx.maxFee) {
-            const { sent, reason } = await topUp(key.account)
-            const need = p.spend.eth + p.tx.maxFee
-            // A refused top-up may still be one from a moment ago on its way, so it gets a short wait too.
-            const end = Date.now() + (sent ? 180_000 : 30_000)
-            while (now.funds < need) {
-              if (Date.now() > end)
-                throw Error(
-                  sent
-                    ? "The gas station's test ETH has not arrived yet. Try again in a minute."
-                    : "The gas station did not top up this account" + (reason ? " (" + reason + ")." : ".")
-                )
-              await new Promise((r) => setTimeout(r, 3000))
-              now = await fresh()
-            }
-            p = make("station", now)
+            sent: p.block,
+            maxFee: String(signed.maxFee),
+            price: String(p.fees.maxFeePerGas),
+            tip: String(p.fees.priorityFeePerGas),
           }
-          if (reviewed !== undefined && p.repay > reviewed)
-            throw Error("Network fees changed. Review again.")
-          afford(now, p)
-          const signed = await store.sign(key, p.tx, opts.next)
+          write(key.account, [attempt, ...history(key.account)])
+          return attempt
+        }
+        async function send() {
+          const p = replan(await fresh())
+          let signed = await store.sign(key, p.tx, opts.next)
           afford(await fresh(), p)
+          if (p.payer === "sponsor") signed = await cosign(signed)
           await unlocked()
-          return send(signed, p)
+          const attempt = record(signed, p)
+          if (p.payer === "station") await fund(key.account, attempt)
+          await deliver(key.account, attempt)
+          return attempt.hash
+        }
+        async function approve() {
+          try {
+            return await send()
+          } catch (e) {
+            if (!(e instanceof Stale)) throw e
+          }
+          // The service and this wallet read the chain through different nodes: give the slower one a moment. If the nonce
+          // moved, `fresh` stops here, because the earlier transaction that moved it may be this same payment.
+          await sleep(4000)
+          return send().catch((e) => {
+            throw e instanceof Stale ? new Changed("Account or fees changed. Review again.") : e
+          })
         }
         return {
           intent,
-          maximumFee: planned.tx.maxFee,
-          sponsorFee: reviewed,
+          maximumFee: planned.payer === "sponsor" ? 0n : planned.tx.maxFee - planned.topUp,
+          sponsorFee: planned.payer === "self" ? undefined : planned.repay,
           payer: planned.payer,
-          approve: () =>
-            exclusive(async () => {
-              if (planned.payer === "station") return viaStation()
-              afford(await fresh(), planned)
-              const signed = await store.sign(key, planned.tx, opts.next)
-              afford(await fresh(), planned)
-              await unlocked()
-              if (planned.payer === "self") return send(signed, planned)
-              const cosigned = await cosign(signed)
-              try {
-                return await send(cosigned, planned)
-              } catch (e) {
-                if (
-                  !(e instanceof Refused) ||
-                  !refusesSponsorFrame(e.reason) ||
-                  !live.station.enabled
-                )
-                  throw e
-                // The public mempool took no sponsor frame: this device moves to the gas station for an hour.
-                console.warn("Hegotá RPC refused the sponsor frame (" + e.reason + "). Using the gas station.")
-                localStorage.setItem(REFUSED, String(Date.now()))
-                forget(key.account, txHash(cosigned))
-                return viaStation()
-              }
-            }),
+          approve: () => exclusive(approve),
         } satisfies Review
       }
       const approval = (digest: Hex) =>
@@ -862,25 +889,31 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       function sweep(to: Address, left: Replacement["left"]) {
         const heldIn = (now: AccountState): SweepAssets => ({
           eth: now.funds,
-          tokens: now.holdings.flatMap((h) =>
-            h.balance && h.balance > 0n
-              ? [{ token: h.address, amount: h.balance }]
-              : []
-          ),
+          tokens: now.holdings.map((h) => {
+            if (h.balance === null)
+              throw Error(
+                "Could not read this account's test " + h.symbol + " balance, so nothing was moved. Try again in a moment."
+              )
+            return { token: h.address, amount: h.balance }
+          }),
         })
         const make: Maker = (payer, now) => {
-          const s = buildSweepV3(
-            { ...base(now), payment: paymentOf(payer) },
-            to,
-            heldIn(now)
-          )
+          const held = heldIn(now)
+          const at = (fees: Fees) =>
+            buildSweepV3({ ...base(now, fees), payment: paymentOf(payer, now) }, to, held)
+          let s: ReturnType<typeof priced<ReturnType<typeof at>>>
+          try {
+            s = priced(at)
+          } catch (e) {
+            throw payer === "self" ? new FeeShort(message(e, ""), { cause: e }) : e
+          }
           const spend: Spend = {
             eth: s.moved.eth,
             tokens: s.moved.tokens.map((t) => ({ asset: token(t.token), value: t.amount })),
           }
-          return { tx: s.tx, repay: s.repay, payer, spend }
+          return { tx: s.tx, repay: s.repay, topUp: s.topUp, payer, spend, fees: s.fees, block: now.block }
         }
-        const planned = plan(make)
+        const planned = plan(make, state)
         return {
           left,
           review: review(
@@ -896,6 +929,46 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             make,
             { label: "Everything to your new account", to }
           ),
+        }
+      }
+      const sweptTo = (m: Move) => (a: Attempt) =>
+        a.kind === "sweep" && !!a.to && isAddressEqual(a.to, m.account)
+      let move = readMove(ctx.slot)
+      if (move && history(key.account).some((a) => a.status === "included" && sweptTo(move!)(a))) {
+        clearMove(ctx.slot)
+        move = null
+      }
+      // A tab closed before the new phrase was stored: there is nothing to continue.
+      if (move && !ctx.slots().includes(move.slot)) move = null
+      /** The new account exists before anything moves to it, so a refusal by onboarding leaves everything where it is. */
+      async function deployed({ account, pk, slot }: Move) {
+        const live = async () => isAccountCode(await read<Hex>("eth_getCode", account, "latest"))
+        let failure: unknown
+        for (let tries = 0; tries < 4 && !(await live()); tries++) {
+          failure = await setUp(account, pk).then(() => null, (e) => e)
+          if (failure instanceof Limited) break
+          for (const end = Date.now() + 20_000; Date.now() < end && !failure && !(await live()); ) await sleep(2000)
+        }
+        if (!(await live()))
+          throw Error(
+            message(failure, "The new account is not on the network yet.") +
+              " Nothing has moved. Your new phrase is kept as Account " + slot + ", so you can continue from here later."
+          )
+      }
+      function moving(m: Move, others: Replacement["left"], first?: (m: Move) => Promise<void>): Replacement {
+        const { left, review: ready } = sweep(m.account, others)
+        return {
+          slot: m.slot,
+          account: m.account,
+          left,
+          review: {
+            ...ready,
+            approve: async () => {
+              await first?.(m)
+              await deployed(m)
+              return ready.approve()
+            },
+          },
         }
       }
       return {
@@ -1049,28 +1122,47 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 callsMaker(calls, { eth: 0n }, false, extraProofs),
                 { next, label: "Key " + next.index }
               )
-            let ready: Review
-            try {
-              ready = rotation()
-            } catch (e) {
-              // Nothing to pay the fee with: ask onboarding for its test USDC grant, then try once more.
-              const { wallet } = await store.current()
-              const [first] = await store.keysAt(wallet.entropy, wallet.path, [0])
-              await setUp(key.account, first.pk).catch(() => undefined)
-              const now = await accountState(key.account, await head())
-              if (balance(now, usdc) === 0n && now.funds === 0n) throw e
-              state.holdings = now.holdings
-              state.funds = now.funds
-              ready = rotation()
+            const affordable = async () => {
+              try {
+                return rotation()
+              } catch (e) {
+                // Nothing, or too little, to pay the fee with: onboarding grants test USDC, which a slow node may show late.
+                const { wallet } = await store.current()
+                const [first] = await store.keysAt(wallet.entropy, wallet.path, [0])
+                const refused = await setUp(key.account, first.pk).then(
+                  () => null,
+                  (reason: unknown) => reason
+                )
+                for (const end = Date.now() + 30_000; ; await sleep(3000)) {
+                  Object.assign(state, await accountState(key.account, await head()))
+                  try {
+                    return rotation()
+                  } catch {
+                    if (refused || Date.now() > end) throw refused ?? e
+                  }
+                }
+              }
             }
-            const done = await settled(key.account, await ready.approve())
+            // A closed tab can leave this very rotation on its way: wait for it rather than send another.
+            const underway = history(key.account).find(
+              (a) => a.status === "pending" && a.next === next.pk
+            )
+            const send = async () => {
+              for (let tries = 0; ; tries++)
+                try {
+                  return await (await affordable()).approve()
+                } catch (e) {
+                  if (!(e instanceof Outbid) || tries === 2) throw e
+                }
+            }
+            const done = await settled(key.account, underway?.hash ?? (await send()))
             if (done.status !== "included")
               throw Error("Securing your wallet did not go through. Try again.")
             // An upstream behind the one that answered the receipt may still report the old key for a few blocks.
             const end = Date.now() + 60_000
             while ((await signerOf(key.account, (await head()).number)) !== next.pk) {
               if (Date.now() > end) break
-              await new Promise((r) => setTimeout(r, 3000))
+              await sleep(3000)
             }
             await store.reconcile(key, next.pk, (pk) => pk === next.pk)
           })().finally(() => securingNow.delete(key.account))
@@ -1087,50 +1179,36 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           const target = await store.wallet(entropy, 0)
           const [first] = await store.keysAt(entropy, 0, [0])
           const others = await otherHoldings(key.account, state.block)
-          const { left, review: sweepReview } = sweep(getAddress(target.address), others)
           const slot = nextSlot()
           /**
-           * Nothing is stored until the user approves. Then the new phrase gets its own slot, and its passkey recovery when
-           * this wallet uses one, before any funds move; if either fails, the slot is removed again and nothing moved.
+           * Nothing is stored until the user approves. Its passkey recovery comes first, when this wallet uses one, then the
+           * new phrase gets its own slot, and from there the move can be continued.
            */
-          const approve = async () => {
-            const slotVault = ctx.vaultAt(slot)
-            await store.adopt(slotVault, await store.share(), target)
+          return moving({ slot, account: getAddress(target.address), pk: first.pk }, others, async (move) => {
+            const existing = await vault.passkey()
+            if (existing)
+              await putRecovery(
+                await askPasskey(existing.credentialId),
+                target.address,
+                entropy,
+                async (message) => store.signAs(entropy, 0, 0, authMessage40(message))
+              )
+            const unfinished = readMove(ctx.slot)
+            writeMove(ctx.slot, move)
             try {
-              const existing = await vault.passkey()
-              if (existing)
-                await putRecovery(
-                  await askPasskey(existing.credentialId),
-                  target.address,
-                  entropy,
-                  async (message) => store.signAs(entropy, 0, 0, authMessage40(message))
-                )
+              await store.adopt(ctx.vaultAt(slot), await store.share(), target)
             } catch (e) {
-              await slotVault.keyStore.clear()
+              if (unfinished) writeMove(ctx.slot, unfinished)
+              else clearMove(ctx.slot)
               throw e
             }
             remember(slot, target)
-            const before = history(key.account)[0]?.hash
-            try {
-              const hash = await sweepReview.approve()
-              void setUp(target.address, first.pk).catch(() => undefined)
-              return hash
-            } catch (e) {
-              // Keep the new phrase if the sweep may be on its way to it; drop the slot only when nothing was sent.
-              const latest = history(key.account)[0]
-              if (latest?.hash === before || latest?.status === "rejected") {
-                await slotVault.keyStore.clear()
-                localStorage.removeItem(prefix + slot + ".meta")
-              }
-              throw e
-            }
-          }
-          return {
-            slot,
-            account: getAddress(target.address),
-            left,
-            review: { ...sweepReview, approve },
-          } satisfies Replacement
+          })
+        },
+        move: move && {
+          slot: move.slot,
+          sent: history(key.account).some((a) => a.status === "pending" && sweptTo(move)(a)),
+          resume: async () => moving(move, await otherHoldings(key.account, state.block)),
         },
         async checkProof() {
           await checkControl(key)

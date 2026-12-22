@@ -23,7 +23,7 @@ import {
   decodeSigner,
   isValidSignatureCalldata,
 } from "../../../../packages/protocol/src/hegota-account"
-import { read } from "./rpc"
+import { read, RpcRejection } from "./rpc"
 import { ETH_LOGGER, amount, token, tokens } from "./assets"
 import type { Left } from "../wallet/intents"
 
@@ -224,9 +224,12 @@ export const frameSucceeded = (f: { status: Hex; outcome?: FrameOutcome }) =>
 export const receipt = (hash: Hex) =>
   read<Receipt | null>("eth_getTransactionReceipt", hash)
 
+/** Contracts whose balances are read, at most; the rest are named without one. */
+const MAX_OTHERS = 12
 /**
  * Tokens Qrypt does not list that sent a Transfer to `address` in the last 10,000 blocks and still leave a balance. They
- * are what a replaced recovery phrase leaves behind. Anything that does not answer like an ERC-20 is skipped.
+ * are what a replaced recovery phrase leaves behind. One whose balance could not be read is named with a null balance. A
+ * contract that answers, but not like an ERC-20, is skipped.
  */
 export async function otherHoldings(address: Address, head: number) {
   const event = keccak256(toHex("Transfer(address,address,uint256)"))
@@ -254,36 +257,34 @@ export async function otherHoldings(address: Address, head: number) {
     )
       seen.set(log.address.toLowerCase(), getAddress(log.address))
   const found: Left[] = []
-  for (const contract of [...seen.values()].slice(0, 12)) {
-    try {
-      const balance = BigInt(
-        await call(
-          contract,
-          encodeFunctionData({
-            abi: erc20Abi,
-            functionName: "balanceOf",
-            args: [address],
-          })
-        )
-      )
-      if (balance === 0n) continue
-      const text = async (name: "symbol" | "decimals") =>
-        call(contract, encodeFunctionData({ abi: erc20Abi, functionName: name }))
-      const symbol = await text("symbol")
-        .then((r) => decodeAbiParameters([{ type: "string" }], r)[0])
-        .catch(() => "")
-      const decimals = await text("decimals")
-        .then((r) => Number(BigInt(r)))
-        .catch(() => 18)
-      found.push({
-        address: contract,
-        symbol: symbol.slice(0, 12) || "token",
-        decimals: Number.isSafeInteger(decimals) && decimals <= 36 ? decimals : 18,
-        balance,
-      })
-    } catch {
-      /* Not an ERC-20 that answers. */
+  const contracts = [...seen.values()]
+  const unread = (contract: Address): Left => ({ address: contract, symbol: "token", decimals: 0, balance: null })
+  for (const contract of contracts.slice(0, MAX_OTHERS)) {
+    const answer = await call(
+      contract,
+      encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
+    ).catch((e) => (e instanceof RpcRejection || /revert/i.test(e.message) ? "0x" : null))
+    if (answer === null) {
+      found.push(unread(contract))
+      continue
     }
+    if (!/^0x[0-9a-f]{64}$/i.test(answer) || BigInt(answer) === 0n) continue
+    const balance = BigInt(answer)
+    const text = async (name: "symbol" | "decimals") =>
+      call(contract, encodeFunctionData({ abi: erc20Abi, functionName: name }))
+    const symbol = await text("symbol")
+      .then((r) => decodeAbiParameters([{ type: "string" }], r)[0])
+      .catch(() => "")
+    const decimals = await text("decimals")
+      .then((r) => Number(BigInt(r)))
+      .catch(() => 18)
+    found.push({
+      address: contract,
+      symbol: symbol.slice(0, 12) || "token",
+      decimals: Number.isSafeInteger(decimals) && decimals <= 36 ? decimals : 18,
+      balance,
+    })
   }
+  found.push(...contracts.slice(MAX_OTHERS).map(unread))
   return found
 }
