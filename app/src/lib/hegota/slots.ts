@@ -24,4 +24,8 @@ export function readMeta(slot: number): SlotMeta | null {
 }
 export const writeMeta = (slot: number, meta: SlotMeta) =>
   localStorage.setItem(key(slot), JSON.stringify(meta))
-export const removeMeta = (slot: number) => localStorage.removeItem(key(slot))
+/** Deletes everything this device keeps for a slot, the sealed vault included. */
+export function removeSlot(slot: number) {
+  for (const k of Object.keys(localStorage))
+    if (k.startsWith(prefix + slot + ".")) localStorage.removeItem(k)
+}

@@ -57,7 +57,7 @@ import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
 import { keys, exclusive, phraseId, profile, KEY_LIMIT, type Key, type Wallet } from "./keys"
 import { phraseToEntropy } from "./phrase"
-import { prefix, readMeta, removeMeta, writeMeta } from "./slots"
+import { prefix, readMeta, removeSlot, writeMeta } from "./slots"
 import { forgetSites } from "../connect/sites"
 import { read, RpcRejection } from "./rpc"
 import { amount, sponsorTerms, token, uniswap, usdc } from "./assets"
@@ -122,6 +122,8 @@ type Attempt = Activity & {
   /** A rotation's new key, so the wallet adopts only rotations this device made. */
   next?: Hex
 }
+/** An attempt that never changed the account and never will. */
+const over = (a: Attempt) => ["rejected", "dropped", "failed"].includes(a.status)
 /** How long a transaction with no receipt by either hash stays pending while the account's nonce stands still. */
 const PENDING_MS = 10 * 60 * 1000
 const journal = (address: Address) =>
@@ -366,7 +368,7 @@ async function topUp(account: Address) {
 function holds(key: Key, signer: Hex | null) {
   if (signer === null || signer === key.pk) return
   // This device's own rotation, which the next refresh picks up.
-  if (history(key.account).some((a) => a.next === signer && a.status !== "rejected" && a.status !== "dropped"))
+  if (history(key.account).some((a) => a.next === signer && !over(a)))
     throw Error("Your key has just changed. Try again in a moment.")
   throw new AccountMoved("Another device moved this account to a new key. Nothing was signed.")
 }
@@ -616,7 +618,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     }
     for (const n of [home, ...rest].flatMap((p) => p.spare)) {
       await ctx.vaultAt(n).keyStore.clear()
-      removeMeta(n)
+      removeSlot(n)
     }
     return home.slot
   }
@@ -663,6 +665,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     },
     async reclaim() {
       const { wallet } = await store.current()
+      // The rotation that lost may still be waiting for its outcome, and the next one must not join it.
+      await securingNow.get(wallet.address)?.catch(() => undefined)
       const tip = await head()
       const code = await read<Hex>("eth_getCode", wallet.address, tip.number)
       await store.save(await follow(wallet, code, tip.number))
@@ -674,7 +678,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         for (const n of siblings()) {
           const meta = readMeta(n)
           await ctx.vaultAt(n).keyStore.clear()
-          removeMeta(n)
+          removeSlot(n)
           if (!meta) continue
           localStorage.removeItem(journal(meta.address))
           accounts.push(meta.address)
@@ -724,7 +728,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         const followed = await store.reconcile(key, state.signer, (pk) => {
           const tries = history(key.account).filter((a) => a.next === pk)
           if (tries.some((a) => a.status === "included" || a.status === "unconfirmed")) return "yes"
-          return tries.some((a) => a.status === "pending") ? "unknown" : "no"
+          return tries.every(over) ? "no" : "unknown"
         })
         key = followed.key
         securing = followed.securing
