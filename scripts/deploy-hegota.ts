@@ -26,13 +26,24 @@ import { chain, checkLive, eoa, net, read, useKeyFile } from "./lib/hegota-live.
 const ROOT = resolve(import.meta.dirname, "..");
 const MANIFEST = resolve(ROOT, network.deploymentFile);
 const CURRENT = resolve(ROOT, "deployments/current.json");
-const { values: args } = parseArgs({
-  options: {
-    funding: { type: "boolean" }, verify: { type: "boolean" }, swap: { type: "boolean" },
-    "deployer-key": { type: "string" }, "sponsor-key": { type: "string" }, "onboard-key": { type: "string" },
-  },
-});
-if ([args.funding, args.verify, args.swap].filter(Boolean).length > 1) throw Error("Pass one of --funding, --verify and --swap");
+function options() {
+  const { values } = parseArgs({
+    options: {
+      funding: { type: "boolean" }, verify: { type: "boolean" }, swap: { type: "boolean" },
+      "deployer-key": { type: "string" }, "sponsor-key": { type: "string" }, "onboard-key": { type: "string" },
+    },
+  });
+  if ([values.funding, values.verify, values.swap].filter(Boolean).length > 1) throw Error("pass one of --funding, --verify and --swap");
+  return values;
+}
+const args = (() => {
+  try {
+    return options();
+  } catch (e) {
+    console.error(`deploy-hegota: ${(e as Error).message}`);
+    process.exit(1);
+  }
+})();
 for (const role of ["deployer", "sponsor", "onboard"] as const) if (args[`${role}-key`]) useKeyFile(role, args[`${role}-key`]!);
 const USDC_PER_ETH = 3000n * 10n ** 6n;
 const ETH_IN_POOL = parseEther("1");

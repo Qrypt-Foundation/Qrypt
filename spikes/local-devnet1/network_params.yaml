@@ -1,4 +1,4 @@
-# Local single-machine Hegotá devnet-1: one reth EL, one lighthouse CL, one validator client.
+# Local single-machine Hegotá devnet-1: one EL (up.sh puts the chosen client in place of reth), one lighthouse CL, one validator client.
 # The package is github.com/ethpandaops/ethereum-package (run by up.sh). Gloas is on at genesis and Heze (EL "bogota")
 # is on at epoch 0, so EIP-8141 frame transactions work from block 1.
 participants:
