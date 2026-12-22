@@ -5,7 +5,7 @@ import { encodeFunctionData, erc20Abi, isAddress, isHex, size, toHex, type Addre
 import {
   LEANSPHINCS_PROOF_GAS,
   SECP256K1_PROOF_GAS,
-  feeGas,
+  maxGas,
   leanProofFrame,
   secpProofFrame,
   type HegotaTx,
@@ -134,14 +134,9 @@ export const repayUsdc = (wei: bigint, usdcPerEth: bigint) => (wei * usdcPerEth 
 export const valueOut = (tx: Pick<HegotaTx, "sender" | "frames">): bigint =>
   tx.frames.reduce((s, f) => (f.target === null || same(f.target, tx.sender) ? s : s + f.value), 0n);
 
-/**
- * What the gas station sends an account holding `balance`: the part of the maximum fee it lacks once it has set aside the
- * ETH it sends. Never more than the maximum fee, so the station does not fund the payment itself.
- */
-export function stationTopUp(maxFee: bigint, value: bigint, balance: bigint): bigint {
-  const short = maxFee + value - balance;
-  return short <= 0n ? 0n : short < maxFee ? short : maxFee;
-}
+/** What the gas station sends an account holding `balance`, which covers at least `value`: the part of the maximum fee it lacks. */
+export const stationTopUp = (maxFee: bigint, value: bigint, balance: bigint): bigint =>
+  maxFee + value > balance ? maxFee + value - balance : 0n;
 
 export const erc20TransferData = (to: Address, amount: bigint): Hex =>
   encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [lower(to), amount] });
@@ -275,12 +270,15 @@ function owed(payment: PaymentV3, maxFee: bigint, value: bigint): { topUp: bigin
 /** The unsigned transaction, the USDC it repays and the top-up it needs first. */
 export function buildV3(p: BuildV3Params): BuiltV3 {
   const maxFee = priceV3(p);
-  const { topUp, repay } = owed(p.payment, maxFee, valueOut(draft(p, 0n, 0n)));
+  const value = valueOut(draft(p, 0n, 0n));
+  // The station pays network fees, never the payment, so no top-up would make this one work.
+  if (p.payment.kind === "station" && value > p.payment.balance) throw Error("Not enough test ETH for this amount.");
+  const { topUp, repay } = owed(p.payment, maxFee, value);
   return { tx: draft(p, repay, maxFee), repay, topUp };
 }
 
 /** The maximum fee in wei, whatever the repay turns out to be. */
-const priceV3 = (p: BuildV3Params): bigint => p.fees.maxFeePerGas * feeGas(draft(p, WIDEST_REPAY, 0n));
+const priceV3 = (p: BuildV3Params): bigint => p.fees.maxFeePerGas * maxGas(draft(p, WIDEST_REPAY, 0n));
 
 function draft(p: BuildV3Params, repay: bigint, maxFee: bigint): HegotaTx {
   const account = address(p.account, "account");

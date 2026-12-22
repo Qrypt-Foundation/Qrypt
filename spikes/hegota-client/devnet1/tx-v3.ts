@@ -186,7 +186,8 @@ async function run(name: string, why: string, tx: HegotaTx, signers: LeanSphincs
   assert.equal(out.txHash, hegotaHashes(signed).txHash, `${name}: the reference transaction hash equals txHash`);
   assert.deepEqual({ execution: BigInt(out.intrinsicExecution!), floor: BigInt(out.calldataFloor!) }, intrinsicGas(signed), `${name}: intrinsic gas and calldata floor`);
   assert.equal(BigInt(out.maxGas!), maxGas(signed), `${name}: max_gas`);
-  assert.equal(signed.maxFee, FEES.maxFeePerGas * BigInt(out.maxGas!), `${name}: the escrow is max_gas at the wallet's price`);
+  const spare = signed.maxFee - FEES.maxFeePerGas * BigInt(out.maxGas!);
+  assert.ok(spare >= 0n && spare < FEES.maxFeePerGas * 200n, `${name}: the escrow is max_gas at the wallet's price, within its amounts' zero bytes`);
   shapes.push({
     name,
     why,

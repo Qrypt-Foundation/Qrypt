@@ -88,7 +88,7 @@ describe("buildV3", () => {
     }
   });
   it("lays out the station and self shapes", () => {
-    const topped = buildV3(params({ payment: station() }));
+    const topped = buildV3(params({ payment: station(1000n) }));
     assert.deepEqual(topped.tx.frames.map((f) => [f.mode, f.flags]), [[3, 0], [1, 3], [2, 0], [2, 0]]);
     assert.equal(topped.tx.frames[2].data, erc20TransferData(SPONSOR, topped.repay));
     const self = buildV3(params({ payment: { kind: "self" } }));
@@ -101,9 +101,14 @@ describe("buildV3", () => {
       for (const value of [0n, 1n, 10n ** 14n])
         for (const balance of [0n, 1n, 10n ** 9n, 3n * 10n ** 13n, 10n ** 14n, 10n ** 20n]) {
           const calls = value ? [paymentCall(TO, value)] : [erc20TransferCall(USDC, TO, 0xff00ff00ffn)];
+          if (value > balance) {
+            assert.throws(() => buildV3(params({ calls, payment: station(balance) })), /Not enough test ETH/);
+            continue;
+          }
           const { tx, repay, topUp } = buildV3(params({ calls, fees: { maxFeePerGas }, payment: station(balance) }));
           const short = tx.maxFee + value - balance;
-          assert.equal(topUp, short < 0n ? 0n : short > tx.maxFee ? tx.maxFee : short);
+          assert.equal(topUp, short < 0n ? 0n : short);
+          assert.ok(topUp <= tx.maxFee, "never the payment itself");
           assert.equal(repay, repayUsdc(topUp + TOP_UP_FEE, terms.usdcPerEth));
           assert.equal(tx.frames[2].data, erc20TransferData(SPONSOR, repay));
           assert.ok(tx.maxFee >= maxFeePerGas * maxGas(tx));
@@ -112,11 +117,10 @@ describe("buildV3", () => {
         }
   });
   it("counts as value only the ETH that leaves the account", () => {
-    const { tx } = buildV3(params({ calls: [paymentCall(TO, 5n), paymentCall(account, 7n), { ...paymentCall(TO, 9n), to: null }], payment: station() }));
+    const { tx } = buildV3(params({ calls: [paymentCall(TO, 5n), paymentCall(account, 7n), { ...paymentCall(TO, 9n), to: null }], payment: station(5n) }));
     assert.equal(valueOut(tx), 5n);
     assert.equal(stationTopUp(10n, 5n, 15n), 0n);
     assert.equal(stationTopUp(10n, 5n, 14n), 1n);
-    assert.equal(stationTopUp(10n, 50n, 14n), 10n, "never the payment itself");
   });
   it("keeps a rotation under MAX_VERIFY_GAS and refuses more proofs than fit", () => {
     const rotation = rotationCallsV3(toHex(B.publicKey));
@@ -224,7 +228,7 @@ describe("checkSponsoredV3", () => {
     refuses(signedPayment, /read the account's key/, { signer: "0x" });
   });
   it("rejects self-paid and station shapes, inflated proof budgets and unsigned proofs", () => {
-    refuses(signHegota(buildV3(params({ payment: station() })).tx, A), /proof/);
+    refuses(signHegota(buildV3(params({ payment: station(1000n) })).tx, A), /proof/);
     const f = signedPayment.frames;
     refuses(withFrames(signedPayment, [{ ...f[0], execution: f[0].execution + 1n }, ...f.slice(1)]), /leanSPHINCS proof/);
     refuses(buildV3(params()).tx, /does not verify/);
@@ -294,7 +298,7 @@ describe("checkStationV3", () => {
     refusal(signed, /less test USDC/, { usdcBalance: 1n }, true);
   });
   it("rejects a foreign key and another account's transaction", () => {
-    const foreign = signHegota(buildV3(params({ publicKey: toHex(B.publicKey), payment: station() })).tx, B);
+    const foreign = signHegota(buildV3(params({ publicKey: toHex(B.publicKey), payment: station(1000n) })).tx, B);
     refusal(foreign, /current key/);
     refusal({ ...foreign, sender: identityV3(toHex(B.publicKey)).address }, /current key/);
     refusal({ ...signed, sender: TO }, /does not verify/);
@@ -320,7 +324,7 @@ describe("checkStationV3", () => {
     refusal(sign([f[0], { ...f[1], flags: 2 }, f[2], f[3]]), /execution and payment/);
     refusal(signedPayment, /proof/);
     const third = [toHex(B.publicKey), toHex(new LeanSphincs(new Uint8Array(32).fill(0x33)).publicKey)];
-    refusal(buildV3(params({ extraProofs: third, payment: station() })).tx, /at most one more/);
+    refusal(buildV3(params({ extraProofs: third, payment: station(1000n) })).tx, /at most one more/);
   });
 });
 
