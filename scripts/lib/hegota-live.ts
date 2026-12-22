@@ -57,7 +57,10 @@ export const useKeyFile = (name: string, path: string) => void keyPaths.set(name
 export function eoa(name: string) {
   mkdirSync(QPAY, { recursive: true, mode: 0o700 });
   const path = keyPaths.get(name) ?? join(QPAY, `hegota-${name}.key`);
-  if (!existsSync(path)) writeFileSync(path, generatePrivateKey(), { flag: "wx", mode: 0o600 });
+  if (!existsSync(path)) {
+    writeFileSync(path, generatePrivateKey(), { flag: "wx", mode: 0o600 });
+    console.log(`created a new ${name} key: ${path}`);
+  }
   assert.equal(statSync(path).mode & 0o077, 0, path + " is readable by others");
   const key = readFileSync(path, "utf8").trim() as Hex;
   return { key, account: privateKeyToAccount(key) };
