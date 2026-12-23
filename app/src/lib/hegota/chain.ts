@@ -209,13 +209,16 @@ export async function recentTransfers(address: Address, head: number) {
 
 /**
  * How often an account has rotated its key, at least: its `SignerRotated` events, newest first, until `most` are found, the
- * chain ends, or `ms` pass. A read that fails ends it too, since this only says where to look first.
+ * chain ends, `ms` pass, or it has looked back about eleven days. Every read is a call to the relay. A read that fails ends
+ * it too, since this only says where to look first.
  */
+const MAX_BATCHES = 10
 export async function rotations(address: Address, head: number, most: number, ms = 15_000) {
   const end = Date.now() + ms
   let found = 0
   const batch = 8 * LOG_WINDOW
-  for (let to = head; to >= 0 && found < most && Date.now() < end; to -= batch) {
+  const oldest = Math.max(0, head - MAX_BATCHES * batch + 1)
+  for (let to = head; to >= oldest && found < most && Date.now() < end; to -= batch) {
     const windows = Array.from({ length: 8 }, (_, i) => to - i * LOG_WINDOW).filter((n) => n >= 0)
     const logs = await Promise.all(
       windows.map((n) =>

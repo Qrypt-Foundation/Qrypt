@@ -238,23 +238,29 @@ function open(account: Address, nonce: bigint): Entry | null {
 
 // ---- Top-ups -------------------------------------------------------------------------------------------------------------
 
-/** A transaction the station is asked to fund. `balance` is what the account holds, or is about to by the pending state. */
+/** A transaction the station is asked to fund. */
 export interface Ask {
   account: Address
   nonce: bigint
   maxFee: bigint
   value: bigint
+  /** What the account holds in the latest block. */
+  landed: bigint
+  /** The same, or more by a node that shows the pending state. */
   balance: bigint
   ip: string
 }
 /** Transfers to one account on their way at once: the first, and the difference after a fee rise or two. */
 const MAX_WAITING = 4
 
-/** What the account still lacks, or why it gets nothing. The transfers this instance sent at this nonce count as held. */
+/**
+ * What the account still lacks, or why it gets nothing. The transfers this instance sent at this nonce count as held. They
+ * are forgotten only once they have landed: the pool can still lose what the pending state shows, and then they go out again.
+ */
 function lacking(entry: Entry | null, o: Ask): bigint | "stale" | "covered" {
   if (!entry) return "stale"
   const coming = entry.topUps.reduce((sum, t) => sum + t.wei, entry.base)
-  if (coming <= o.balance) Object.assign(entry, { base: o.balance, topUps: [] })
+  if (coming <= o.landed) Object.assign(entry, { base: o.landed, topUps: [] })
   const short = stationTopUp(o.maxFee, o.value, coming > o.balance ? coming : o.balance)
   if (!short) return 0n
   // One maximum fee is all an account can need at one nonce. More means it now sends ETH that came from here.

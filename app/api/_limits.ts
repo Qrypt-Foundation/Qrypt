@@ -81,14 +81,18 @@ export const recordsPerIp = counter(today, () => Number(process.env.RECORDS_IP_L
 export const recordsPerAccount = counter(today, () => 10)
 
 /**
- * Recovery lookups this instance may read from the store per UTC day. An id cannot be checked without a read, anyone may ask,
- * and the Hobby plan blocks the whole store for 30 days after 10,000 reads in a month. At 60 a day an instance that runs all
- * month stays under 1,900. Losing lookups until midnight is better than losing every record for a month.
+ * Recovery lookups this instance may read from the store per UTC day. Anyone may ask, and the Hobby plan blocks the whole
+ * store for 30 days after 10,000 reads in a month, so losing lookups until midnight is better than losing every record for a
+ * month. Ids known to have a record have reads of their own, so guesses cannot use those up. Together at most 60 a day, which
+ * is 1,860 a month for an instance that never restarts.
  */
-const lookups = counter(today, () => 60)
+const lookups = { guess: counter(today, () => 20), known: counter(today, () => 40) }
 /** One network's part of them. A restore takes one or two. */
 const lookupsPerIp = counter(today, () => 15)
-export const takeLookup = (ip: string) => !lookups.full("all") && lookupsPerIp.take(ip) && lookups.take("all")
+export function takeLookup(ip: string, known: boolean): boolean {
+  const budget = known ? lookups.known : lookups.guess
+  return !budget.full("all") && lookupsPerIp.take(ip) && budget.take("all")
+}
 export const LOOKUPS_MESSAGE = "Passkey recovery has reached its limit for today. Restore with your 24-word recovery phrase, or try again tomorrow."
 
 // ---- In the store: onboarding, which costs real ETH and is rare ----------------------------------------------------------

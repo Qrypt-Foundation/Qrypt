@@ -59,6 +59,9 @@ export const TOO_DEAR =
 /** Marks an error that test ETH in the account would solve, so a screen can say where to get it. */
 export const needsFunds = <E extends Error>(e: E) => Object.assign(e, { funds: true })
 export const wantsFunds = (e: unknown) => e instanceof Error && "funds" in e
+/** Names the transaction an error is about, so a screen can take the error down once that one lands. */
+export const about = <E extends Error>(e: E, attempt: string) => Object.assign(e, { attempt })
+export const attemptOf = (e: unknown) => (e instanceof Error && "attempt" in e ? String(e.attempt) : undefined)
 /** What the user reads when the sponsor or the gas station refuses, always with a way on. */
 export function refusal(code?: string, sentence?: string) {
   if (code === "sponsor-off") return SPONSOR_OFF

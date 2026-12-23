@@ -119,8 +119,8 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie", group = na
     return Date.now() - s.lastActive < AUTO_LOCK_MS ? s : undefined
   }
   const startSession = async (dataKey: Uint8Array) => {
-    // Without an epoch to end, Lock could not reach this session from another tab.
-    if (!(await epoch())) await backend.write("local", EPOCH, toHex(random(8))).catch(() => undefined)
+    // Without an epoch to end, Lock could not reach this session from another tab. So with no room for one, nothing unlocks.
+    if (!(await epoch())) await backend.write("local", EPOCH, toHex(random(8)))
     await backend.write("session", SESSION, { dataKey: toHex(dataKey), lastActive: Date.now(), epoch: await epoch() } satisfies Session)
   }
   const unlocked = async () => {

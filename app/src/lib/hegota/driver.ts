@@ -75,6 +75,7 @@ import {
   type SponsorTerms,
   STATION_SILENT,
   TO_SEND_NOW,
+  about,
   needsFunds,
   wantsFunds,
   type Unsettled,
@@ -252,7 +253,7 @@ const needs = (tx: HegotaTx, via?: FeePayer) => valueOut(tx) + (via === "sponsor
 const TOP_UP_MS = 180_000
 /** How long the same bytes are offered again: a few blocks, for the nodes behind the RPC to agree. */
 const RESEND_MS = 60_000
-const MAY_ARRIVE = " It may still arrive. If you send it again, only one of the two can go through."
+const MAY_ARRIVE = " Your transaction may still arrive. Check Activity before you send it again."
 /** A node holds another transaction at this nonce, so only one that pays more replaces it. */
 class Outbid extends Error {}
 
@@ -296,7 +297,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
       status: find(address, hash)?.seen ? "delayed" : "rejected",
       ...(beaten && { seen: "held" }),
     }))
-    throw error
+    throw about(error, hash)
   }
   for (let a = find(address, hash); a && unsettled(a); a = find(address, hash)) {
     try {
@@ -343,7 +344,7 @@ const askStation = (address: Address, hash: Hex, raw: Hex) =>
   offer(address, hash, () => askSponsor("/api/station", raw)).then(() => void shown.add(hash))
 /**
  * Has the gas station fund a recorded attempt. What it refuses while nobody else may hold the bytes is forgotten. After a
- * lost answer the station may hold them, and asking about the same ones again never pays twice.
+ * lost answer the station may hold them, so the attempt stays, and asking about the same ones again never pays twice.
  */
 async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
   for (let tries = 0; ; tries++) {
@@ -352,9 +353,16 @@ async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
     } catch (e) {
       const { seen } = find(address, hash) ?? {}
       if (e instanceof Refused) {
-        if (seen) return
-        forget(address, hash)
-        throw e
+        if (!seen) {
+          forget(address, hash)
+          throw e
+        }
+        // Only a limit is final here. Anything else can mean that this very attempt has landed, which `deliver` finds out.
+        if (!wantsFunds(e)) return
+        rest(hash, e)
+        update(address, hash, () => ({ status: "delayed" }))
+        e.message += MAY_ARRIVE
+        throw about(e, hash)
       }
       if (tries < 2) {
         await sleep(3000)
@@ -363,7 +371,7 @@ async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
       rest(hash, e)
       const why = seen ? "The gas station did not answer." + MAY_ARRIVE : STATION_SILENT
       update(address, hash, () => ({ status: "delayed", why: seen ? undefined : why }))
-      throw needsFunds(Error(why + (seen ? "" : TO_SEND_NOW), { cause: e }))
+      throw about(needsFunds(Error(why + (seen ? "" : TO_SEND_NOW), { cause: e })), hash)
     }
   }
 }
@@ -386,7 +394,7 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
     } catch (e) {
       if (!paid) rest(hash, e)
       if (!find(address, hash)?.seen)
-        update(address, hash, () => ({ status: "delayed", why: e instanceof Refused && !(e instanceof Stale) ? e.message : STATION_SILENT }))
+        update(address, hash, () => ({ status: "delayed", why: e instanceof Refused ? e.message : STATION_SILENT }))
       throw e
     }
   }).catch((e) => console.warn("Could not deliver a waiting transaction: " + message(e, "")))
@@ -413,7 +421,7 @@ async function askSponsor(path: string, tx: Hex) {
   const body = res ? await json(res) : {}
   if (res?.ok) return body
   const code = text(body.code)
-  if (code === "stale") throw new Stale("The gas station does not fund this transaction any more.")
+  if (code === "stale") throw new Stale("The gas station does not fund this transaction any more, so it has not gone out. Review it again.")
   if (code === "sponsor-off") terms = undefined
   const reason = refusal(code, text(body.error))
   if (!res) throw Error(reason)

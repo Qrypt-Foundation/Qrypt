@@ -620,6 +620,20 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   check(node.pool.some((t) => t.hash === dropped.hash), "N7: a transfer the node dropped is broadcast again while the function still runs");
   node.mine();
 
+  // F1: the same on a node that shows the pending state. Asking again there must not forget the transfer.
+  node.showsPending = true;
+  const patient = acct(80);
+  fresh(patient);
+  const held = sign(buildV3(params({ account: patient })).tx);
+  await askStation(held);
+  const shown = await askStation(held);
+  const [lost] = node.pool.splice(0);
+  await new Promise((r) => setTimeout(r, 3_500));
+  await askStation(held);
+  check(!shown.body.topUp.sent && node.pool.length === 1 && node.pool[0].hash === lost.hash, "F1: a transfer seen as pending and then lost is broadcast again, the very same one");
+  node.mine();
+  node.showsPending = false;
+
   const taken = acct(79);
   fresh(taken);
   const asked = await askStation(sign(buildV3(params({ account: taken })).tx));
@@ -798,12 +812,31 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
     for (let i = 0; i < 400; i++) statuses.push((await guess(toHex(randomBytes(32)), i)).status);
     return statuses;
   });
-  check(swarm.simple === 59 && swarm.result.filter((x) => x === 429).length === 341, `N1: 400 networks guessing an id each cost the store ${swarm.simple} reads, then lookups stop for the day`);
+  check(swarm.simple === 19 && swarm.result.filter((x) => x === 429).length === 381, `N1: 400 networks guessing an id each cost the store ${swarm.simple} reads, then lookups stop for the day`);
   const spent = await guess(toHex(randomBytes(32)), 999);
   check(spent.status === 429 && !spent.body.code && (await save(toHex(randomBytes(32)), alice)).status === 200 && (await save(toHex(randomBytes(32)), bob)).status === 200, `N1: saves by deployed accounts go on (lookups: ${told(spent)})`);
+  recovery.forgetRecords();
+  const mine = await costOf(() => guess(id, 1_000));
+  check(mine.result.status === 200 && mine.simple === 2 && (await guess(toHex(randomBytes(32)), 1_001)).status === 429, "F2: once guesses have used up their reads, an id with a record still opens, for one read and the index");
   const keyless = key();
   const cheap = await costOf(() => save(toHex(randomBytes(32)), keyless));
   check(cheap.result.status === 429 && cheap.simple === 0, "N1: a key without an account cannot make the store read once the budget is gone");
+
+  // L1: the cache never serves what the store does not hold.
+  limits.forgetCounts();
+  const lostId = toHex(randomBytes(32));
+  const lose = () => {
+    blob.beforePut = lose;
+    throw Error("the write did not arrive");
+  };
+  blob.beforePut = lose;
+  const lost = await save(lostId, alice);
+  blob.beforePut = null;
+  check(lost.status === 502 && (await guess(lostId, 2_000)).status === 404, `L1: a save that failed is not served (${told(lost)})`);
+  const [held] = [...blob.blobs].filter(([p]) => p.includes(id.slice(2)));
+  blob.blobs.set(held[0].replace(id.slice(2), lostId.slice(2)), held[1]);
+  wait(5_001);
+  check((await guess(lostId, 2_001)).status === 200, "L1: a save by another instance shows here five seconds after an empty answer");
 }
 
 // ---- What it costs the store --------------------------------------------------------------------------------------------
@@ -824,9 +857,11 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
     ["a payment on another instance", async () => (budget.forget(), pay(3)), 0, 1],
     ["onboarding a wallet", () => join(pk, "198.18.4.2"), 1, 2],
     ["asking again for a ready wallet", () => join(pk, "198.18.4.2"), 0, 0],
-    ["saving recovery", () => save(id, alice), 1, 2],
+    ["the first recovery save", () => save(id, alice), 2, 3],
+    ["every recovery save after it", () => save(id, alice), 1, 2],
     ["looking up what was just saved", () => look(id), 0, 0],
     ["looking recovery up", async () => (wait(31_000), look(id)), 0, 1],
+    ["the first lookup on another instance", async () => (recovery.forgetRecords(), look(id)), 0, 2],
     ["a malformed recovery id", () => look("0x1234"), 0, 0],
     ["subscribing to push", () => subscribe(alice, "cost"), 1, 1],
   ];

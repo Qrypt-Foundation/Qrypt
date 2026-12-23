@@ -65,8 +65,8 @@ interface Records {
 }
 
 /**
- * What this instance read or wrote in the last half minute, ids without records too, so that asking again costs the store
- * nothing. Another instance's save shows here at most that much later.
+ * What this instance read or saved a moment ago, so that asking again costs the store nothing. Another instance's save shows
+ * here at most 30 seconds later, and 5 for an id that had no record.
  */
 const known = new Map<Hex, { records: RecoveryRecord[]; until: number }>()
 function remembered(id: Hex): RecoveryRecord[] | undefined {
@@ -76,8 +76,39 @@ function remembered(id: Hex): RecoveryRecord[] | undefined {
 }
 function remember(id: Hex, records: RecoveryRecord[]) {
   if (known.size >= 5_000) known.clear()
-  known.set(id, { records, until: Date.now() + 30_000 })
+  known.set(id, { records, until: Date.now() + (records.length ? 30_000 : 5_000) })
   return records
+}
+
+/**
+ * The ids that have records, shortened, so that strangers guessing ids cannot use up the reads of people who have one. Read
+ * at most every four hours. It may miss a new id, which then counts as a guess, and holds nothing but hashes of hashes.
+ */
+const INDEX = "recovery/index.json"
+const INDEX_MS = 4 * 60 * 60 * 1000
+const short = (id: Hex) => id.slice(2, 18).toLowerCase()
+let index = { ids: new Set<string>(), at: 0 }
+/** Forgets what this instance has read, as a new one would. For tests. */
+export function forgetRecords() {
+  known.clear()
+  index = { ids: new Set(), at: 0 }
+}
+async function exists(id: Hex): Promise<boolean> {
+  if (index.ids.has(short(id))) return true
+  if (Date.now() - index.at < INDEX_MS) return false
+  index.at = Date.now()
+  const stored = await peek<{ ids: string[] }>(INDEX).catch(() => null)
+  stored?.ids.forEach((i) => index.ids.add(i))
+  return index.ids.has(short(id))
+}
+/** Best effort: an id the index lacks still works, as a guess. */
+async function list(id: Hex): Promise<void> {
+  if (index.ids.has(short(id))) return
+  index.ids.add(short(id))
+  await update<{ ids: string[] }, void>(INDEX, (doc) => {
+    const ids = doc?.ids ?? []
+    return { next: ids.includes(short(id)) ? undefined : { ids: [...ids, short(id)] }, result: undefined }
+  }).catch(() => undefined)
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -89,8 +120,9 @@ export async function GET(request: Request): Promise<Response> {
   try {
     records = remembered(id)
     if (!records) {
-      if (!takeLookup(clientIp(request))) return json({ error: LOOKUPS_MESSAGE }, 429)
+      if (!takeLookup(clientIp(request), await exists(id))) return json({ error: LOOKUPS_MESSAGE }, 429)
       records = remember(id, (await peek<Records>(path(id)))?.records ?? [])
+      if (records.length) index.ids.add(short(id))
     }
   } catch {
     return json({ error: "could not reach the store" }, 502)
@@ -117,7 +149,7 @@ export async function PUT(request: Request): Promise<Response> {
 
   const save = async (): Promise<Response> => {
     // A key without an account costs nothing, so its reads come out of the lookups' budget.
-    if (!authorized.deployed && !takeLookup(clientIp(request))) return json({ error: LOOKUPS_MESSAGE }, 429)
+    if (!authorized.deployed && !takeLookup(clientIp(request), await exists(id))) return json({ error: LOOKUPS_MESSAGE }, 429)
     const recorded = ((await peek<Records>(path(id)))?.records ?? []).map((r) => r.account)
     let cosigner: Address | null = null
     let established = authorized.deployed
@@ -133,14 +165,17 @@ export async function PUT(request: Request): Promise<Response> {
     if (!recordsPerIp.take(clientIp(request)) || !recordsPerAccount.take(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
 
     // Admitted again on what is stored at the write, since another account may have joined meanwhile.
+    let stored: RecoveryRecord[] = []
     const saved = await update<Records, Admission>(path(id), (doc) => {
       const records = doc?.records ?? []
       const result = admit(records.map((r) => r.account), record.account, cosigner)
       const others = records.filter((r) => r.account.toLowerCase() !== record.account.toLowerCase())
       const next = result.ok ? { records: [...others, record] } : undefined
-      remember(id, next?.records ?? records)
+      stored = next?.records ?? records
       return { next, result }
     })
+    remember(id, stored)
+    if (saved.ok) await list(id)
     return saved.ok ? json({ ok: true }) : json({ error: saved.error }, saved.status)
   }
   try {

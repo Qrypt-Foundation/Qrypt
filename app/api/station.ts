@@ -96,7 +96,7 @@ async function submit(key: Hex, tx: HegotaTx, raw: Hex, ask: Ask, until: number)
       const [nonce, balance] = await Promise.all([client.getTransactionCount(at), client.getBalance(at)])
       if (BigInt(nonce) > tx.nonce) return
       if (balance >= ask.maxFee + ask.value) return await broadcast(raw)
-      if (await settle(ask.account)) await send(key, { ...ask, balance })
+      if (await settle(ask.account)) await send(key, { ...ask, landed: balance, balance })
     } catch {
       // Refused by a node behind the others, over a limit by now, or no answer.
     }
@@ -157,7 +157,7 @@ async function serve(key: Hex, tx: HegotaTx, raw: Hex, id: Hex, ip: string, unti
   if (!topUp) return { ...done, topUp: { sent: false } }
   checkPrice(tx, state.sponsor.baseFee)
   const balance = state.balance > state.pendingBalance ? state.balance : state.pendingBalance
-  const ask: Ask = { account, nonce: tx.nonce, maxFee: tx.maxFee, value, balance, ip }
+  const ask: Ask = { account, nonce: tx.nonce, maxFee: tx.maxFee, value, landed: state.balance, balance, ip }
 
   if (!lacks(ask)) await settle(account)
   const short = lacks(ask)

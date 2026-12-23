@@ -180,6 +180,9 @@ function parse(record: Hex | null): Wallet {
       pk: slice(record, 93),
     }
   }
+  // Test builds until 23 December did not store the public key.
+  if (record && size(record) === 93 && slice(record, 0, 32) === bindingV3)
+    throw Error("An earlier test build of Qrypt made this wallet. Restore it with your 24-word recovery phrase.")
   throw Error("Unlock the correct Hegotá wallet first.")
 }
 

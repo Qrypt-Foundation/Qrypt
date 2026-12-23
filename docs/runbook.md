@@ -291,14 +291,15 @@ The project is on the Hobby plan.
 | The day's first payment | 1 | 1 |
 | Any later payment | 0 | 0, or 1 on an instance's first |
 | A new wallet | 1 | 2 |
-| A passkey recovery save | 1 | 2 |
-| A passkey recovery lookup | 0 | 1, or 0 within half a minute of the last |
+| The first recovery save of a passkey | 2 | 3 |
+| Any later save | 1 | 2 |
+| A passkey recovery lookup | 0 | 1, 2 on an instance's first, or 0 within half a minute of the last |
 | A notification sign-up | 1 | 1 |
 | The push watcher, in a month | 0 | at most 4,464, near 0 when the cache holds |
 
-That leaves about 1,960 new wallets, saves and sign-ups a month in all. When many instances write one document at once, a write that lost the race is tried again and may count too.
+That leaves about 1,960 writes a month. A new wallet that saves passkey recovery uses three of them and one that also turns on notifications four, so about 490 to 650 such wallets. When many instances write one document at once, a write that lost the race is tried again and may count too.
 
-- **Lookups have a budget.** Anyone can ask for a recovery record, and an unknown one still costs a read. Each function instance reads at most 60 a day, 15 of them for one network, which is 1,860 a month for an instance that never restarts. After that lookups answer 429 until midnight UTC and saves go on. The count is in memory, so it starts over with each instance: more than five instances a day, each used up, would reach the monthly limit. The firewall rule below slows such a caller down, and only Pro removes the block.
+- **Lookups have a budget.** Anyone can ask for a recovery record, and an unknown one still costs a read. Each function instance reads at most 60 a day: 40 for passkeys known to have a record and 20 for all others, so that strangers who guess cannot use up the reads of people with a wallet. One network gets 15 of them. The known ones come from `recovery/index.json`, a list of shortened ids that an instance reads at most every four hours. That is about 2,050 reads a month for an instance that never restarts. After that lookups answer 429 until midnight UTC and saves go on. The count is in memory, so it starts over with each instance: about five instances a day, each used up, would reach the monthly limit. The firewall rule below slows such a caller down, and only Pro removes the block.
 - **How to watch it:** Observability, Blob in the dashboard. Vercel also emails the owner near a limit. Look at it weekly, and daily after an announcement.
 - **If it gets close:** if it is the reads, stop the push watcher. It uses no writes. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
 

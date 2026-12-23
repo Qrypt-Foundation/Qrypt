@@ -259,7 +259,8 @@ scenario("a station that does not answer", async (w) => {
   await d.settled(address, (e) => e.status === "included" && e.nonce === "2");
   assert.equal(await d.signatures(), signed);
   assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
-  ok("once the station is back, the wallet finishes what the user signed");
+  await d.page.getByText("so this has not gone out").waitFor({ state: "hidden" });
+  ok("once the station is back, the wallet finishes what the user signed, and takes the error down");
 
   // It went out by itself. The user, who last read that it had not, sends the same again.
   await d.review("1");
@@ -274,7 +275,7 @@ scenario("sending again after a lost answer", async (w) => {
   await d.context.route("**/api/station", (route) => route.abort());
   await d.review("1");
   await d.sign();
-  await d.alert(/The gas station did not answer\. It may still arrive\. If you send it again, only one of the two can go through\./);
+  await d.alert(/The gas station did not answer\. Your transaction may still arrive\. Check Activity before you send it again\./);
   await d.context.unroute("**/api/station");
   const before = await d.signatures();
   await d.visit();
@@ -288,6 +289,25 @@ scenario("sending again after a lost answer", async (w) => {
   await d.settled(address, (e) => e.status === "included" && e.nonce === "2");
   assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
   ok("the first went out later by itself, and a second payment is one the user asked for twice");
+});
+
+scenario("a refusal after a lost answer", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { error: "The sponsor is out for today. Try again tomorrow.", code: "sponsor-cap", status: 503, times: 99 };
+  await d.context.route("**/api/station", (route) => route.abort(), { times: 1 });
+  await d.review("1");
+  const start = Date.now();
+  await d.sign();
+  await d.alert(/The sponsor is out for today\. Try again tomorrow\. .* Your transaction may still arrive\. Check Activity before you send it again\./);
+  assert(Date.now() - start < 60_000, "said at once");
+  assert.equal((await d.journal(address))[0].status, "delayed");
+  ok("the limit is told at once, and that the first try may still arrive");
+  chain.fund(address, 10n ** 15n);
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  await d.page.getByText("The sponsor is out for today").waitFor({ state: "hidden" });
+  ok("with test ETH there the same bytes go out, and the error goes away");
 });
 
 scenario("nodes that disagree", async (w) => {
@@ -790,7 +810,7 @@ scenario("a full browser storage (R7)", async (w) => {
       }
   });
   await d.sign();
-  await d.alert("This browser has no storage left for Qrypt, so nothing was signed or sent.");
+  await d.alert("This browser has no room left to save Qrypt's data, so nothing was signed or sent.");
   assert.equal(await d.signatures(), signed);
   assert.equal(chain.offered.length, 0);
   ok("a plain message, and nothing was signed or sent");
@@ -866,14 +886,16 @@ scenario("restore at key index 12 (W7)", async (w) => {
   const account = chain.deploy(await pkOf(phrase, 0, 0));
   chain.keys.set(account, await pkOf(phrase, 0, 12));
   chain.nonce.set(account, 20n);
-  chain.head = 30_000;
+  chain.head = 432_000;
+  let searches = 0;
   const rpc = chain.rpc.bind(chain);
   chain.rpc = (method, params) => {
     const { address, topics, fromBlock, toBlock } = (params[0] ?? {}) as { address?: Address; topics?: Hex[]; fromBlock?: Hex; toBlock?: Hex };
     if (method !== "eth_getLogs" || topics?.[0] !== EVENT_V3.SignerRotated) return rpc(method, params);
+    searches++;
     assert.equal(lower(address!), account);
     assert(Number(toBlock) - Number(fromBlock) < 1000, "the relay's range limit");
-    return Array.from({ length: 12 }, (_, i) => 2_000 * (i + 1)).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
+    return Array.from({ length: 12 }, (_, i) => 430_000 - 2_000 * i).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
   };
   let workers = 0;
   let live = 0;
@@ -889,6 +911,7 @@ scenario("restore at key index 12 (W7)", async (w) => {
   assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 13));
   assert(workers <= 9, workers + " signer workers");
   assert(most <= 4, most + " at once");
+  assert(searches <= 80, searches + " log reads on a two month old chain");
   ok(`${workers} signer workers, at most ${most} at once, ${Math.round((Date.now() - start) / 1000)} s with the securing rotation`);
   workers = 0;
   await d.page.reload();

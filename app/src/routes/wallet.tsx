@@ -92,7 +92,7 @@ import {
   type Review,
   type WalletDriver,
 } from "@/lib/wallet/driver"
-import { feeLine, wantsFunds } from "@/lib/hegota/payment"
+import { attemptOf, feeLine, wantsFunds } from "@/lib/hegota/payment"
 import { short, shortFee } from "@/lib/format"
 
 const extension = location.protocol === "chrome-extension:"
@@ -475,7 +475,15 @@ function Balance({
   const [networkError, setNetworkError] = useState("")
   /** Another device holds this account's key now, so nothing here works until it is restored. */
   const [moved, setMoved] = useState(false)
-  const [error, setError] = useState("")
+  const [told, setError] = useState("")
+  /** The transaction that error is about, if it left one behind that could still land. */
+  const [doubt, setDoubt] = useState<string>()
+  const decided = [view?.attempt, view?.attempt?.instead].some(
+    (a) =>
+      a?.hash === doubt &&
+      ["included", "failed", "unconfirmed", "dropped"].includes(a?.status ?? "")
+  )
+  const error = decided ? "" : told
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [to, setTo] = useState("")
@@ -586,6 +594,7 @@ function Balance({
       await task()
     } catch (e) {
       setError(message(e))
+      setDoubt(attemptOf(e))
     } finally {
       setBusy(false)
     }
@@ -1093,8 +1102,9 @@ function Balance({
                 </p>
               ) : attempt.seen ? (
                 <p>
-                  No block has included it yet, but it may still arrive. You can
-                  send it again: only one of the two can go through.
+                  No block has included it yet, but it may still arrive. If you
+                  send it again before it does, only one of the two can go
+                  through.
                 </p>
               ) : (
                 <p>{attempt.why}</p>
