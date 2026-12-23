@@ -35,7 +35,8 @@ const granted = new Map<Address, Grant>()
 class Paused extends Error {}
 const counted = <T>(job: Promise<T>): Promise<T> =>
   job.catch((err) => {
-    throw new Paused(`new wallets are paused, because the store that counts them does not answer (${reason(err)})`)
+    console.error(`Onboarding is paused, the store that counts it does not answer: ${reason(err)}`)
+    throw new Paused("new wallets are paused, because the service that counts them does not answer. Try again later")
   })
 
 type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit"
@@ -83,6 +84,8 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
   }
 }
 
+/** The grant is out and the network is slow. */
+class Late extends Error {}
 /** Waits until the account runs its code and holds its test USDC. */
 async function landed(account: Address, deploy: Hex | null, until: number): Promise<void> {
   for (;;) {
@@ -92,7 +95,7 @@ async function landed(account: Address, deploy: Hex | null, until: number): Prom
       const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [deploy] })
       if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${deploy})`)
     }
-    if (Date.now() > until) throw Error("the network has not confirmed it yet, ask again in a moment")
+    if (Date.now() > until) throw new Late("the network has not confirmed the new account yet, ask again in a moment")
     await new Promise((r) => setTimeout(r, 2_000))
   }
 }
@@ -114,7 +117,10 @@ async function landed(account: Address, deploy: Hex | null, until: number): Prom
 export async function POST(request: Request): Promise<Response> {
   const until = Date.now() + WAIT_MS
   const key = process.env.ONBOARD_KEY as Hex | undefined
-  if (!key) return json({ error: "onboarding is not configured (ONBOARD_KEY)" }, 500)
+  if (!key) {
+    console.error("ONBOARD_KEY is not set")
+    return json({ error: "onboarding is not configured" }, 500)
+  }
   if (privateKeyToAccount(key).address.toLowerCase() !== chain.onboard.toLowerCase()) {
     return json({ error: "the onboarding key does not match the deployment" }, 500)
   }
@@ -137,6 +143,8 @@ export async function POST(request: Request): Promise<Response> {
     return json({ account, created: typeof sent === "object" && sent.deploy !== null })
   } catch (err) {
     if (err instanceof Paused) return json({ error: err.message }, 503)
-    return json({ error: `account creation failed: ${reason(err)}` }, 502)
+    if (err instanceof Late) return json({ error: err.message }, 502)
+    console.error(`Onboarding failed: ${reason(err)}`)
+    return json({ error: "account creation failed, try again in a moment" }, 502)
   }
 }

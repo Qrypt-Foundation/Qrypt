@@ -188,10 +188,20 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 | Key | File | Used by | Needs test ETH |
 | --- | --- | --- | --- |
 | Deployer | `.qpay/hegota-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
-| Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups: at most 0.05 ETH a day by default, so 2 ETH lasts at least 40 days |
+| Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups. Keep a few days of its daily cap on it and no more: see [Fund the sponsor](#fund-the-sponsor) |
 | Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` (`ONBOARD_KEY`) | Yes. Two transactions per new account |
 
 `pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. When the onboard key runs dry, nobody can create a wallet.
+
+### Fund the sponsor
+
+**The sponsor's own balance is the last bound on what it can lose.** Keep three or four days of `SPONSOR_DAILY_CAP_WEI` on it, 0.15 to 0.2 test ETH by default, and top it up when a day's worth is left. Everything softer can be got around:
+
+- The daily cap is shared by all function instances through one record in the Blob store. While the store does not answer, each new instance starts its own count, so a day can cost more than one cap.
+- The shares per account and per network are counted in each instance's memory.
+- An instance that was running sees a refill and does not count it as new allowance. One that starts later the same day cannot, and allows at most about 1,670 transfers that day (each counts as 0.00003 ETH). Refill just after 00:00 UTC when you can.
+
+**Anyone can use up a free sponsor.** Wallets and test USDC cost nothing, so a person with ten network addresses can take a whole day's cap, and the station then answers `sponsor-cap` until midnight UTC. The loss is one day of sponsorship and that day's test ETH. No limit here prevents it. Accounts that hold test ETH keep working.
 
 The deployment file's `sponsor` and `onboard` addresses come from these files. Both APIs return HTTP 500 when a key on Vercel does not match its address.
 
@@ -222,14 +232,14 @@ Set these on the Vercel project, for Production. Amounts are in wei.
 | --- | --- | --- | --- |
 | `SPONSOR_KEY` | yes | | The key whose address is `sponsor` in the deployment file |
 | `ONBOARD_KEY` | yes | | The key whose address is `onboard` in the deployment file |
-| `BLOB_READ_WRITE_TOKEN` | yes | | From the connected Blob store. Onboarding counts its limit there, and recovery and push keep their records there. Payments do not use it. |
+| `BLOB_READ_WRITE_TOKEN` | yes | | From the connected Blob store. Onboarding counts its limit there, recovery and push keep their records there, and the sponsor's daily cap keeps where the day began. Payments go on without it, but then [each instance counts its own cap](#fund-the-sponsor). |
 | `SPONSOR_MODE` | no | `station` | `station`, `pay` or `off`. See [Gas sponsorship](architecture.md#gas-sponsorship). |
 | `SPONSOR_MAX_FEE_WEI` | no | 0.0002 ETH | The highest maximum fee of one sponsored transaction |
 | `SPONSOR_DAILY_CAP_WEI` | no | 0.05 ETH | What the sponsor may spend per UTC day |
-| `SPONSOR_ACCOUNT_DAILY_WEI` | no | a tenth of the cap | What one account may take of it |
-| `STATION_IP_LIMIT` | no | 200 | Top-ups per network address and UTC day |
-| `ONBOARD_IP_LIMIT` | no | 5 | New wallets per network address and UTC day |
-| `RECORDS_IP_LIMIT` | no | 40 | Recovery and notification records per network address and UTC day |
+| `SPONSOR_ACCOUNT_DAILY_WEI` | no | a tenth of the cap | What one account may take of it, per instance |
+| `SPONSOR_IP_DAILY_WEI` | no | a tenth of the cap | What one network (an IPv4 address or an IPv6 /64) may take of it, per instance. By default 0.005 ETH, about 160 payments from accounts that hold no ETH |
+| `ONBOARD_IP_LIMIT` | no | 5 | Starter grants per network and UTC day, counted in the Blob store under a hash keyed with `ONBOARD_KEY` |
+| `RECORDS_IP_LIMIT` | no | 40 | Recovery and notification records per network and UTC day, per instance. An account writes at most 10 |
 | `LIMITS_PREFIX` | no | `limits` | Where the counts are kept in the Blob store. For tests. |
 | `QPAY_NODE_RPC` | no | `rpc` in `networks.json` | The node behind the relay, the API and the push watcher |
 
@@ -254,9 +264,21 @@ printf '%s' "$(tr -d '\n' < .qpay/hegota-onboard.key)" | npx vercel env add ONBO
 
 The project is on the Hobby plan.
 
-**Blob operations.** Hobby includes 2,000 advanced operations a month. Every upload and every listing is one, and so is opening the store's file browser in the dashboard. Past the limit "you lose access to Blob and must wait 30 days" ([Vercel: Blob pricing](https://vercel.com/docs/vercel-blob/usage-and-pricing)). Onboarding, passkey recovery and notifications then stop. Payments, swaps, rotation and restoring from the 24 words go on.
+**Blob operations.** Hobby includes 2,000 advanced operations (writes and listings, and opening the store's file browser in the dashboard) and 10,000 simple ones (reads that miss the cache) a month. Past either limit "you lose access to Blob and must wait 30 days" ([Vercel: Blob pricing](https://vercel.com/docs/vercel-blob/usage-and-pricing)). Onboarding, passkey recovery and notifications then stop. Payments, swaps, rotation and restoring from the 24 words go on, with [weaker limits on the sponsor](#fund-the-sponsor).
 
-- **What uses it:** each new wallet, each passkey recovery, each notification sign-up, and the push watcher, which lists once an hour (about 720 a month).
+| What uses it | Advanced | Simple |
+| --- | ---: | ---: |
+| The day's first payment | 1 | 1 |
+| Any later payment | 0 | 0, or 1 on an instance's first |
+| A new wallet | 1 | 2 |
+| A passkey recovery save | 1 | 2 |
+| A passkey recovery lookup | 0 | 1, or 0 within half a minute of the last |
+| A notification sign-up | 1 | 1 |
+| The push watcher, in a month | 0 | at most 4,464, near 0 when the cache holds |
+
+That leaves about 1,960 new wallets, saves and sign-ups a month in all. When many instances write one document at once, a write that lost the race is tried again and may count too.
+
+- **Lookups have a budget.** Anyone can ask for a recovery record, and an unknown one still costs a read. Each function instance reads at most 60 a day, 15 of them for one network, which is 1,860 a month for an instance that never restarts. After that lookups answer 429 until midnight UTC and saves go on. The count is in memory, so it starts over with each instance: more than five instances a day, each used up, would reach the monthly limit. The firewall rule below slows such a caller down, and only Pro removes the block.
 - **How to watch it:** Observability, Blob in the dashboard. Vercel also emails the owner near a limit. Look at it weekly, and daily after an announcement.
 - **If it gets close:** stop the push watcher first. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
 
@@ -264,7 +286,7 @@ The project is on the Hobby plan.
 
 1. Open the project's **Firewall**, then **Configure**, then **New Rule**.
 2. If **Request Path** equals `/api/recovery`, or (a second condition group) equals `/api/onboard`.
-3. Then **Rate Limit**, fixed window, 600 seconds, 30 requests, key IP, action 429.
+3. Then **Rate Limit**, fixed window, 600 seconds, 30 requests, key IP, action 429. A wallet that waits for its account asks up to 20 times in that window.
 4. Save, **Review Changes**, **Publish**. Set the action to **Log** for the first day if you want to see what it would catch.
 
 ## CI
@@ -330,7 +352,7 @@ The watcher reads new `Transfer` logs to subscribed accounts on the active Hegot
 nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 ```
 
-- It reloads the subscriptions once an hour, so turning notifications on can take that long to start working. Restarting it reloads them at once. Each reload uses one of the [2,000 Blob operations](#vercel-limits), so do not set `QRYPT_PUSH_REFRESH_MS` lower on the Hobby plan.
+- It reloads the subscriptions every ten minutes, so turning notifications on can take that long to start working. Restarting it reloads them at once. `QRYPT_PUSH_REFRESH_MS` changes it. On the Hobby plan do not go lower: each reload that misses the cache is one of the [10,000 reads](#vercel-limits).
 - The VAPID public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`. If you regenerate the pair, update that constant and redeploy, and every browser must subscribe again.
 - After downtime it catches up at most 1,000 blocks, so it does not notify about old payments.
 
@@ -349,8 +371,8 @@ The wallet shows the sentence. The API also sends a `code`.
 | --- | --- | --- |
 | `/api/station` | 409 `stale` | The nonce or the balance moved. The wallet rebuilds and signs again. |
 | `/api/station`, `/api/sponsor` | 503 `sponsor-cap` | The day's allowance is used up, or the sponsor is out of test ETH |
-| `/api/station`, `/api/sponsor` | 429 `sponsor-account-limit` | This account has used its share of the day |
-| `/api/station` | 429 `station-ip-limit` | Too many requests from this network address |
+| `/api/station`, `/api/sponsor` | 429 `sponsor-account-limit` | This account has used its share of the day, or the station already covered another transaction of it that has not landed |
+| `/api/station`, `/api/sponsor` | 429 `station-ip-limit` | This network has used its share of the day, or sent more than 60 requests in a minute |
 | `/api/station`, `/api/sponsor` | 503 `sponsor-off` | `SPONSOR_MODE` does not offer this. `/api/sponsor` always answers this in `station` mode. |
 | `/api/station`, `/api/sponsor` | another 4xx with a reason | The policy refused the transaction. Nothing was sent. |
 | `/api/onboard` | 429 `onboard-limit` | This network address created its wallets for the day |

@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto"
+import { createHash, createHmac } from "node:crypto"
+import { isIPv6 } from "node:net"
 import type { Address, Hex } from "viem"
 import { json } from "./_account-auth.js"
 import { chain } from "./_chain.js"
@@ -15,18 +16,36 @@ export type LimitCode = "onboard-limit" | "sponsor-cap" | "sponsor-account-limit
 export const limited = (error: string, code: LimitCode, status: number) => json({ error, code }, status)
 
 /**
- * The caller's address as Vercel saw it. Its edge overwrites `x-forwarded-for` and forwards no value a client sent
+ * The network a request comes from: the caller's address as Vercel saw it, and for IPv6 its /64, since one customer holds at
+ * least that many. Vercel's edge overwrites `x-forwarded-for` and forwards no value a client sent
  * (vercel.com/docs/headers/request-headers), so it cannot be spoofed. Behind another proxy it would be that proxy's address.
  */
 export const clientIp = (request: Request): string =>
-  request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown"
+  networkOf(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown")
+
+export function networkOf(ip: string): string {
+  if (!isIPv6(ip)) return ip
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)
+  if (mapped) return mapped[1]
+  const [head, tail] = ip.toLowerCase().split("%")[0].split("::")
+  const groups = head ? head.split(":") : []
+  // An IPv4 tail fills two groups. It only matters here for how many zeros `::` stands for.
+  const after = tail ? tail.split(":").flatMap((g) => (g.includes(".") ? ["0", "0"] : [g])) : []
+  if (tail !== undefined) groups.push(...Array<string>(Math.max(0, 8 - groups.length - after.length)).fill("0"), ...after)
+  return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":") + "::/64"
+}
 
 // ---- In this instance's memory: free, and best effort, since another instance counts for itself ---------------------------
 
-/** Counts per network that start over whenever `period` changes. */
+const all: Map<string, number>[] = []
+/** Forgets what this instance counted, as a new one would. For tests. */
+export const forgetCounts = () => all.forEach((counts) => counts.clear())
+
+/** Counts that start over whenever `period` changes. */
 function counter(period: () => string, limit: () => number) {
   let now = ""
   const counts = new Map<string, number>()
+  all.push(counts)
   const count = (ip: string) => {
     if (now !== period() || counts.size > 50_000) counts.clear()
     now = period()
@@ -40,7 +59,6 @@ function counter(period: () => string, limit: () => number) {
       counts.set(ip, count(ip) + 1)
       return true
     },
-    giveBack: (ip: string) => void counts.set(ip, Math.max(0, count(ip) - 1)),
   }
 }
 
@@ -52,25 +70,26 @@ const bursts = counter(() => Math.floor(Date.now() / 60_000).toString(), () => 6
 export const bursting = (request: Request) => clientIp(request) !== "unknown" && !bursts.take(clientIp(request))
 export const BURST_MESSAGE = "Too many requests. Try again in a minute."
 
-/**
- * Sponsored transactions one network may take per UTC day. Every payment of an account without ETH is one, so 200 is an
- * office of twenty people paying ten times each, and still under a seventh of the daily cap. `STATION_IP_LIMIT` overrides it.
- */
-export const stationIpLimit = () => Number(process.env.STATION_IP_LIMIT ?? 200)
-export const sponsoredPerIp = counter(today, stationIpLimit)
-
-export const RECORDS_LIMIT_MESSAGE = "Too many recovery and notification requests from this network today. Try again tomorrow."
+export const RECORDS_LIMIT_MESSAGE = "Too many recovery and notification changes from this network today. Try again tomorrow."
 /**
  * Recovery and push records one network may write per UTC day. A person writes one of each per device, so 40 leaves room
  * for an office. `RECORDS_IP_LIMIT` overrides it.
  */
 export const recordsPerIp = counter(today, () => Number(process.env.RECORDS_IP_LIMIT ?? 40))
 
+/** The same for one account, whichever networks it writes from, since each write is one of 2,000 a month. */
+export const recordsPerAccount = counter(today, () => 10)
+
 /**
- * Recovery lookups and writes one network may ask for per UTC day before the store is read. Uncached reads are billed, and an
- * id cannot be checked without one.
+ * Recovery lookups this instance may read from the store per UTC day. An id cannot be checked without a read, anyone may ask,
+ * and the Hobby plan blocks the whole store for 30 days after 10,000 reads in a month. At 60 a day an instance that runs all
+ * month stays under 1,900. Losing lookups until midnight is better than losing every record for a month.
  */
-export const lookupsPerIp = counter(today, () => 100)
+const lookups = counter(today, () => 60)
+/** One network's part of them. A restore takes one or two. */
+const lookupsPerIp = counter(today, () => 15)
+export const takeLookup = (ip: string) => !lookups.full("all") && lookupsPerIp.take(ip) && lookups.take("all")
+export const LOOKUPS_MESSAGE = "Passkey recovery has reached its limit for today. Restore with your 24-word recovery phrase, or try again tomorrow."
 
 // ---- In the store: onboarding, which costs real ETH and is rare ----------------------------------------------------------
 
@@ -85,12 +104,19 @@ export interface Grant {
 }
 interface Onboarding {
   day: string
-  /** Grants today per network, by a hash of its address. */
+  /** Grants today per network, by a keyed hash of its address. */
   ips: Record<string, number>
   /** Grants of the last ten minutes, by account. */
   grants: Record<string, Grant>
 }
-const network = (ip: string) => createHash("sha256").update(ip).digest("hex").slice(0, 32)
+/**
+ * Names a network in the store. A plain hash of an IPv4 address is undone by trying all of them, so it is keyed, with a key
+ * derived from the onboarding key, the secret that every grant needs anyway.
+ */
+function network(ip: string) {
+  const key = createHash("sha256").update(`qrypt limits v1 ${process.env.ONBOARD_KEY ?? ""}`).digest()
+  return createHmac("sha256", key).update(ip).digest("hex").slice(0, 32)
+}
 /** How long a grant is remembered. Any that has not landed by then never will. */
 const GRANT_MS = 10 * 60 * 1000
 const recent = (grants: Record<string, Grant> | undefined) => Object.fromEntries(Object.entries(grants ?? {}).filter(([, g]) => Date.now() - g.at < GRANT_MS))

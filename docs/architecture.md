@@ -72,29 +72,37 @@ The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, ov
 
 **What a payment costs the user.** The account needs its maximum fee plus the ETH it sends. The station sends only what is missing, and never more than the maximum fee. The repay is that top-up plus `topUpFeeWei`, the flat cost of the station's own transfer, at 3,000 USDC per ETH, rounded up. Unused fee is not refunded in USDC, but it stays in the account as test ETH and makes the next top-up smaller. At the wallet's price a payment from an account with no ETH repays about 0.08 to 0.10 test USDC.
 
-**What the station checks.** `POST /api/station { tx }` takes the raw signed transaction. It must have exactly the station layout, every proof must verify, the account must run v3 with the first proof by its current key, the nonce must be current, the maximum fee must be within the cap, the repay must cover the shortfall that the server computes from the account's balance, and the account must hold that USDC. The station then sends the shortfall and answers `{ account, hash, topUp }`. It never pays twice for one account and nonce, beyond the difference that a higher fee needs.
+**What the station checks.** `POST /api/station { tx }` takes the raw signed transaction. It must have exactly the station layout, every proof must verify, the account must run v3 with the first proof by its current key, the nonce must be current, the maximum fee must be within the cap, the repay must cover the shortfall that the server computes from the account's balance, and the account must hold that USDC. The station then sends the shortfall and answers `{ account, hash, topUp }`. `sent: true` means that a node took the transfer, not that it landed. Then the station looks after the transfer and submits the payment itself, for as long as the function may run (about 50 seconds).
 
-**Limits.** One transaction's maximum fee is at most 0.0002 test ETH. The sponsor commits at most 0.05 test ETH per UTC day in total, and one account takes at most a tenth of that. Requests are also limited per network address. The [runbook](runbook.md#environment-variables) lists the variables that change them. Payments do not depend on the Vercel Blob store. Onboarding, passkey recovery and notifications do.
+**What one account can get.** Within one function instance, the transfers to one account at one nonce add up to at most one maximum fee, the highest it asked with. Asking again broadcasts the same signed transfer, a higher fee gets the difference, and ETH that came from the station cannot be sent on to earn another top-up. A transfer counts as lost only when its nonce is used and no receipt has shown for half a minute. This is not guaranteed across instances: two that serve the same account at the same moment can each send one maximum fee, on a node that does not show the other's transfer as pending. The extra stays in the account, makes its next top-ups smaller and counts against every limit.
+
+**Limits.** One transaction's maximum fee is at most 0.0002 test ETH, at most one and a half times its gas at the current price, and for at most 2,500,000 gas. The wallet's largest shape, a swap over two pools, declares 2,348,666. The sponsor commits at most 0.05 test ETH per UTC day, one account at most a tenth of that, and one network (an IPv4 address or an IPv6 /64) at most a tenth, about 160 payments from accounts without ETH. Every limit is checked before a request joins the sponsor's queue and again inside it, and a refused request that is sent again is answered from memory.
+
+- **The daily cap** comes from the sponsor's own balance and nonce, against a record in the Blob store of where the day began. A refill does not raise it for the instances that were running. While the store does not answer, each instance counts its own cap and asks again every 15 seconds.
+- **The two shares** are counted in each instance's memory, so another instance counts them for itself.
+- **What always holds** is the sponsor's balance. The [runbook](runbook.md#fund-the-sponsor) says how much to keep on it.
+
+A free sponsor can be used up. Wallets and test USDC cost nothing, so someone with ten network addresses can take the whole day's cap. The loss is one day of sponsorship and its test ETH. The [runbook](runbook.md#environment-variables) lists the variables that change the limits. Payments do not depend on the Vercel Blob store. Onboarding, passkey recovery and notifications do.
 
 | Refusal | Status | Meaning |
 | --- | ---: | --- |
 | `sponsor-cap` | 503 | The day's total is used up, or the sponsor is out of test ETH |
-| `sponsor-account-limit` | 429 | This account has used its share of the day |
-| `station-ip-limit` | 429 | Too many requests from this network address |
+| `sponsor-account-limit` | 429 | This account has used its share of the day, or the station already covered another transaction of it that has not landed |
+| `station-ip-limit` | 429 | This network has used its share of the day, or sends too many requests |
 | `sponsor-off` | 503 | The mode does not offer this |
 | `stale` | 409 | The nonce or the balance moved. The wallet rebuilds. |
 
-The sponsor cannot move a user's funds. Only the account's key approves anything. If the sponsor is down, an account that holds test ETH can still pay for itself. What the sponsor risks is a top-up whose payment is never submitted: one maximum fee per account and nonce, inside the limits above.
+The sponsor cannot move a user's funds. Only the account's key approves anything. If the sponsor is down, an account that holds test ETH can still pay for itself. What the sponsor risks is a top-up that is not repaid, because the account spends the nonce on another transaction first. The limits above bound it.
 
 ## Onboarding
 
-`POST /api/onboard { pk }` takes a 40-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v3 address, returns `created: false` if it already has code, and otherwise sends two EIP-1559 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer with `deployCalldataV3(pk)`. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce. A network may create 5 new wallets a day; the next gets HTTP 429 `{ error, code: "onboard-limit" }`.
+`POST /api/onboard { pk }` takes a 40-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v3 address, returns `created: false` if it already has code, and otherwise sends two EIP-1559 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer with `deployCalldataV3(pk)`. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce. A network may take 5 starter grants a day; the next gets HTTP 429 `{ error, code: "onboard-limit" }`.
 
 ## Recovery and push authorization
 
 Recovery and push requests carry `{ pk, signature }`. The signature is the account's current key's leanSPHINCS signature of `authMessage40(message)`: SHAKE256 with a 40-byte output over the EIP-191 preimage of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v3, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
 
-Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
+Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. Push stores the browser's Web Push subscription there. Lookups need no key, so each instance keeps answers for half a minute and reads the store for at most 60 a day. Past that a lookup gets HTTP 429, and saves go on. Timestamps must be within 5 minutes.
 
 ## Recovery phrase and accounts
 
@@ -127,7 +135,7 @@ The extension suite (`scripts/e2e-extension.ts`) and the popup dapp suite (`scri
 
 ## Payment notifications
 
-[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob once an hour. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
+[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob every ten minutes, through the cache. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
 
 ## Contracts
 

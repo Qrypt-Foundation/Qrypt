@@ -6,7 +6,7 @@ import { TIP_WEI } from "../../packages/protocol/src/hegota-account/tx-v3.js"
 import { SIGNER_CALLDATA } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
 import { chain, client, eoaPrice, reason, usdcOf } from "./_chain.js"
-import { SPONSOR_LIMITS, type SponsorLimit } from "./_budget.js"
+import { SPONSOR_LIMITS, sponsorNow, type SponsorLimit } from "./_budget.js"
 import { bursting, BURST_MESSAGE, limited, type LimitCode } from "./_limits.js"
 import { MAX_TX_BYTES, relayableTransaction } from "./hegota.js"
 
@@ -48,7 +48,8 @@ export class Refusal extends Error {
     this.code = code
   }
 }
-export const overLimit = (code: SponsorLimit) => new Refusal(SPONSOR_LIMITS[code][0], SPONSOR_LIMITS[code][1], code)
+export const limitRefusal = (code: SponsorLimit) =>
+  new Refusal(SPONSOR_LIMITS[code][0], SPONSOR_LIMITS[code][1], code === "covered" ? "sponsor-account-limit" : code)
 export const outOfEth = () => new Refusal("The sponsor is out of test ETH. Try again later.", 503, "sponsor-off")
 
 /** Runs a handler that answers with JSON or throws a `Refusal`. */
@@ -57,7 +58,8 @@ export async function answer(run: () => Promise<unknown>): Promise<Response> {
     return json(await run())
   } catch (err) {
     if (err instanceof Refusal) return err.code ? limited(err.message, err.code, err.status) : json({ error: err.message }, err.status)
-    return json({ error: `the sponsor failed: ${reason(err)}` }, 502)
+    console.error(`The sponsor failed: ${reason(err)}`)
+    return json({ error: "the sponsor could not finish this, try again" }, 502)
   }
 }
 
@@ -66,7 +68,10 @@ export function sponsorKey(request: Request, mode: SponsorMode): Hex {
   if (sponsorMode() !== mode) throw new Refusal(mode === "pay" ? "The sponsor does not co-sign transactions here." : "The gas station is off.", 503, "sponsor-off")
   if (bursting(request)) throw new Refusal(BURST_MESSAGE, 429, "station-ip-limit")
   const key = process.env.SPONSOR_KEY as Hex | undefined
-  if (!key) throw new Refusal("the gas sponsor is not configured (SPONSOR_KEY)", 500)
+  if (!key) {
+    console.error("SPONSOR_KEY is not set")
+    throw new Refusal("the gas sponsor is not configured", 500)
+  }
   if (privateKeyToAccount(key).address.toLowerCase() !== chain.sponsor.toLowerCase()) throw new Refusal("the sponsor key does not match the deployment", 500)
   return key
 }
@@ -83,8 +88,8 @@ export async function transactionIn(request: Request): Promise<{ tx: HegotaTx; r
   let tx: HegotaTx
   try {
     tx = decodeHegota(raw)
-  } catch (err) {
-    throw new Refusal((err as Error).message, 400)
+  } catch {
+    throw new Refusal("tx is not a valid frame transaction", 400)
   }
   if (!relayableTransaction(raw)) throw new Refusal("this transaction is not one the relay forwards")
   return { tx, raw }
@@ -93,7 +98,7 @@ export async function transactionIn(request: Request): Promise<{ tx: HegotaTx; r
 /** What the chain says about the sender and the sponsor now. */
 export async function chainState(account: Address) {
   try {
-    const [code, signer, nonce, usdcBalance, balance, pendingBalance, sponsorEth, block] = await Promise.all([
+    const [code, signer, nonce, usdcBalance, balance, pendingBalance, sponsor] = await Promise.all([
       client.getCode({ address: account }),
       client.call({ to: account, data: SIGNER_CALLDATA }).then((r) => r.data ?? "0x"),
       client.getTransactionCount({ address: account, blockTag: "latest" }),
@@ -101,10 +106,9 @@ export async function chainState(account: Address) {
       client.getBalance({ address: account, blockTag: "latest" }),
       // Shows a top-up another instance sent a moment ago, on nodes that keep a pending state.
       client.getBalance({ address: account, blockTag: "pending" }).catch(() => 0n),
-      client.getBalance({ address: chain.sponsor }),
-      client.getBlock(),
+      sponsorNow(),
     ])
-    return { code: (code ?? "0x") as Hex, signer, nonce: BigInt(nonce), usdcBalance, balance, pendingBalance, sponsorEth, baseFee: block.baseFeePerGas ?? 0n }
+    return { code: (code ?? "0x") as Hex, signer, nonce: BigInt(nonce), usdcBalance, balance, pendingBalance, sponsor }
   } catch {
     throw new Refusal("could not read the chain", 502)
   }

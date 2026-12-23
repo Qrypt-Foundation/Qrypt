@@ -73,7 +73,8 @@ async function write(path: string, body: string, seen: Read): Promise<boolean> {
   }
 }
 
-const ATTEMPTS = 6
+const ATTEMPTS = 12
+const GIVE_UP_MS = 20_000
 
 /**
  * Changes the document at `path` (null when there is none yet). `change` returns the next document, or none to leave it, and
@@ -81,11 +82,14 @@ const ATTEMPTS = 6
  */
 export function update<T, R>(path: string, change: (doc: T | null) => { next?: T; result: R }): Promise<R> {
   return serially(path, async () => {
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const began = Date.now()
+    for (let attempt = 1; attempt <= ATTEMPTS && Date.now() - began < GIVE_UP_MS; attempt++) {
       const seen = await read(path)
       const { next, result } = change(seen.body === null ? null : (JSON.parse(seen.body) as T))
       if (next === undefined || (await write(path, JSON.stringify(next), seen))) return result
-      await new Promise((r) => setTimeout(r, Math.random() * 40 * (attempt + 1)))
+      // Spread out by how long a round takes here, so that the writers stop meeting.
+      const round = (Date.now() - began) / attempt
+      await new Promise((r) => setTimeout(r, Math.random() * (round + 10) * Math.min(attempt, 6)))
     }
     throw Error("the store is busy")
   })

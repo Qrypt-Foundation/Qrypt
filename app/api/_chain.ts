@@ -64,19 +64,25 @@ export const spendNonce = (key: Hex, nonce: number) => void used.set(privateKeyT
 
 /**
  * Signs `calls` as the EOA's next EIP-1559 transactions, without sending them, so their hashes can be recorded first.
+ * `state` is what the caller already knows of the chain.
  */
-export async function signNext(key: Hex, calls: Call[]): Promise<Signed[]> {
+export async function signNext(key: Hex, calls: Call[], state?: { baseFee: bigint; pending: number }): Promise<Signed[]> {
   const account = privateKeyToAccount(key)
-  const [block, pending] = await Promise.all([client.getBlock(), client.getTransactionCount({ address: account.address, blockTag: "pending" })])
+  const { baseFee, pending } = state ?? (await chainFor(account.address))
   const mine = used.get(account.address)
   const nonce = mine && Date.now() - mine.at < NONCE_MS ? Math.max(pending, mine.next) : pending
-  const maxFeePerGas = eoaPrice(block.baseFeePerGas ?? 0n)
+  const maxFeePerGas = eoaPrice(baseFee)
   return Promise.all(
     calls.map(async (call, i) => {
       const raw = await account.signTransaction({ ...call, type: "eip1559", chainId: Number(chain.chainId), nonce: nonce + i, maxFeePerGas, maxPriorityFeePerGas: TIP_WEI })
       return { raw, hash: keccak256(raw), nonce: nonce + i, gasWei: call.gas * maxFeePerGas }
     }),
   )
+}
+
+async function chainFor(address: Address) {
+  const [block, pending] = await Promise.all([client.getBlock(), client.getTransactionCount({ address, blockTag: "pending" })])
+  return { baseFee: block.baseFeePerGas ?? 0n, pending }
 }
 
 /** Broadcasts a signed transaction. A node that has it already is a success. */
@@ -90,17 +96,10 @@ export async function broadcast(raw: Hex): Promise<void> {
 
 /** The node answered and said no, so the transaction is not out. After a timeout or a broken connection it may be. */
 export const refused = (err: unknown) => err instanceof BaseError && Boolean(err.walk((e) => e instanceof RpcRequestError))
-/** An error in one line, in the node's words when it has any. */
+/** An error in one line for the log, in the node's words when it has any. Never for a response. */
 export const reason = (err: unknown) => ((err instanceof BaseError && err.details) || (err as Error).message).split("\n")[0]
 /** The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. */
 export const nonceTaken = (err: unknown) => refused(err) && /nonce|underpriced/i.test((err as Error).message)
 
-/** Those of the EOA's `sent` transactions that can never land: their nonce is used, by something else. */
-export async function lostOf<T extends { hash: Hex; nonce: number }>(from: Address, sent: T[]): Promise<T[]> {
-  const next = await client.getTransactionCount({ address: from, blockTag: "latest" })
-  const used = sent.filter((t) => t.nonce < next)
-  const landed = await Promise.all(used.map((t) => hasReceipt(t.hash)))
-  return used.filter((_, i) => !landed[i])
-}
 export const hasReceipt = (hash: Hex): Promise<boolean> =>
   client.request({ method: "eth_getTransactionReceipt", params: [hash] }).then((r) => r !== null)
