@@ -14,6 +14,11 @@ import { BlobPreconditionFailedError, get, put } from "@vercel/blob"
  */
 const memory = new Map<string, string>()
 export const persistent = () => Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
+/**
+ * Whether a record written here is still there later. On Vercel only the store can promise that, previews included. A local
+ * dev server keeps its own memory for as long as it runs, so tests need no store and never write to the real one.
+ */
+export const keepsRecords = () => persistent() || !(process.env.VERCEL || process.env.VERCEL_ENV)
 
 export class StoreMissing extends Error {
   constructor() {

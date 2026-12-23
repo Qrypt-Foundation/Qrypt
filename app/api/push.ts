@@ -3,7 +3,7 @@ import { isPushEndpoint, pushMessage, type PushRecord } from "../src/lib/push-fo
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
 import { bursting, BURST_MESSAGE, clientIp, RECORDS_LIMIT_MESSAGE, recordsPerIp } from "./_limits.js"
 import { subscribe } from "./_push.js"
-import { persistent, StoreMissing } from "./_store.js"
+import { keepsRecords, StoreMissing } from "./_store.js"
 
 export const config = { maxDuration: 30 }
 
@@ -22,7 +22,7 @@ export const config = { maxDuration: 30 }
  */
 export async function POST(request: Request): Promise<Response> {
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
-  if (!persistent()) return json({ error: new StoreMissing().message }, 500)
+  if (!keepsRecords()) return json({ error: new StoreMissing().message }, 500)
   const body = await signedBody<{ record: PushRecord; ts: unknown; auth: unknown }>(request)
   if (!body) return json({ error: "expected a JSON body" }, 400)
   const { record, ts, auth } = body

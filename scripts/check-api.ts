@@ -44,7 +44,7 @@ const recovery = await import("../app/api/recovery.ts");
 const push = await import("../app/api/push.ts");
 const { unsubscribe } = await import("../app/api/_push.ts");
 const budget = await import("../app/api/_budget.ts");
-const { persistent } = await import("../app/api/_store.ts");
+const { keepsRecords } = await import("../app/api/_store.ts");
 const { chain } = await import("../app/api/_chain.ts");
 
 const skipped: string[] = [];
@@ -145,7 +145,7 @@ async function live() {
     await refusal("the same transaction once it landed", good, 409, "stale");
   }
 
-  if (!persistent()) skip("recovery and push", "no Blob store here (BLOB_READ_WRITE_TOKEN)");
+  if (!keepsRecords()) skip("recovery and push", "no Blob store here (BLOB_READ_WRITE_TOKEN)");
   else {
     const record: RecoveryRecord = { v: 2, account: alice.address, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) };
     const id = toHex(randomBytes(32));

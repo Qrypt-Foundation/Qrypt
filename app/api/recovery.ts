@@ -2,7 +2,7 @@ import { isAddress, isHex, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
 import { bursting, BURST_MESSAGE, clientIp, grantOf, lookupsPerIp, RECORDS_LIMIT_MESSAGE, recordsPerIp } from "./_limits.js"
-import { peek, persistent, StoreMissing, update } from "./_store.js"
+import { keepsRecords, peek, StoreMissing, update } from "./_store.js"
 
 export const config = { maxDuration: 30 }
 
@@ -65,7 +65,7 @@ interface Records {
 
 export async function GET(request: Request): Promise<Response> {
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
-  if (!persistent()) return json({ error: new StoreMissing().message }, 500)
+  if (!keepsRecords()) return json({ error: new StoreMissing().message }, 500)
   const id = new URL(request.url).searchParams.get("id")
   if (!validId(id)) return json({ error: "id must be a 32-byte hex hash" }, 400)
   if (!lookupsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
@@ -80,7 +80,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function PUT(request: Request): Promise<Response> {
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
-  if (!persistent()) return json({ error: new StoreMissing().message }, 500)
+  if (!keepsRecords()) return json({ error: new StoreMissing().message }, 500)
   const body = await signedBody<{ id: unknown; record: unknown; ts: unknown; auth: unknown; member: { account?: unknown; auth?: unknown } }>(request)
   if (!body) return json({ error: "expected a JSON body" }, 400)
   const { id, ts, auth, member } = body

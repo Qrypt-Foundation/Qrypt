@@ -593,7 +593,11 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   env({ BLOB_READ_WRITE_TOKEN: undefined, VERCEL_ENV: "preview" });
   reset();
   check((await join(NEW[5], "198.18.5.3")).status === 200 && !blob.blobs.size, "S5: previews and local runs count in memory");
+  const lost = [await save(toHex(randomBytes(32)), alice), await subscribe(alice, "x")];
+  check(lost.every((r) => r.status === 500), `a preview without a store refuses recovery and push records rather than lose them (${told(lost[0])})`);
   env({ VERCEL_ENV: undefined });
+  const kept = [await save(toHex(randomBytes(32)), alice), await subscribe(alice, "x")];
+  check(kept.every((r) => r.status === 200) && !blob.blobs.size, "a local server keeps them in memory");
 }
 
 node.close();

@@ -23,6 +23,7 @@ import {
   keyOf,
   addressOfPhrase,
   openedWallet,
+  unlock,
   restoreWithPhrase,
   shot,
   signAndSettle,
@@ -109,6 +110,7 @@ try {
   assert.equal(await first, address);
   await click(rp, /switch account/);
   await rp.getByRole("menuitem", { name: /Account 2/ }).click();
+  await unlock(rp);
   await rp.getByText("Securing your wallet").waitFor({ timeout: 300_000 });
   assert.equal(await openedWallet(rp), second);
   step("restoring the phrase again found both accounts", { shot: await shot(rp, "w5-both-accounts") });
