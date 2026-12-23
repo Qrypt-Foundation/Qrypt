@@ -1,8 +1,10 @@
-// The built wallet against an in-memory Hegotá chain and Qrypt's own APIs, for scripts/e2e-wallet-offline.ts. Every
-// request is answered here: the JSON-RPC relay by a chain that decodes each transaction with the codec, checks its
-// leanSPHINCS proofs and applies its calls, and /api/* the way the services answer.
+// The built wallet against an in-memory Hegotá chain and Qrypt's own APIs, for every offline browser suite. Every request
+// is answered here: the JSON-RPC relay by a chain that decodes each transaction with the codec, checks its
+// leanSPHINCS proofs and applies its calls, and /api/* the way the services answer. The gas station judges a transaction with
+// the service's own checks and prices (app/api/_sponsor.ts), so a rule that changes there changes here.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright";
 import { decodeFunctionData, encodeAbiParameters, erc20Abi, getAddress, keccak256, pad, toHex, type Address, type Hex } from "viem";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
@@ -17,14 +19,16 @@ import {
   RUNTIME_V3,
   SIGNER_CALLDATA,
   identityV3,
-  repayUsdc,
 } from "../../packages/protocol/src/hegota-account/index.ts";
+import { checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.ts";
+import { Refusal as ServiceRefusal, checkPrice, checked, policyOf, terms } from "../../app/api/_sponsor.ts";
 import { profile } from "../../app/src/lib/hegota/profile.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
 import { confirmPhrase, readPhrase } from "./hegota-wallet-e2e.ts";
 
-const DIST = process.env.QRYPT_DIST ?? "app/dist";
+/** The build under test. Another one can be named to show that a check fails on it. */
+export const DIST = process.env.QRYPT_DIST ?? "app/dist";
 export const origin = "https://localhost";
 export const lower = (a: string) => a.toLowerCase() as Address;
 export const USDC = lower(deployment.usdc);
@@ -35,12 +39,16 @@ const QUOTER = lower(deployment.uniswap.quoter);
 const STATE_VIEW = lower(deployment.uniswap.stateView);
 export const PASSWORD = "offline-device-password";
 const quantity = (n: bigint | number) => toHex(n);
+/** What every block of the in-memory chain charges per gas. */
+const BASE_FEE = 7n;
 const TRANSFER = keccak256(toHex("Transfer(address,address,uint256)"));
 
 type Refusal = { error: string; code?: string; status: number };
 
 export class Chain {
   head = 100;
+  /** A relaunched network has another one. */
+  genesis: Hex = network.genesisHash;
   code = new Map<Address, Hex>();
   keys = new Map<Address, Hex>();
   nonce = new Map<Address, bigint>();
@@ -50,6 +58,8 @@ export class Chain {
   /** Accepted and waiting for a block, while `holding`. */
   pool: Hex[] = [];
   holding = false;
+  /** While holding, each transaction reaches a node that has not heard of the others, so rivals at one nonce all wait. */
+  apart = false;
   /** Every eth_sendRawTransaction, and the refusals the next ones get from nodes that know less, or are slower. */
   offered: Hex[] = [];
   refusals: string[] = [];
@@ -75,6 +85,12 @@ export class Chain {
     return account;
   }
 
+  /** What `eth_call signer()` returns: nothing before the account exists. */
+  signerOf(account: Address): Hex {
+    const key = this.keys.get(lower(account));
+    return key ? encodeAbiParameters([{ type: "address" }, { type: "bytes" }], [LEANSPHINCS_VERIFIER, key]) : "0x";
+  }
+
   /** What any node checks before it takes a transaction into its public pool. */
   private admit(raw: Hex) {
     const tx = decodeHegota(raw);
@@ -94,7 +110,7 @@ export class Chain {
     const refusal = this.refusals.shift();
     if (refusal) throw Error(refusal);
     const { tx, sender } = this.admit(raw);
-    const rival = this.pool.map(decodeHegota).find((t) => lower(t.sender) === sender && t.nonce === tx.nonce);
+    const rival = this.apart ? undefined : this.pool.map(decodeHegota).find((t) => lower(t.sender) === sender && t.nonce === tx.nonce);
     if (rival && sigHash(rival) === sigHash(tx)) throw Error("already known");
     if (rival && (tx.maxFee * 10n < rival.maxFee * 11n || tx.priorityFee * 10n < rival.priorityFee * 11n))
       throw Error("replacement transaction underpriced");
@@ -161,7 +177,7 @@ export class Chain {
         return chainIdHex;
       case "eth_getBlockByNumber": {
         const n = a === "latest" ? this.head : Number(a);
-        return { number: quantity(n), hash: n === 0 ? network.genesisHash : hashOf(n), timestamp: quantity(Math.floor(Date.now() / 1000)), baseFeePerGas: "0x7" };
+        return { number: quantity(n), hash: n === 0 ? this.genesis : hashOf(n), timestamp: quantity(Math.floor(Date.now() / 1000)), baseFeePerGas: quantity(BASE_FEE) };
       }
       case "eth_getCode":
         return lower(a as string) === lower(CREATE2_DEPLOYER_ADDRESS) ? CREATE2_DEPLOYER_RUNTIME : (this.code.get(lower(a as string)) ?? "0x");
@@ -180,10 +196,7 @@ export class Chain {
         const word = [{ type: "uint256" }] as const;
         if (lower(to) === STATE_VIEW) return encodeAbiParameters([...word, ...word, ...word, ...word], [2n ** 96n, 0n, 0n, 500n]);
         if (lower(to) === QUOTER) return encodeAbiParameters([...word, ...word], [4_980_000n, 100_000n]);
-        if (data === SIGNER_CALLDATA) {
-          const key = this.keys.get(lower(to));
-          return key ? encodeAbiParameters([{ type: "address" }, { type: "bytes" }], [LEANSPHINCS_VERIFIER, key]) : "0x";
-        }
+        if (data === SIGNER_CALLDATA) return this.signerOf(to);
         if (data.startsWith("0x70a08231")) {
           if (this.unreadable.has(lower(to))) throw Object.assign(Error("upstream timed out"), { code: -32603 });
           return pad(quantity(this.held(to, ("0x" + data.slice(34)) as Address)), { size: 32 });
@@ -220,7 +233,6 @@ export const valueOf = (tx: HegotaTx) => tx.frames.reduce((s, f) => s + f.value,
 export class Services {
   chain: Chain;
   mode: "station" | "pay" | "off" = "station";
-  topUpFeeWei = 3_000_000_000_000n;
   /** What POST /api/station (or /api/sponsor in `pay` mode) refuses with, `times` over (once). */
   refusal: (Refusal & { times?: number }) | null = null;
   /** Runs before a station request is judged: the moment something else moves the account. */
@@ -231,6 +243,8 @@ export class Services {
   slow = false;
   owed: { to: Address; amount: bigint; raw: Hex }[] = [];
   onboardRefuses: ((account: Address) => boolean) | null = null;
+  /** Recovery records by passkey id, as app/api/recovery.ts keeps them, without its signature checks. */
+  private recovery = new Map<string, { account: Address }[]>();
   asked: string[] = [];
   stationTxs: Hex[] = [];
   constructor(chain: Chain) {
@@ -247,7 +261,8 @@ export class Services {
       }
     }
   }
-  answer(method: string, path: string, body: Record<string, unknown> | null): { status: number; body: unknown } {
+  answer(method: string, url: URL, body: Record<string, unknown> | null): { status: number; body: unknown } {
+    const path = url.pathname;
     this.asked.push(method + " " + path);
     const refuse = (r: Refusal) => ({ status: r.status, body: { error: r.error, code: r.code } });
     if (path === "/api/onboard") {
@@ -261,11 +276,13 @@ export class Services {
       this.chain.head++;
       return { status: 200, body: { account, created: !deployed } };
     }
-    if (path === "/api/sponsor" && method === "GET")
+    if (path === "/api/sponsor" && method === "GET") {
+      const t = terms();
       return {
         status: 200,
-        body: { mode: this.mode, sponsor: SPONSOR, usdc: USDC, usdcPerEth: String(deployment.usdcPerEth), maxFeeWei: String(2n * 10n ** 14n), topUpFeeWei: String(this.topUpFeeWei) },
+        body: { mode: this.mode, sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: String(t.usdcPerEth), maxFeeWei: String(t.maxFeeWei), topUpFeeWei: String(t.topUpFeeWei) },
       };
+    }
     if (path === "/api/sponsor") {
       if (this.mode !== "pay") return refuse({ error: "The sponsor does not co-sign.", code: "sponsor-off", status: 503 });
       const tx = decodeHegota(body!.tx as Hex);
@@ -274,6 +291,14 @@ export class Services {
       return refuse(this.refusal ?? { error: "no key offline", status: 500 });
     }
     if (path === "/api/station") return this.station(body!.tx as Hex, refuse);
+    if (path === "/api/recovery") {
+      const id = (body?.id as string) ?? url.searchParams.get("id");
+      const records = this.recovery.get(id) ?? [];
+      if (!body) return records.length ? { status: 200, body: { records } } : { status: 404, body: { error: "no recovery record for this passkey" } };
+      const record = body.record as { account: Address };
+      this.recovery.set(id, [...records.filter((r) => r.account !== record.account), record]);
+      return { status: 200, body: { ok: true } };
+    }
     return { status: 404, body: { error: "not served offline" } };
   }
   private station(raw: Hex, refuse: (r: Refusal) => { status: number; body: unknown }) {
@@ -288,16 +313,17 @@ export class Services {
     if (this.mode !== "station") return refuse({ error: "The gas station is off.", code: "sponsor-off", status: 503 });
     const tx = decodeHegota(raw);
     const account = lower(tx.sender);
-    assert(verifyHegota(tx).every(Boolean), "every proof verifies");
-    if (tx.nonce !== this.chain.nonce.get(account)) return refuse({ error: "stale nonce", code: "stale", status: 409 });
-    const short = tx.maxFee + valueOf(tx) - this.chain.ethOf(account);
-    const topUp = short < 0n ? 0n : short;
-    const repay = tx.frames.find((f) => f.mode === 2)!;
-    const [to, amount] = decodeFunctionData({ abi: erc20Abi, data: repay.data }).args as [Address, bigint];
-    assert.equal(lower(to), SPONSOR, "the first call repays the sponsor");
-    const owed = repayUsdc(topUp + this.topUpFeeWei, BigInt(deployment.usdcPerEth));
-    if (amount < owed || valueOf(tx) > this.chain.ethOf(account)) return refuse({ error: "the balance moved", code: "stale", status: 409 });
-    if (this.chain.held(USDC, account) < amount) return refuse({ error: "the account cannot repay", status: 422 });
+    const balance = this.chain.ethOf(account);
+    let topUp: bigint;
+    try {
+      const state = { code: this.chain.code.get(account) ?? "0x", signer: this.chain.signerOf(account), nonce: this.chain.nonce.get(account) ?? 0n, usdcBalance: this.chain.held(USDC, account), balance };
+      const policy = policyOf({ ...state, pendingBalance: balance, sponsorEth: 0n, baseFee: BASE_FEE });
+      ({ topUp } = checked(() => checkStationV3(tx, { ...policy, ...state })));
+      if (topUp) checkPrice(tx, BASE_FEE);
+    } catch (e) {
+      if (!(e instanceof ServiceRefusal)) throw e;
+      return refuse({ error: e.message, code: e.code, status: e.status });
+    }
     // What is already on its way counts; what has landed is in the balance.
     const extra = topUp - this.owed.filter((o) => o.to === account).reduce((s, o) => s + o.amount, 0n);
     const hash = sigHash(tx);
@@ -307,6 +333,54 @@ export class Services {
     return { status: 200, body: { account, hash, topUp: { sent: true, hash: keccak256(hash), amount: String(extra) } } };
   }
 }
+
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+/** Answers one request to the wallet's API, or to the node itself, which the extension asks directly. */
+export async function answer(route: Route, chain: Chain, services: Services) {
+  const request = route.request();
+  const url = new URL(request.url());
+  // A page that has gone away takes no answer.
+  const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: cors, body: JSON.stringify(body) }).catch(() => undefined);
+  if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+  const body = request.method() === "GET" ? null : request.postDataJSON();
+  if (url.pathname === "/api/hegota" || url.origin === new URL(network.rpc).origin) {
+    try {
+      return await json({ jsonrpc: "2.0", id: body.id, result: chain.rpc(body.method, body.params ?? []) });
+    } catch (e) {
+      return json({ jsonrpc: "2.0", id: body.id, error: { code: (e as { code?: number }).code ?? -32000, message: (e as Error).message } });
+    }
+  }
+  const r = services.answer(request.method(), url, body);
+  return json(r.body, r.status);
+}
+/** Serves the built site and its API to a browser profile. `rewrite` changes a script first, for a site built for another network. */
+export async function serve(context: BrowserContext, chain: Chain, services: Services, errors: string[], rewrite?: (js: string) => string) {
+  assert(existsSync(DIST + "/app.html"), "build the app first: pnpm --filter app build");
+  assert.equal(keccak256(CREATE2_DEPLOYER_RUNTIME), CREATE2_DEPLOYER_CODE_HASH);
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
+      errors.push("Unexpected request " + url.href);
+      return route.abort();
+    }
+    if (url.pathname.startsWith("/api/")) return answer(route, chain, services);
+    const path = DIST + (["/app", "/", "/connect"].includes(url.pathname) ? "/app.html" : url.pathname);
+    if (rewrite && path.endsWith(".js")) return route.fulfill({ contentType: "text/javascript", body: rewrite(await readFile(path, "utf8")) });
+    return route.fulfill({ path });
+  });
+}
+/** Fills in a new password on the screen that offers a passkey or a password, and confirms `action`. */
+export async function choosePassword(page: Page, action: string, password = PASSWORD) {
+  // Passkey detection settles first: without a platform authenticator the form switches to a password on its own.
+  await page.locator("#vault-password").or(page.getByRole("button", { name: /with Face ID$/, disabled: false })).first().waitFor();
+  if (!(await page.locator("#vault-password").isVisible())) await page.getByText("Use a password instead").click();
+  await page.locator("#vault-password").fill(password);
+  await page.locator("#vault-confirm").fill(password);
+  await page.getByRole("button", { name: action + " with a password", exact: true }).first().click();
+}
+/** The open account's address, once nothing is loading or being secured. */
+export const opened = async (page: Page, timeout = 240_000) =>
+  lower((await page.getByRole("button", { name: "Copy wallet address", exact: true }).first().getAttribute("title", { timeout }))!);
 
 export type Entry = { hash: Hex; raw?: Hex; kind: string; status: string; via?: string; fee?: string; label: string; nonce: string };
 const journalKey = (account: Address) => `${profile}.activity.${getAddress(account)}`;
@@ -321,33 +395,12 @@ export class Device {
     this.page = page;
   }
   static async open(browser: Browser, chain: Chain, services: Services) {
-    assert(existsSync(DIST + "/app.html"), "build the app first: pnpm --filter app build");
-    assert.equal(keccak256(CREATE2_DEPLOYER_RUNTIME), CREATE2_DEPLOYER_CODE_HASH);
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const device = new Device(context, page);
     page.setDefaultTimeout(60_000);
     page.on("pageerror", (e) => device.errors.push(e.message));
-    const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => undefined);
-    await context.route("**/*", async (route) => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (url.origin !== origin) {
-        device.errors.push("Unexpected request " + url.href);
-        return route.abort();
-      }
-      if (!url.pathname.startsWith("/api/")) return route.fulfill({ path: DIST + (["/app", "/", "/connect"].includes(url.pathname) ? "/app.html" : url.pathname) });
-      const body = request.method() === "GET" ? null : request.postDataJSON();
-      if (url.pathname === "/api/hegota") {
-        try {
-          return await json(route, { jsonrpc: "2.0", id: body.id, result: chain.rpc(body.method, body.params ?? []) });
-        } catch (e) {
-          return json(route, { jsonrpc: "2.0", id: body.id, error: { code: (e as { code?: number }).code ?? -32000, message: (e as Error).message } });
-        }
-      }
-      const r = services.answer(request.method(), url.pathname, body);
-      return json(route, r.body, r.status);
-    });
+    await serve(context, chain, services, device.errors);
     return device;
   }
   click = (name: string | RegExp) => this.page.getByRole("button", { name, exact: typeof name === "string" }).first().click();
@@ -357,20 +410,12 @@ export class Device {
     await this.page.goto(origin + "/app" + (account ? "?account=" + account : "") + hash);
     await this.page.reload();
   }
-  private async protect(action: string) {
-    // Passkey detection settles first: without a platform authenticator the form switches to a password on its own.
-    await this.page.locator("#vault-password").or(this.page.getByRole("button", { name: /with Face ID$/, disabled: false })).first().waitFor();
-    if (!(await this.page.locator("#vault-password").isVisible())) await this.page.getByText("Use a password instead").click();
-    await this.page.locator("#vault-password").fill(PASSWORD);
-    await this.page.locator("#vault-confirm").fill(PASSWORD);
-    await this.click(action + " with a password");
-  }
   async create(wrongFirst = false) {
     await this.visit();
     await this.click("Create a new wallet");
     const phrase = await readPhrase(this.page);
     await confirmPhrase(this.page, phrase, wrongFirst);
-    await this.protect("Create");
+    await choosePassword(this.page, "Create");
     return { phrase, address: await this.address() };
   }
   async restore(phrase: string) {
@@ -378,9 +423,9 @@ export class Device {
     await this.click("Restore with recovery phrase");
     await this.page.locator("#restore-phrase").fill(phrase);
     await this.click("Continue");
-    await this.protect("Restore");
+    await choosePassword(this.page, "Restore");
   }
-  address = async () => lower((await this.page.getByRole("button", { name: "Copy wallet address" }).getAttribute("title", { timeout: 240_000 }))!);
+  address = () => opened(this.page);
   /** Fills in a payment and opens its review. */
   async review(amount: string, asset = "USDC") {
     await this.visit("#send");

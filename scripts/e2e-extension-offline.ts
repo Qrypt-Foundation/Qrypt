@@ -1,5 +1,5 @@
 // The built extension offline: the toolbar popup, the wallet tab and a dapp page, against the in-memory chain of
-// scripts/lib/offline-wallet.ts. No request leaves the machine: hosts do not resolve, and the API and the node are answered
+// scripts/lib/offline-chain.ts. No request leaves the machine: hosts do not resolve, and the API and the node are answered
 // here. Checks what the pages share: one Lock for all of them (W2), restore and remove from the popup (W1), and a
 // connected-sites list per network that forgets removed accounts (W11).
 // Needs `pnpm --filter app build:extension` first. Screenshots go to QRYPT_SHOTS (default .qpay/lifecycle).
@@ -11,7 +11,8 @@ import { profile } from "../app/src/lib/hegota/profile.ts";
 import { deployment } from "../packages/protocol/src/deployment.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
-import { answer, button, create, lower, opened, restoreIn } from "./lib/offline-wallet.ts";
+import { answer, lower, opened } from "./lib/offline-chain.ts";
+import { button, chain, create, restoreIn, services } from "./lib/offline-wallet.ts";
 
 const SHOTS = process.env.QRYPT_SHOTS ?? join(".qpay", "lifecycle");
 mkdirSync(SHOTS, { recursive: true });
@@ -26,7 +27,7 @@ context.on("page", (p) => p.on("pageerror", (e) => errors.push(e.message)));
 await context.route(/^https?:/, (route) => {
   const { origin } = new URL(route.request().url());
   if (origin === DAPP) return route.fulfill({ contentType: "text/html", body: "<title>dapp</title>" });
-  if (origin === API || origin === new URL(network.rpc).origin) return answer(route);
+  if (origin === API || origin === new URL(network.rpc).origin) return answer(route, chain, services);
   errors.push("Unexpected request " + route.request().url());
   return route.abort();
 });

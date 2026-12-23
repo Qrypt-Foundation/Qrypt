@@ -1,36 +1,22 @@
-// The life of a wallet across devices, tabs and networks, offline: scripts/lib/offline-wallet.ts serves the built wallet
+// The life of a wallet across devices, tabs and networks, offline: scripts/lib/offline-chain.ts serves the built wallet
 // and an in-memory chain. Each check is a scenario from the PR #1 review (findings W1, W2, W3, W6, W7, W9 and W13).
 //   pnpm test:lifecycle:offline            all of them, after a build
 //   tsx scripts/e2e-lifecycle-offline.ts lock relaunch     only those
+//   tsx scripts/e2e-lifecycle-offline.ts 2/3               the second of three shares
 // Screenshots go to QRYPT_SHOTS (default .qpay/lifecycle).
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
-import { getAddress, keccak256, type Address } from "viem";
+import { getAddress, keccak256, type Address, type Hex } from "viem";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { profile as built } from "../app/src/lib/hegota/profile.ts";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { confirmPhrase, faceId, readPhrase } from "./lib/hegota-wallet-e2e.ts";
-import {
-  PASSWORD,
-  USDC,
-  balance,
-  button,
-  chain,
-  choosePassword,
-  create,
-  deploy,
-  keyAt,
-  launch,
-  mine,
-  opened,
-  origin,
-  restoreIn,
-  storage,
-  unlock,
-} from "./lib/offline-wallet.ts";
+import { PASSWORD, USDC, choosePassword, opened, origin, pkOf } from "./lib/offline-chain.ts";
+import { pick } from "./lib/pick.ts";
+import { button, chain, create, launch, restoreIn, storage, unlock } from "./lib/offline-wallet.ts";
 
 const SHOTS = process.env.QRYPT_SHOTS ?? join(".qpay", "lifecycle");
 mkdirSync(SHOTS, { recursive: true });
@@ -87,7 +73,7 @@ const checks: Record<string, () => Promise<void>> = {
 
     const second = await restoreOn(await device(), phrase);
     assert.equal(await opened(second), address);
-    assert.equal(chain.keys.get(address), await keyAt(phrase, 0, 1), "the second device moved the account to key 1");
+    assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 1), "the second device moved the account to key 1");
 
     await p.reload();
     await moved(p);
@@ -100,7 +86,7 @@ const checks: Record<string, () => Promise<void>> = {
     await restoreIn(p, phrase, NEW_PASSWORD);
     await p.waitForURL(/account=1$/);
     assert.equal(await opened(p), address);
-    assert.equal(chain.keys.get(address), await keyAt(phrase, 0, 2));
+    assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 2));
     assert.deepEqual(await vaults(p), [PREFIX + "1.vault"], "the restore took the old slot, no dead one is left");
     await p.goto(origin + "/app");
     assert.equal(await opened(p), address, "and it is what /app opens");
@@ -110,7 +96,7 @@ const checks: Record<string, () => Promise<void>> = {
     await button(second, "Use it on this device again").click();
     await second.getByText("Securing your wallet…").waitFor();
     assert.equal(await opened(second), address);
-    assert.equal(chain.keys.get(address), await keyAt(phrase, 0, 3));
+    assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 3));
     await p.reload();
     await moved(p);
   },
@@ -219,7 +205,7 @@ const checks: Record<string, () => Promise<void>> = {
     await create(p);
     const before = await vaults(p);
     relaunched = true;
-    chain.genesis = network.genesisHash.replace(old, now) as typeof chain.genesis;
+    chain.genesis = network.genesisHash.replace(old, now) as Hex;
     chain.code.clear();
     try {
       await p.reload();
@@ -290,17 +276,17 @@ const checks: Record<string, () => Promise<void>> = {
   /** W6: two devices restore at the same moment. Exactly one ends up in control, and the other says so. */
   async race() {
     const phrase = generatePhrase();
-    const account = deploy(await keyAt(phrase, 0, 0));
-    chain.stalled = true;
-    chain.held.length = 0;
+    const account = chain.deploy(await pkOf(phrase, 0, 0));
+    chain.holding = chain.apart = true;
     const [a, b] = await Promise.all([restoreOn(await device(), phrase), restoreOn(await device(), phrase)]);
-    while (chain.held.length < 2) await a.waitForTimeout(500);
+    while (chain.pool.length < 2) await a.waitForTimeout(500);
     const [mineA, mineB] = [await attempts(a, account), await attempts(b, account)];
     assert.notEqual(mineA[0].hash, mineB[0].hash, "each device sent its own transaction");
-    chain.stalled = false;
-    mine(chain.held[0]);
-    assert.throws(() => mine(chain.held[1]), /nonce/);
-    const [winner, loser] = chain.mined.has(mineA[0].hash as `0x${string}`) ? [a, b] : [b, a];
+    chain.holding = chain.apart = false;
+    const [first, second] = chain.pool;
+    chain.include(first);
+    assert.throws(() => chain.include(second), /nonce/);
+    const [winner, loser] = chain.mined.some((m) => m.hash === mineA[0].hash) ? [a, b] : [b, a];
     assert.equal(await opened(winner), account);
     // The loser is sure only some blocks after the winner's transaction used the nonce, since a receipt can trail it.
     const blocks = setInterval(() => chain.head++, 1_000);
@@ -308,15 +294,15 @@ const checks: Record<string, () => Promise<void>> = {
     assert.equal(await button(loser, "Copy wallet address").count(), 0);
     await button(loser, "Use it on this device again").click();
     assert.equal(await opened(loser), account);
-    assert.equal(chain.keys.get(account), await keyAt(phrase, 0, 2));
+    assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 2));
     await moved(winner);
   },
 
   /** W7: a restore of an account with little history derives few keys and is quick. */
   async scan() {
     const phrase = generatePhrase();
-    const account = deploy(await keyAt(phrase, 0, 0));
-    chain.keys.set(account, await keyAt(phrase, 0, 1));
+    const account = chain.deploy(await pkOf(phrase, 0, 0));
+    chain.keys.set(account, await pkOf(phrase, 0, 1));
     chain.nonce.set(account, 2n);
     const p = await page(await device());
     let workers = 0;
@@ -336,23 +322,23 @@ const checks: Record<string, () => Promise<void>> = {
   async limit() {
     const p = await page(await device());
     const { phrase, address } = await create(p);
-    const counter = profile + ".usage." + keccak256(await keyAt(phrase, 0, 0));
+    const counter = profile + ".usage." + keccak256(await pkOf(phrase, 0, 0));
     await p.evaluate(([k, n]) => localStorage.setItem(k, n), [counter, String(STANDARD_SIGNING_LIMIT - 32)]);
     await p.reload();
     await p.getByText("Your key is close to its signing limit").waitFor();
-    const before = chain.done.length;
+    const before = chain.mined.length;
     await pay(p);
     await p.getByText("This key has reached its signing limit.").waitFor();
-    assert.equal(chain.done.length, before, "nothing was sent");
+    assert.equal(chain.mined.length, before, "nothing was sent");
     await p.reload();
     await button(p, "Rotate key").click();
     await button(p, "Rotate to the next key").click();
     await button(p, "Sign and send").click();
     await p.getByText("Your key is close to its signing limit").waitFor({ state: "detached", timeout: 120_000 });
-    assert.equal(chain.keys.get(address), await keyAt(phrase, 0, 1));
-    const held = balance(USDC, address);
+    assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 1));
+    const held = chain.held(USDC, address);
     await pay(p);
-    while (balance(USDC, address) > held - 1_000_000n) await p.waitForTimeout(500);
+    while (chain.held(USDC, address) > held - 1_000_000n) await p.waitForTimeout(500);
   },
 
   /** W13: once the wallet is open, the words are nowhere in the page's memory. */
@@ -399,7 +385,7 @@ const checks: Record<string, () => Promise<void>> = {
   async stale() {
     const p = await page(await device());
     const { phrase, address } = await create(p);
-    const key = await keyAt(phrase, 0, 0);
+    const key = await pkOf(phrase, 0, 0);
     const counter = profile + ".usage." + keccak256(key);
     const used = () => p.evaluate((k) => localStorage.getItem(k), counter);
     await nav(p, "Send");
@@ -408,21 +394,21 @@ const checks: Record<string, () => Promise<void>> = {
     await p.locator("#send-amount").fill("1");
     await button(p, "Review payment").click();
     await button(p, "Sign and send").waitFor();
-    chain.keys.set(address, await keyAt(phrase, 0, 1));
+    chain.keys.set(address, await pkOf(phrase, 0, 1));
     chain.nonce.set(address, 1n);
-    const [before, sent] = [await used(), chain.done.length];
+    const [before, sent] = [await used(), chain.mined.length];
     await button(p, "Sign and send").click();
     await moved(p);
     assert.equal(await used(), before, "no signature was made with the old key");
-    assert.equal(chain.done.length, sent);
+    assert.equal(chain.mined.length, sent);
   },
 };
 
-const chosen = process.argv.slice(2);
+const chosen = pick(Object.keys(checks), process.argv.slice(2));
 let current = "";
 try {
   for (const [name, check] of Object.entries(checks)) {
-    if (chosen.length && !chosen.includes(name)) continue;
+    if (!chosen.includes(name)) continue;
     current = name;
     const start = Date.now();
     await check();
