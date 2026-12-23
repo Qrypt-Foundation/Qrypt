@@ -14,13 +14,13 @@ This source is for **Hegotá devnet-1**. The active network is a record in [`net
 | --- | --- |
 | One recovery phrase | 24 words hold every key of every account. You confirm three of them before the wallet opens. |
 | Send and receive | Test ETH, test USDC, tEUR and any ERC-20 you add. Activity is read from chain logs, including ETH through EIP-7708 transfer logs. |
-| Fees in test USDC | The [gas station](#how-a-payment-works) sends the test ETH the account is short of, and the payment repays it. From an account with no ETH that is about 0.1 test USDC. |
+| Fees in test USDC | The [gas station](#how-a-payment-works) sends the test ETH the account is short of, and the payment repays it. From an account with no ETH that is about 0.09 test USDC. |
 | Fees in test ETH | An account that can cover its own fee pays it and does not use the station. |
 | Swap | Uniswap v4, deployed by Qrypt. USDC, tEUR and ETH. Approvals and the swap run as one atomic batch, so a price move past your minimum undoes all of it. |
 | Test-token mint | Claim test USDC or tEUR from the wallet |
 | Rotate key | Moves the account to the next key of the same phrase. The address stays the same, and the old key stops working. |
 | Replace recovery phrase | Creates a new phrase and a new account, and moves test ETH, test USDC and tEUR to it in one atomic transaction |
-| Restore | From the 24 words, or from a passkey that keeps an encrypted copy of the phrase on our server. The wallet then rotates to the next key before it pays. |
+| Restore | From the 24 words, or from a passkey that keeps an encrypted copy of the phrase on our server. The wallet then rotates to the next key before it pays. One device at a time can use an account: the other one says so and can take it back. |
 | Sign in to dapps | The wallet records the message hash onchain with `approveHash`. Dapps check it with the account's ERC-1271 `isValidSignature`. |
 | Notifications and pay links | Push notifications for incoming payments, payment-request QR codes and `/pay` links |
 | Desktop, phone, extension | The same driver runs the desktop dashboard, the phone layout, the browser extension and the `/connect` popup for dapps. |
@@ -38,7 +38,7 @@ A payment is one EIP-8141 frame transaction:
 
 1. The browser builds the frames and signs once with leanSPHINCS.
 2. If the account cannot cover the maximum fee, the wallet sends the signed transaction to `/api/station`. The station checks the layout, the proof, the nonce, the repay and your USDC balance, then sends the test ETH that is missing.
-3. The wallet submits the same signed bytes to the public mempool through the `/api/hegota` relay.
+3. The same signed bytes go to the public mempool once the top-up has landed. The station sends them, and so does the wallet, through the `/api/hegota` relay. They can land only once, and closing the tab does not stop them.
 
 The public mempool carries only transactions whose sender pays, which is why the sponsor sends ETH instead of paying inside your transaction ([ADR 0005](docs/adr/0005-the-gas-station-takes-a-signed-transaction.md)). Measured gas for every shape is in the [reference-client report](spikes/hegota-client/evidence/tx-v3-report.json), and the clients it was checked on are in the [local devnet notes](spikes/local-devnet1/README.md#clients-that-work).
 

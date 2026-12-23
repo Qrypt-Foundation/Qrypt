@@ -10,7 +10,7 @@ Use this for devnet-1, for a relaunch, and again for the next devnet. The order 
 
 Two rules hold for the whole procedure:
 
-- **One production deployment.** Our Vercel project is on the Hobby plan, where a rollback reaches only the deployment that was live just before. A second push to `main` uses that place up. Set every environment variable before the merge, and push nothing to `main` until step 10 is done.
+- **One production deployment.** Our Vercel project is on the Hobby plan, where a rollback reaches only the deployment that was live just before. A second push to `main` uses that place up. Set every environment variable before the merge, and push nothing to `main` until step 10 is done. Never use "Promote to Production" on a preview: it makes a production deployment of that commit, and an old commit may lack the checks below.
 - **Red is a stop.** The CI job "Do not merge until this passes" and Vercel's production build run the same check. A refused production build leaves the live deployment alone.
 
 ### 1. Compare the released spec, the clients and the code
@@ -50,6 +50,14 @@ pnpm install --frozen-lockfile
 pnpm build:contracts                                               # needs Foundry
 ```
 
+Sign in to Vercel and link the checkout, so that the commands in steps 6 and 9 and in [Roll back](#roll-back) know the project. Do it now, not during an incident:
+
+```sh
+npx vercel login
+npx vercel link --yes --project qpay                               # from the repo root. Writes .vercel/, which stays out of git.
+npx vercel inspect www.qrypt.money                                 # must print the live deployment
+```
+
 Put the sponsor and onboard key files in `.qpay/` (`hegota-sponsor.key`, `hegota-onboard.key`, mode 600), or set `QRYPT_QPAY` to the directory that has them. A script that finds no key file creates a new key and says so. For the sponsor and the onboarding key that is not what you want here, because Vercel must hold the same ones.
 
 ### 3. Set the network
@@ -74,13 +82,19 @@ From here until step 5 the app does not build and the API refuses to start, beca
 pnpm deploy:hegota --funding --deployer-key .qpay/hegota-1-deployer.key
 ```
 
-It sends nothing. It prints the deployer, sponsor and onboard addresses, their balances and what each needs. Use the faucet it names. Give each network its own deployer key: a missing file is created. Fund the deployer with 1 test ETH more than it asks for, for the next command:
+It sends nothing. It prints the deployer, sponsor and onboard addresses, their balances and what each needs. Use the faucet it names. Give each network its own deployer key: a missing file is created. 
+
+- **Deployer:** what the list asks, and 0.05 test ETH more for the mempool checks below. Each check costs a few thousandths.
+- **Sponsor:** a few days of its budget and no more. The default budget is 0.05 test ETH a day, so the list asks for 0.2. The daily limits have known gaps, and the balance is the last bound on what can be lost. Refill it every few days instead.
+- **Onboard:** what the list asks.
+
+Then ask a node whether it takes Qrypt's transactions:
 
 ```sh
 pnpm check:mempool --rpc <the record's rpc> --deployer-key .qpay/hegota-1-deployer.key
 ```
 
-It sends a self-paid frame transaction from a throwaway account v3. **It must pass.** The gas station's transactions begin with the same frames, so a node that refuses this one refuses every Qrypt payment. If it fails, go back to step 1. The public RPC spreads calls over several clients, so run it a few times. `validation-prefix simulation timed out` is a cold Nethermind node: run it again.
+It sends a self-paid frame transaction from a throwaway account v3. **It must pass.** The gas station's transactions begin with the same frames, so a node that refuses this one refuses every Qrypt payment. If it fails, go back to step 1. The public RPC spreads calls over several clients, so run it three or four times. `validation-prefix simulation timed out` is a cold Nethermind node: run it again.
 
 It then tries the sponsor's `pay` frame. A refusal is expected and changes nothing. An acceptance is no reason to set `SPONSOR_MODE=pay` either: one node may take what its peers will not carry.
 
@@ -101,14 +115,19 @@ Go through [the table](#environment-variables). For the switch to devnet-1:
 - Remove `QPAY_NODE_RPC`, or point it at the new network.
 - Leave `SPONSOR_MODE` unset, or set it to `station`.
 - Remove `STATION_ENABLED`, `STATION_TOPUP_WEI` and `STATION_BELOW_WEI` if they exist. Nothing reads them.
-- `BLOB_READ_WRITE_TOKEN` must be set for Production.
+- The Blob store must be connected for Production (`BLOB_READ_WRITE_TOKEN` or `BLOB_STORE_ID`).
 - **Settings, Environment Variables, Enable access to System Environment Variables** must be on. Without it the build cannot tell a preview from production, and refuses both.
 
 A change here reaches only deployments made after it. The live site keeps the values it was built with.
 
 ### 7. Run the suites on your machine
 
-See [Run the checks](#run-the-checks): `pnpm test:hegota:live`, `pnpm check:api`, then the browser suites. The last line of `check:api` must be `PASS`. `PASS offline checks only` means that the live half did not run.
+```sh
+pnpm test:hegota:live
+QRYPT_REQUIRE_LIVE=1 pnpm check:api
+```
+
+The last line of `check:api` must be `PASS`. With `QRYPT_REQUIRE_LIVE=1` a skipped live half fails. Without it, the last line says `SKIPPED` and the exit code is still 0. Then start a dev server and run the browser suites, as [Run the checks](#run-the-checks) describes.
 
 ### 8. Commit the switch and wait for green
 
@@ -144,11 +163,11 @@ Use Vercel's Instant Rollback. It points the domains at the previous deployment 
 
 ```sh
 npx vercel rollback <the dpl_… ID or URL from step 9>
-npx vercel rollback status
+npx vercel rollback status qpay
 npx vercel inspect www.qrypt.money                     # must show the old deployment
 ```
 
-Or in the dashboard: the project's Production Deployment tile, **Instant Rollback**.
+The checkout must be [linked](#2-prepare-the-checkout-and-the-keys). If it is not, use the dashboard: the project's Production Deployment tile, **Instant Rollback**.
 
 Do **not** use these instead:
 
@@ -160,7 +179,7 @@ What to know about it:
 - **It reaches one deployment back.** "Hobby users can roll back to the immediately previous deployment." If a second production deployment went out after the switch, the old network's site is out of reach.
 - **It works only while the old network is up**, and while the sponsor and onboard keys still hold test ETH there. Do not empty them at the switch.
 - **Users keep their wallets.** The two versions store their vaults under different names and never delete each other's, so the old site opens the old wallet again. Checked on 23 December 2026 with both builds on one origin: a wallet made with the devnet-0 site (`28c689a`) still unlocked there after a visit to the devnet-1 one.
-- **Restart the push watcher** from the old checkout. Its cursor names its chain.
+- **Stop the new push watcher and start the old one** from the old checkout. The old one lists the store every minute, which uses up a month of Hobby's writes and listings in a day and a half, so set `QRYPT_PUSH_REFRESH_MS=3600000` for it. Its cursor names its chain.
 - Installed extensions do not roll back. A new extension cannot use the old API, so tell its users.
 
 **Domain assignment is off afterwards.** Vercel stops giving the production domains to new deployments, so a later push to `main` builds but does not go live. That is useful while you fix the problem. To leave this state:
@@ -188,7 +207,7 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 | Key | File | Used by | Needs test ETH |
 | --- | --- | --- | --- |
 | Deployer | `.qpay/hegota-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
-| Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups: at most 0.05 ETH a day by default, so 2 ETH lasts at least 40 days |
+| Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups, at most 0.05 ETH a day by default. Keep a few days of that on it, not more |
 | Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` (`ONBOARD_KEY`) | Yes. Two transactions per new account |
 
 `pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. When the onboard key runs dry, nobody can create a wallet.
@@ -236,11 +255,12 @@ Set these on the Vercel project, for Production. Amounts are in wei.
 Set a key from its file, so that it reaches neither the terminal nor the shell history:
 
 ```sh
-printf '%s' "$(tr -d '\n' < .qpay/hegota-sponsor.key)" | npx vercel env add SPONSOR_KEY production --sensitive --yes
-printf '%s' "$(tr -d '\n' < .qpay/hegota-onboard.key)" | npx vercel env add ONBOARD_KEY production --sensitive --yes
+tr -d '\n' < .qpay/hegota-sponsor.key | npx vercel env add SPONSOR_KEY --project qpay --environment production --sensitive --force --yes
+tr -d '\n' < .qpay/hegota-onboard.key | npx vercel env add ONBOARD_KEY --project qpay --environment production --sensitive --force --yes
+npx vercel env ls production     # names only
 ```
 
-`vercel env add` refuses a name that exists. Run `npx vercel env rm NAME production --yes` first. A new value needs a new deployment.
+`--force` replaces a value that exists. Remove a variable in the dashboard, under the project's Settings. A new value needs a new deployment.
 
 **The gas station needs** `SPONSOR_KEY`, test ETH on the sponsor's address, and an RPC that shows its transfers. To stop it, set `SPONSOR_MODE=off` and redeploy: accounts with test ETH still pay for themselves.
 
@@ -254,11 +274,22 @@ printf '%s' "$(tr -d '\n' < .qpay/hegota-onboard.key)" | npx vercel env add ONBO
 
 The project is on the Hobby plan.
 
-**Blob operations.** Hobby includes 2,000 advanced operations a month. Every upload and every listing is one, and so is opening the store's file browser in the dashboard. Past the limit "you lose access to Blob and must wait 30 days" ([Vercel: Blob pricing](https://vercel.com/docs/vercel-blob/usage-and-pricing)). Onboarding, passkey recovery and notifications then stop. Payments, swaps, rotation and restoring from the 24 words go on.
+**Blob operations.** Hobby includes 2,000 advanced operations a month (writes and listings, and opening the store's file browser in the dashboard) and 10,000 simple ones (reads that miss the cache). Past either limit "you lose access to Blob and must wait 30 days" ([Vercel: Blob pricing](https://vercel.com/docs/vercel-blob/usage-and-pricing)). Onboarding, passkey recovery and notifications then stop. Payments, swaps, rotation and restoring from the 24 words go on.
 
-- **What uses it:** each new wallet, each passkey recovery, each notification sign-up, and the push watcher, which lists once an hour (about 720 a month).
+- **What uses it:**
+
+  | What | Writes | Reads |
+  | --- | ---: | ---: |
+  | A new wallet | 1 | 2 |
+  | A passkey recovery saved | 1 | 2 or 3 |
+  | A passkey recovery used | 0 | 1 |
+  | Notifications turned on | 1 | 1 |
+  | The day's first payment | 1 | 1, and one for each new function instance |
+  | The push watcher, in a month | 0 | at most 2,976 |
+
+  Writes run out first, at about 1,900 new wallets, recoveries and sign-ups a month.
 - **How to watch it:** Observability, Blob in the dashboard. Vercel also emails the owner near a limit. Look at it weekly, and daily after an announcement.
-- **If it gets close:** stop the push watcher first. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
+- **If it gets close:** if it is the reads, stop the push watcher. It uses no writes. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
 
 **Rate limit for the open endpoints (recommended).** The API's own limits run after a request has already cost an operation. Vercel's firewall stops it earlier. Hobby allows one rate-limiting rule per project, counted by IP address over 10 seconds to 10 minutes ([Vercel: WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting)). One rule can cover both paths:
 
@@ -274,10 +305,10 @@ The project is on the Hobby plan.
 | Job | What it runs |
 | --- | --- |
 | Types, lint and offline suites | `pnpm typecheck`, the linter and `pnpm test:offline unit` |
-| Builds and browser suites | The app and extension builds and `pnpm test:offline browser` |
+| Builds and browser suites | Passes when the jobs behind it have: `Build the site and the extension` once, then one `Browser: ...` job for each group of browser suites, all on that same build |
 | Do not merge until this passes | `check-release.mjs --production`: the active network runs this account, its record is complete, and the deployment matches it |
 
-The third is red on purpose until step 8 of the switch. To add an offline suite, add its command to `scripts/test-offline.ts`.
+The third is red on purpose until step 8 of the switch. Those three names are the ones to require on `main`. The `Browser: ...` jobs come and go with the list in `scripts/test-offline.ts`, which is also where to add a suite. To run one group: `pnpm test:offline "Browser: inspector and extension"`.
 
 ## Run the checks
 
@@ -293,10 +324,10 @@ pnpm test:hegota:client:devnet1   # the reference client. The first run download
 Against the live devnet, without a browser:
 
 ```sh
-pnpm check:api
+QRYPT_REQUIRE_LIVE=1 pnpm check:api
 ```
 
-`check:api` runs the API handlers in-process with `SPONSOR_KEY` and `ONBOARD_KEY` loaded from `.qpay/`, and never prints them. It checks the relay allowlist, onboarding, the sponsor's refusals and limits, a payment through the gas station that lands on chain, and recovery and push authorization. Without `BLOB_READ_WRITE_TOKEN` in `.env.local`, recovery and push check only the authorization decision.
+`check:api` first runs the offline checks, against a stub node and a stub store. Then it runs the API handlers in-process with `SPONSOR_KEY` and `ONBOARD_KEY` loaded from `.qpay/`, and never prints them. It checks the relay allowlist, onboarding, the sponsor's refusals and limits, a payment through the gas station that lands on chain, and recovery and push authorization. Without `BLOB_READ_WRITE_TOKEN` in `.env.local`, recovery and push keep their records in memory and are checked all the same. With it, they use the real store, and its monthly allowance. `QRYPT_REQUIRE_LIVE=1` makes a skipped live half a failure.
 
 The browser suites drive the real UI against the live devnet. Start a dev server with the keys read from their files:
 
@@ -330,7 +361,7 @@ The watcher reads new `Transfer` logs to subscribed accounts on the active Hegot
 nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 ```
 
-- It reloads the subscriptions once an hour, so turning notifications on can take that long to start working. Restarting it reloads them at once. Each reload uses one of the [2,000 Blob operations](#vercel-limits), so do not set `QRYPT_PUSH_REFRESH_MS` lower on the Hobby plan.
+- It reloads the subscriptions every 15 minutes, so turning notifications on can take that long to start working. Restarting it reloads them at once. Each reload is one read of one document. Vercel does not bill a read that its cache answers, but nothing promises that it will, above all while there is no document yet. If it answers none, 15 minutes is 2,976 of the [10,000 reads](#vercel-limits) in a month, and one minute would be 44,640. On the Pro plan, set `QRYPT_PUSH_REFRESH_MS=60000`.
 - The VAPID public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`. If you regenerate the pair, update that constant and redeploy, and every browser must subscribe again.
 - After downtime it catches up at most 1,000 blocks, so it does not notify about old payments.
 
@@ -348,10 +379,10 @@ The wallet shows the sentence. The API also sends a `code`.
 | Where | Response | Meaning |
 | --- | --- | --- |
 | `/api/station` | 409 `stale` | The nonce or the balance moved. The wallet rebuilds and signs again. |
-| `/api/station`, `/api/sponsor` | 503 `sponsor-cap` | The day's allowance is used up, or the sponsor is out of test ETH |
+| `/api/station`, `/api/sponsor` | 503 `sponsor-cap` | The day's allowance is used up |
 | `/api/station`, `/api/sponsor` | 429 `sponsor-account-limit` | This account has used its share of the day |
 | `/api/station` | 429 `station-ip-limit` | Too many requests from this network address |
-| `/api/station`, `/api/sponsor` | 503 `sponsor-off` | `SPONSOR_MODE` does not offer this. `/api/sponsor` always answers this in `station` mode. |
+| `/api/station`, `/api/sponsor` | 503 `sponsor-off` | The sentence says which: the sponsor is out of test ETH, so fund it, or `SPONSOR_MODE` does not offer this. `/api/sponsor` always answers this in `station` mode. |
 | `/api/station`, `/api/sponsor` | another 4xx with a reason | The policy refused the transaction. Nothing was sent. |
 | `/api/onboard` | 429 `onboard-limit` | This network address created its wallets for the day |
 | `/api/recovery`, `/api/push` | 401 | The key did not sign the request or no longer controls the account |

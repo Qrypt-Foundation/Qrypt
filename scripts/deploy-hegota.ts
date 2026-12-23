@@ -272,7 +272,8 @@ async function swap(d: Deployed, pools: PoolKey[]) {
   console.log(`USDC ${Number(after.usdc - before.usdc) / 1e6}, tEUR +${Number(after.tEUR - before.tEUR) / 1e6}, ETH ${formatEther(after.eth - before.eth)}`);
 }
 
-const SPONSOR_ETH = parseEther("2");
+/** Four days of the default daily budget. The balance is the last bound on what the sponsor can lose, so it stays small. */
+const SPONSOR_ETH = parseEther("0.2");
 const ONBOARD_ETH = parseEther("1");
 /** Rough gas units for one contract deployment and for seeding one pool, state gas included. */
 const DEPLOY_GAS = 6_000_000n;

@@ -23,13 +23,14 @@ sign the signing hash with leanSPHINCS
                                         current key, proofs, nonce, USDC
                                         ── sends exactly the shortfall ─────────▶ EIP-1559 transfer
   ◀── { hash, topUp } ─────────────────
+                                        ── the same bytes, once the ETH landed ─▶ public mempool
 wait until the balance covers the fee
   ── eth_sendRawTransaction ──────────▶ /api/hegota relay ─────────────────────▶ public mempool: the sender
      (the same bytes)                                                             approves its own payment,
                                                                                   then included
 ```
 
-The user signs once. The wallet always submits the transaction itself. An account that can cover its own fee and the ETH it sends skips the station, repays nothing and needs no Qrypt service except the relay. [ADR 0005](adr/0005-the-gas-station-takes-a-signed-transaction.md) explains why the station sees the signed transaction.
+The user signs once. Posting to the station is submitting: once the top-up lands, the station sends the signed transaction too, as well as it can, so closing the tab does not stop the payment. The wallet sends the same bytes itself, and whichever comes second is already known. An account that can cover its own fee and the ETH it sends skips the station, repays nothing and needs no Qrypt service except the relay. [ADR 0005](adr/0005-the-gas-station-takes-a-signed-transaction.md) explains why the station sees the signed transaction.
 
 ## The frames
 
@@ -70,7 +71,7 @@ The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, ov
 
 `GET /api/sponsor` returns `{ mode, sponsor, usdc, usdcPerEth, maxFeeWei, topUpFeeWei }`, with amounts as decimal strings.
 
-**What a payment costs the user.** The account needs its maximum fee plus the ETH it sends. The station sends only what is missing, and never more than the maximum fee. The repay is that top-up plus `topUpFeeWei`, the flat cost of the station's own transfer, at 3,000 USDC per ETH, rounded up. Unused fee is not refunded in USDC, but it stays in the account as test ETH and makes the next top-up smaller. At the wallet's price a payment from an account with no ETH repays about 0.08 to 0.10 test USDC.
+**What a payment costs the user.** The account needs its maximum fee plus the ETH it sends. The station sends only what is missing, and never more than the maximum fee. The repay is that top-up plus `topUpFeeWei`, the flat cost of the station's own transfer, at 3,000 USDC per ETH, rounded up. Unused fee is not refunded in USDC, but it stays in the account as test ETH and makes the next top-up smaller. At the wallet's price a payment from an account with no ETH repays about 0.09 test USDC, and the next ones less, because they use what was left.
 
 **What the station checks.** `POST /api/station { tx }` takes the raw signed transaction. It must have exactly the station layout, every proof must verify, the account must run v3 with the first proof by its current key, the nonce must be current, the maximum fee must be within the cap, the repay must cover the shortfall that the server computes from the account's balance, and the account must hold that USDC. The station then sends the shortfall and answers `{ account, hash, topUp }`. It never pays twice for one account and nonce, beyond the difference that a higher fee needs.
 
@@ -88,13 +89,13 @@ The sponsor cannot move a user's funds. Only the account's key approves anything
 
 ## Onboarding
 
-`POST /api/onboard { pk }` takes a 40-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v3 address, returns `created: false` if it already has code, and otherwise sends two EIP-1559 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer with `deployCalldataV3(pk)`. The other mints 100 test USDC to it. It sends no ETH. Onboardings run one at a time per instance, because they share the EOA's nonce. A network may create 5 new wallets a day; the next gets HTTP 429 `{ error, code: "onboard-limit" }`.
+`POST /api/onboard { pk }` takes a 40-byte leanSPHINCS public key and returns `{ account, created }`. [`app/api/onboard.ts`](../app/api/onboard.ts) computes the v3 address, returns `created: false` if the account has code and at least 1 test USDC, and otherwise sends what is missing, up to two EIP-1559 transactions from `ONBOARD_KEY`. One deploys the account through the CREATE2 deployer with `deployCalldataV3(pk)`. The other mints 100 test USDC to it. It sends no ETH. An account that ran out of test USDC gets the 100 again. Onboardings run one at a time per instance, because they share the EOA's nonce. A network address may take 5 of these grants a day; the next gets HTTP 429 `{ error, code: "onboard-limit" }`.
 
 ## Recovery and push authorization
 
 Recovery and push requests carry `{ pk, signature }`. The signature is the account's current key's leanSPHINCS signature of `authMessage40(message)`: SHAKE256 with a 40-byte output over the EIP-191 preimage of the request's message. [`app/api/_account-auth.ts`](../app/api/_account-auth.ts) reads the account's code and, for v3, `signer()`. [`authorizeAccount`](../packages/protocol/src/hegota-account/server.ts) then checks that the key is the account's current key, or that an undeployed account sits at the key's counterfactual address. It verifies the signature in Node. No transaction is sent. A failed chain read returns HTTP 502.
 
-Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
+Passkey recovery stores the recovery phrase's 32 bytes of entropy, encrypted under the passkey, in a private Vercel Blob store. One passkey keeps one record per account, and each record is written only with its own account's key. A new account joins a passkey that already holds records only with a signature from one of those accounts as well. Push stores the browser's Web Push subscription there. Timestamps must be within 5 minutes.
 
 ## Recovery phrase and accounts
 
@@ -102,12 +103,12 @@ Every key comes from a 24-word BIP-39 phrase, by [lean-sphincs wallet/key-deriva
 
 - **Account N** is `account' = N - 1`. Its address comes from its index 0 key, and a rotation never changes it.
 - **Rotate key** moves the account to the next index. No new backup is needed, because the phrase already contains it.
-- **Create** shows the words and asks for three of them before the wallet opens. **Add account** opens the next `account'` of the same phrase in a new slot that unlocks with the same password or passkey.
-- **Restore** (phrase or passkey) derives each account's index 0 key to get its address, reads the account's current signer, scans the first 256 indexes for the key that matches, and sends a rotation to the next index before payments. The vault marks the account as securing until that rotation lands.
+- **Create** shows the words and asks for three of them before the wallet opens. **Add account** opens the next `account'` of the same phrase in a new slot with the same password or passkey. Only the account being opened is unlocked, and **Lock** ends the session of every account in every tab.
+- **Restore** (phrase or passkey) derives each account's index 0 key to get its address, reads the account's current signer, looks through its first 256 keys for the one that matches, and sends a rotation to the next index before payments. The vault marks the account as securing until that rotation lands. If another device then restores the account, this one says that it moved and offers to take it back, which rotates again.
 - **Replace recovery phrase** stores a new phrase as another account, then moves test ETH, test USDC and tEUR to it in one atomic transaction. Other tokens stay behind and are listed. The old account still opens from the old phrase.
-- The local signature counter is per key and reads its limit from the signer's profile.
+- The local signature counter is per key and reads its limit from the signer's profile. The last signatures are kept for a rotation, so a key at its limit can still hand over.
 
-The vault keeps the phrase's entropy, `account'`, the key index, a securing flag and the address. The encrypted backup file is gone. Vaults from before recovery phrases hold a random seed and are not opened by this build.
+The vault keeps the phrase's entropy, `account'`, the key index, a securing flag and the address. The encrypted backup file is gone. Vaults from before recovery phrases hold a random seed and are not opened by this build. Every vault belongs to one chain ID and genesis, so a relaunched network opens as a new wallet and leaves the earlier data in place.
 
 ## RPC relay
 
@@ -127,7 +128,7 @@ The extension suite (`scripts/e2e-extension.ts`) and the popup dapp suite (`scri
 
 ## Payment notifications
 
-[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob once an hour. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
+[`scripts/push-watcher.ts`](../scripts/push-watcher.ts) runs on a machine we operate. It reloads subscriptions from Blob every 15 minutes. Every few seconds it reads new `Transfer` logs to subscribed accounts, for test USDC, tEUR and ETH, and sends Web Push. ETH transfers come from EIP-7708 logs at `0xff…fe`. After downtime it catches up at most 1,000 blocks.
 
 ## Contracts
 

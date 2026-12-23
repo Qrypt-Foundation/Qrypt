@@ -9,6 +9,6 @@ Hegotá devnet-1 regenerates every key and the genesis, and EIP-8141 master alre
 
 ## Consequences
 
-A devnet-0 user who comes back sees an empty new wallet and must create or restore one on devnet-1. Their old local data could still be read by a later tool, because it is never deleted.
+A devnet-0 user who comes back sees an empty new wallet and must create or restore one on devnet-1. Their old local data could still be read by a later tool, because it is never deleted. The same happens when a network relaunches under its old name: local data belongs to one chain ID and genesis.
 
 Decided 19 December 2026. Sources are in the [19 December update](../research/pq-roadmap-dec-2026.md#19-december-update).
