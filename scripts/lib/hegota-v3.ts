@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { encodeFunctionData, erc20Abi, recoverAddress, size, slice, toHex, type Address, type Hex } from "viem";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { network } from "../../packages/protocol/src/networks.ts";
-import { encodeHegota, fillSecpProof, fullHash, sigHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
+import { encodeHegota, fillSecpProof, sigHash, txHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { signHegota, verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
 import { RUNTIME_V3, SIGNER_CALLDATA, TIP_WEI, buildV3, decodeSigner, identityV3, maxCostV3, type CallV3, type PaymentV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
@@ -104,10 +104,15 @@ export async function sendV3(o: SendV3) {
       await new Promise((res) => setTimeout(res, 3000));
     }
   }
-  const hash = (await o.read<Hex>("eth_sendRawTransaction", encodeHegota(signed))).toLowerCase() as Hex;
-  // EIPs #12974 names a transaction by its signing hash; clients without it answer keccak256 of the raw bytes.
-  assert([sigHash(signed), fullHash(signed)].includes(hash), `the RPC answered ${hash}, neither the signing hash nor the full hash`);
-  return { hash, tx: signed, repay, named: hash === sigHash(signed) ? "sigHash" : "fullHash" };
+  // EIP-8141 names a transaction by its signing hash. The gas station submits it too, so a node may know it by now, or have
+  // included it.
+  const hash = txHash(signed);
+  const answer = await o.read<Hex>("eth_sendRawTransaction", encodeHegota(signed)).catch(async (e: Error) => {
+    if (/already known|already imported/i.test(e.message) || (await o.read("eth_getTransactionReceipt", hash))) return hash;
+    throw e;
+  });
+  assert.equal(answer.toLowerCase(), hash, "the RPC names the transaction by its signing hash");
+  return { hash, tx: signed, repay };
 }
 
 export type FrameReceipt = { status: Hex; outcome?: string; gasUsed?: Hex | Hex[] };

@@ -9,7 +9,7 @@ import { LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegot
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
-import { Chain, Device, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, pkOf, valueOf } from "./lib/offline-chain.ts";
+import { Chain, Device, PASSWORD, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, pkOf, valueOf } from "./lib/offline-chain.ts";
 
 type World = { chain: Chain; services: Services; d: Device };
 const scenarios: [string, (w: World) => Promise<void>][] = [];
@@ -423,8 +423,10 @@ scenario("replace phrase, with onboarding refused and tabs closed", async (w) =>
   assert.equal(chain.held(TEUR, target), 5n * UNIT);
   assert.equal(chain.mined.length, 1);
   await d.visit("", 2);
+  await d.page.locator("#unlock-password").fill(PASSWORD);
+  await d.click("Unlock with password");
   assert.equal(await d.address(), target);
-  ok("the sweep landed once, in an account that was already deployed");
+  ok("the sweep landed once, in an account that was already deployed and asks for the password");
 });
 
 scenario("replace phrase in one go", async (w) => {

@@ -33,7 +33,7 @@ export const SPONSOR = lower(deployment.sponsor);
 export const RECIPIENT = "0x1111111111111111111111111111111111111111" as Address;
 const QUOTER = lower(deployment.uniswap.quoter);
 const STATE_VIEW = lower(deployment.uniswap.stateView);
-const PASSWORD = "offline-device-password";
+export const PASSWORD = "offline-device-password";
 const quantity = (n: bigint | number) => toHex(n);
 const TRANSFER = keccak256(toHex("Transfer(address,address,uint256)"));
 

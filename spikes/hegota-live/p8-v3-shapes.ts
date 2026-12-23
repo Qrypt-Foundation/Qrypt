@@ -86,7 +86,6 @@ async function send(label: string, signer: LeanSphincs, payer: Payer, calls: Cal
   const row = {
     label,
     tx: sent.hash,
-    named: sent.named,
     block: Number(r.blockNumber),
     payer: r.payer,
     gasUsed: Number(r.gasUsed),
