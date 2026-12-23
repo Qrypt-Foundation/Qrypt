@@ -62,6 +62,8 @@ const allowance = () => client.readContract({ address: USDC, abi: erc20Abi, func
 const mint = parseAbi(["function mint(address,uint256)"]);
 
 const rows: Record<string, unknown>[] = [];
+/** What the last transaction itself repaid. The sponsor's balance also moves with everyone else's payments. */
+let repaid = 0n;
 const TOP_UP_FEE = 60_000n * TIP_WEI;
 /** What /api/station does: sends the account exactly what its signed transaction lacks. */
 async function fund(raw: Hex) {
@@ -94,6 +96,7 @@ async function send(label: string, signer: LeanSphincs, payer: Payer, calls: Cal
     repayUsdc: Number(sent.repay) / 1e6,
   };
   rows.push(row);
+  repaid = sent.repay;
   console.log(JSON.stringify(row));
   return r;
 }
@@ -108,11 +111,10 @@ assert(state.deployed && state.key === toHex(alice.publicKey) && state.eth === 0
 rows.push({ label: "deploy-eip1559", tx: deployed.transactionHash, block: Number(deployed.blockNumber), gasUsed: Number(deployed.gasUsed) });
 
 // 1. USDC payment through the gas station.
-const sp0 = await usdcOf(sponsor.address);
 let r = await send("station-usdc", alice, "station", [erc20TransferCall(USDC, recipient, 1_000_000n)]);
 assert(ok(r));
 assert.equal(r.payer?.toLowerCase(), A);
-assert((await usdcOf(sponsor.address)) > sp0, "sponsor repaid in USDC");
+assert(repaid > 0n && 100_000_000n - (await usdcOf(A)) === 1_000_000n + repaid, "1 USDC sent, and the sponsor repaid in USDC");
 
 // 2. approveHash, then ERC-1271.
 const H = keccak256(stringToHex("Sign in to example.dapp, nonce 1"));
@@ -138,13 +140,12 @@ assert(ok(r));
 assert((await teurOf(A)) - t0 >= (q.amountOut * 99n) / 100n, "swap paid out at least the minimum");
 
 // 4. The same swap past its minimum: the batch rolls back, the repay outside it stays.
-const sp1 = await usdcOf(sponsor.address);
 const usdc1 = await usdcOf(A);
 r = await send("swap-atomic-rollback", alice, "station", swap(q.amountOut * 10n), { atomic: true });
 const last = r.frameReceipts!.at(-1)!;
 assert(last.outcome ? last.outcome === "failed" : Number(last.status) === 0, "the swap frame fails");
 assert.equal(await allowance(), 0n, "the Permit2 approval rolled back");
-assert.equal(usdc1 - (await usdcOf(A)), (await usdcOf(sponsor.address)) - sp1, "the account lost only the repay");
+assert.equal(usdc1 - (await usdcOf(A)), repaid, "the account lost only the repay");
 
 // 5. Rotate to carol, proven by both keys.
 r = await send("rotate", alice, "station", rotationCallsV3(toHex(carol.publicKey)).calls, { extra: [carol] });
