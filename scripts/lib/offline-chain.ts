@@ -110,8 +110,9 @@ export class Chain {
     const refusal = this.refusals.shift();
     if (refusal) throw Error(refusal);
     const { tx, sender } = this.admit(raw);
-    const rival = this.apart ? undefined : this.pool.map(decodeHegota).find((t) => lower(t.sender) === sender && t.nonce === tx.nonce);
-    if (rival && sigHash(rival) === sigHash(tx)) throw Error("already known");
+    const waiting = this.pool.map(decodeHegota).filter((t) => lower(t.sender) === sender && t.nonce === tx.nonce);
+    if (waiting.some((t) => sigHash(t) === sigHash(tx))) throw Error("already known");
+    const rival = this.apart ? undefined : waiting[0];
     if (rival && (tx.maxFee * 10n < rival.maxFee * 11n || tx.priorityFee * 10n < rival.priorityFee * 11n))
       throw Error("replacement transaction underpriced");
     if (this.holding) {
