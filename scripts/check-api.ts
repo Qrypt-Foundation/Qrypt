@@ -8,7 +8,7 @@
 // that repays the sponsor, the refusals, the daily cap, and recovery and push with leanSPHINCS auth. SPONSOR_KEY and
 // ONBOARD_KEY come from the devnet keys under .qpay/ and are never printed; fresh leanSPHINCS seeds go to
 // .qpay/hegota-api-check/<time>/ (disposable). Limits count under a throwaway LIMITS_PREFIX that is deleted at the end.
-// Recovery and push need a Blob store (BLOB_READ_WRITE_TOKEN).
+// Without a Blob store (BLOB_READ_WRITE_TOKEN), recovery and push are checked in memory and the store counts as skipped.
 //
 // The last line is PASS only when everything ran. It says SKIPPED for what did not, and FAIL when a check failed or, with
 // QRYPT_REQUIRE_LIVE=1, when the live part was skipped.
@@ -44,7 +44,6 @@ const recovery = await import("../app/api/recovery.ts");
 const push = await import("../app/api/push.ts");
 const { unsubscribe } = await import("../app/api/_push.ts");
 const budget = await import("../app/api/_budget.ts");
-const { keepsRecords } = await import("../app/api/_store.ts");
 const { chain } = await import("../app/api/_chain.ts");
 
 const skipped: string[] = [];
@@ -124,12 +123,16 @@ async function live() {
   await refusal("another key's signature", signHegota((await build({ publicKey: bob.pk })).tx, bob.signer), 422);
   await refusal("an unsigned transaction", built.tx, 422);
   process.env.SPONSOR_DAILY_CAP_WEI = (await budget.spentToday()).toString();
-  process.env.SPONSOR_ACCOUNT_DAILY_WEI = (10n ** 18n).toString();
+  // The shares are tenths of the cap, and are looked at first.
+  process.env.SPONSOR_ACCOUNT_DAILY_WEI = process.env.SPONSOR_IP_DAILY_WEI = (10n ** 18n).toString();
   await refusal("over the daily cap", good, 503, "sponsor-cap");
+  budget.forget(); // the station repeats a refusal of the same bytes for half a minute
   delete process.env.SPONSOR_DAILY_CAP_WEI;
   process.env.SPONSOR_ACCOUNT_DAILY_WEI = "1";
   await refusal("over the account's share", good, 429, "sponsor-account-limit");
+  budget.forget();
   delete process.env.SPONSOR_ACCOUNT_DAILY_WEI;
+  delete process.env.SPONSOR_IP_DAILY_WEI;
 
   const before = await usdcOf(chain.sponsor);
   const funded = await ask(good);
@@ -145,8 +148,9 @@ async function live() {
     await refusal("the same transaction once it landed", good, 409, "stale");
   }
 
-  if (!keepsRecords()) skip("recovery and push", "no Blob store here (BLOB_READ_WRITE_TOKEN)");
-  else {
+  const store = Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID);
+  if (!store) skip("the Blob store", "none is set here (BLOB_READ_WRITE_TOKEN), so the next records are kept in memory");
+  {
     const record: RecoveryRecord = { v: 2, account: alice.address, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) };
     const id = toHex(randomBytes(32));
     const save = (id: Hex, by: Key, record: RecoveryRecord, member?: Key) => {
@@ -157,7 +161,7 @@ async function live() {
     const lookup = () => call(recovery.GET, "GET", undefined, { url: `http://localhost/api/recovery?id=${id}` });
     const saved = await save(id, alice, record);
     check(saved.status === 200 && (await lookup()).body.records?.length === 1, `recovery saves and returns the account's record (${saved.status}${saved.body.error ? ": " + saved.body.error : ""})`);
-    check((await save(id, alice, record)).status === 200 && (await lookup()).body.records?.length === 1, "and replaces it: the real store accepts the conditional write");
+    check((await save(id, alice, record)).status === 200 && (await lookup()).body.records?.length === 1, store ? "and replaces it: the real store accepts the conditional write" : "and replaces it");
     check((await save(toHex(randomBytes(32)), bob, record)).status === 401, "recovery refuses another key");
     const other = { ...record, account: bob.address };
     check((await save(id, bob, other)).status === 403, "recovery takes a new account under a used passkey only with a member's signature");
@@ -167,9 +171,11 @@ async function live() {
     const accepted = await call(push.POST, "POST", { record: subscription, ts, auth: authFor(alice, pushMessage(subscription, ts)) });
     check(accepted.status === 200, `push accepts the account's key (${accepted.status})`);
     await unsubscribe((r) => r.account === alice.address);
-    await del(`recovery/${id}/records.json`);
-    const { blobs } = await list({ prefix: `${process.env.LIMITS_PREFIX}/` });
-    if (blobs.length) await del(blobs.map((b) => b.pathname));
+    if (store) {
+      await del(`recovery/${id}/records.json`);
+      const { blobs } = await list({ prefix: `${process.env.LIMITS_PREFIX}/` });
+      if (blobs.length) await del(blobs.map((b) => b.pathname));
+    }
   }
 }
 

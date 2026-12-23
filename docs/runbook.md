@@ -127,7 +127,7 @@ pnpm test:hegota:live
 QRYPT_REQUIRE_LIVE=1 pnpm check:api
 ```
 
-The last line of `check:api` must be `PASS`. With `QRYPT_REQUIRE_LIVE=1` a skipped live half fails. Without it, the last line says `SKIPPED` and the exit code is still 0. Then start a dev server and run the browser suites, as [Run the checks](#run-the-checks) describes.
+The last line of `check:api` must be `PASS`. With `QRYPT_REQUIRE_LIVE=1` a skipped live half fails, and so does a missing `BLOB_READ_WRITE_TOKEN` in `.env.local`, because then the real store was not tried. Without it, the last line says `SKIPPED` and the exit code is still 0. Then start a dev server and run the browser suites, as [Run the checks](#run-the-checks) describes.
 
 ### 8. Commit the switch and wait for green
 
