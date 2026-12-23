@@ -1,12 +1,13 @@
 import {
   createPublicClient,
   custom,
+  decodeAbiParameters,
   encodeFunctionData,
   erc20Abi,
+  isAddressEqual,
   getAddress,
   keccak256,
   pad,
-  parseAbi,
   slice,
   toHex,
   type Address,
@@ -14,14 +15,18 @@ import {
 } from "viem"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import { checkNetwork } from "../../../../packages/protocol/src/profiles"
-import { LEANSPHINCS_VERIFIER } from "../../../../packages/protocol/src/hegota-account"
 import {
-  RUNTIME_V2,
-  SELECTOR,
   ERC1271_MAGIC,
-} from "../../../../packages/protocol/src/hegota-account/v2"
-import { read } from "./rpc"
+  EVENT_V3,
+  LEANSPHINCS_VERIFIER,
+  RUNTIME_V3,
+  SIGNER_CALLDATA,
+  decodeSigner,
+  isValidSignatureCalldata,
+} from "../../../../packages/protocol/src/hegota-account"
+import { read, RpcRejection } from "./rpc"
 import { ETH_LOGGER, amount, token, tokens } from "./assets"
+import type { Left } from "../wallet/intents"
 
 export type Block = {
   number: Hex
@@ -76,15 +81,20 @@ export function holdings(address: Address, tag: Hex) {
   )
 }
 
-/** The v2 account's current signer, `signer() returns (address verifier, bytes32 keyHash)`. */
+export const isAccountCode = (code: Hex) =>
+  code.toLowerCase() === RUNTIME_V3.toLowerCase()
+
+/** The v3 account's current key: the raw 40-byte key `signer()` returns, which must be a leanSPHINCS key. */
 export async function signerOf(address: Address, tag: Hex) {
-  const out = await call(address, SELECTOR.signer, tag)
-  if (!/^0x[0-9a-f]{128}$/i.test(out))
+  let current
+  try {
+    current = decodeSigner(await call(address, SIGNER_CALLDATA, tag))
+  } catch {
     throw Error("Could not read the account's signing key.")
-  const verifier = getAddress(slice(out, 12, 32))
-  if (verifier.toLowerCase() !== LEANSPHINCS_VERIFIER)
+  }
+  if (current.verifier !== LEANSPHINCS_VERIFIER)
     throw Error("This account no longer uses a leanSPHINCS key.")
-  return slice(out, 32, 64).toLowerCase() as Hex
+  return current.key
 }
 
 export async function isApproved(
@@ -92,17 +102,11 @@ export async function isApproved(
   digest: Hex,
   tag: Hex | "latest" = "latest"
 ) {
-  const data = encodeFunctionData({
-    abi: parseAbi([
-      "function isValidSignature(bytes32,bytes) view returns (bytes4)",
-    ]),
-    functionName: "isValidSignature",
-    args: [digest, "0x"],
-  })
-  return (await call(address, data, tag)).slice(0, 10) === ERC1271_MAGIC
+  const out = await call(address, isValidSignatureCalldata(digest), tag)
+  return out.slice(0, 10) === ERC1271_MAGIC
 }
 
-/** One v2 account at one block. A deployed account must run the v2 runtime. */
+/** One v3 account at one block. Onboarding deploys it; a deployed account must run exactly the v3 runtime. */
 export async function accountState(address: Address, tip: Block) {
   const tag = tip.number
   const [code, funds, nonce, assets] = await Promise.all([
@@ -111,43 +115,20 @@ export async function accountState(address: Address, tip: Block) {
     read<Hex>("eth_getTransactionCount", address, tag),
     holdings(address, tag),
   ])
-  const active = code === RUNTIME_V2
+  const active = isAccountCode(code)
   if (code !== "0x" && !active)
     throw Error("Unexpected code at this account. Signing disabled.")
   return {
     active,
     nonce: BigInt(nonce),
     funds: BigInt(funds),
-    keyHash: active ? await signerOf(address, tag) : null,
+    signer: active ? await signerOf(address, tag) : null,
     holdings: assets,
     base: BigInt(tip.baseFeePerGas),
     block: Number(tag),
   }
 }
 export type AccountState = Awaited<ReturnType<typeof accountState>>
-
-/** A v1 account (the first Hegotá release): ETH only, its key inlined in the code. */
-export async function legacyState(address: Address, runtime: Hex, tip: Block) {
-  const tag = tip.number
-  const [code, funds, nonce] = await Promise.all([
-    read<Hex>("eth_getCode", address, tag),
-    read<Hex>("eth_getBalance", address, tag),
-    read<Hex>("eth_getTransactionCount", address, tag),
-  ])
-  const active = code !== "0x"
-  if (
-    (active && code.toLowerCase() !== runtime.toLowerCase()) ||
-    active !== BigInt(nonce) > 0n
-  )
-    throw Error("Unexpected code or nonce at your earlier account.")
-  return {
-    active,
-    nonce: BigInt(nonce),
-    funds: BigInt(funds),
-    base: BigInt(tip.baseFeePerGas),
-    block: Number(tag),
-  }
-}
 
 /** viem reads (swap quotes) through the same relay as everything else. */
 export const client = createPublicClient({
@@ -226,15 +207,114 @@ export async function recentTransfers(address: Address, head: number) {
     .slice(0, 50)
 }
 
+/**
+ * How often an account has rotated its key, at least: its `SignerRotated` events, newest first, until `most` are found, the
+ * chain ends, `ms` pass, or it has looked back about eleven days. Every read is a call to the relay. A read that fails ends
+ * it too, since this only says where to look first.
+ */
+const MAX_BATCHES = 10
+export async function rotations(address: Address, head: number, most: number, ms = 15_000) {
+  const end = Date.now() + ms
+  let found = 0
+  const batch = 8 * LOG_WINDOW
+  const oldest = Math.max(0, head - MAX_BATCHES * batch + 1)
+  for (let to = head; to >= oldest && found < most && Date.now() < end; to -= batch) {
+    const windows = Array.from({ length: 8 }, (_, i) => to - i * LOG_WINDOW).filter((n) => n >= 0)
+    const logs = await Promise.all(
+      windows.map((n) =>
+        read<Log[]>("eth_getLogs", {
+          address,
+          topics: [EVENT_V3.SignerRotated],
+          fromBlock: toHex(Math.max(0, n - LOG_WINDOW + 1)),
+          toBlock: toHex(n),
+        })
+      )
+    ).catch(() => null)
+    if (!logs) break
+    found += logs.flat().filter((l) => !l.removed).length
+  }
+  return found
+}
+
+/** execution-apis #907. Clients that predate it report only `status`. */
+export type FrameOutcome = "succeeded" | "rolledBack" | "failed" | "skipped"
 export type Receipt = {
   transactionHash: Hex
   blockHash: Hex
   blockNumber: Hex
   status: Hex
   payer?: Address
-  frameReceipts?: { status: Hex }[]
+  frameReceipts?: { status: Hex; outcome?: FrameOutcome }[]
   gasUsed: Hex
   effectiveGasPrice?: Hex
 }
+/** A frame took effect: its `outcome` when the node reports one, else its status. */
+export const frameSucceeded = (f: { status: Hex; outcome?: FrameOutcome }) =>
+  f.outcome ? f.outcome === "succeeded" : Number(f.status) === 1
 export const receipt = (hash: Hex) =>
   read<Receipt | null>("eth_getTransactionReceipt", hash)
+
+/** Contracts whose balances are read, at most; the rest are named without one. */
+const MAX_OTHERS = 12
+/**
+ * Tokens Qrypt does not list that sent a Transfer to `address` in the last 10,000 blocks and still leave a balance. They
+ * are what a replaced recovery phrase leaves behind. One whose balance could not be read is named with a null balance. A
+ * contract that answers, but not like an ERC-20, is skipped.
+ */
+export async function otherHoldings(address: Address, head: number) {
+  const event = keccak256(toHex("Transfer(address,address,uint256)"))
+  const owner = pad(address).toLowerCase()
+  const windows: { fromBlock: Hex; toBlock: Hex }[] = []
+  for (let to = head; to >= 0 && to > head - LOG_DEPTH; to -= LOG_WINDOW)
+    windows.push({
+      fromBlock: toHex(Math.max(0, to - LOG_WINDOW + 1)),
+      toBlock: toHex(to),
+    })
+  const logs = (
+    await Promise.all(
+      windows.map((range) =>
+        read<Log[]>("eth_getLogs", { topics: [event, null, owner], ...range })
+      )
+    )
+  ).flat()
+  const known = [ETH_LOGGER, ...tokens.map((t) => t.address)]
+  const seen = new Map<string, Address>()
+  for (const log of logs)
+    if (
+      !log.removed &&
+      log.topics.length === 3 &&
+      !known.some((k) => isAddressEqual(k, log.address))
+    )
+      seen.set(log.address.toLowerCase(), getAddress(log.address))
+  const found: Left[] = []
+  const contracts = [...seen.values()]
+  const unread = (contract: Address): Left => ({ address: contract, symbol: "token", decimals: 0, balance: null })
+  for (const contract of contracts.slice(0, MAX_OTHERS)) {
+    const answer = await call(
+      contract,
+      encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
+    ).catch((e) => (e instanceof RpcRejection || /revert/i.test(e.message) ? "0x" : null))
+    if (answer === null) {
+      found.push(unread(contract))
+      continue
+    }
+    if (!/^0x[0-9a-f]{64}$/i.test(answer) || BigInt(answer) === 0n) continue
+    const balance = BigInt(answer)
+    const text = async (name: "symbol" | "decimals") =>
+      call(contract, encodeFunctionData({ abi: erc20Abi, functionName: name }))
+    const symbol = await text("symbol")
+      .then((r) => decodeAbiParameters([{ type: "string" }], r)[0])
+      .catch(() => "")
+    const decimals = await text("decimals")
+      .then((r) => Number(BigInt(r)))
+      .catch(() => 18)
+    found.push({
+      address: contract,
+      symbol: symbol.slice(0, 12) || "token",
+      decimals: Number.isSafeInteger(decimals) && decimals <= 36 ? decimals : 18,
+      balance,
+    })
+  }
+  found.push(...contracts.slice(MAX_OTHERS).map(unread))
+  return found
+}

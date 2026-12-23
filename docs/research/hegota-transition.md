@@ -2,6 +2,8 @@
 
 [Research index](README.md) · 15 December 2026 IST · Experimental test ETH only
 
+**Upstream changes ahead (updated 19 December 2026).** EIP-8141 master already makes account v2 invalid, and Hegotá devnet-1 (cut 21 December, launch 21 to 23 December) regenerates every key and the genesis. Qrypt is moving every surface to devnet-1 with a hard switch, a 24-word recovery phrase and a custom account v3. See the [19 December update](pq-roadmap-dec-2026.md#19-december-update) and the decision records in [docs/adr](../adr/).
+
 ## Network identity and evidence
 
 The [operator configuration](https://github.com/ethpandaops/hegota-devnets/tree/7a37676bf9506939c377f4cfefbcde9575bde2dd/network-configs/devnet-0/metadata) and [service list](https://github.com/ethpandaops/hegota-devnets/blob/7a37676bf9506939c377f4cfefbcde9575bde2dd/kubernetes/devnet-0/homepage/values.yaml) identify the new network. [ACDT 107](https://forkcast.org/artifacts/acdt/2026-12-14_107/notes.json) records the launch. The [Daisugi retirement commit](https://github.com/ethpandaops/daisugi-devnets/commit/4501c56a6218f8cdd2cdb74c7e8ab99224e66008) removed its inventory and archived its services.
@@ -29,11 +31,11 @@ The first Hegotá release covered only self-paid test ETH. The [full port](#full
 
 ## Reproduction
 
-- `pnpm test:hegota` runs signer and encoding vectors. `pnpm test:hegota:client` runs the pinned [reference client](../../spikes/hegota-client/README.md). A reference block does not establish public admission.
+- `pnpm test:hegota` runs signer and encoding vectors. At commit `28c689a`, `pnpm test:hegota:client` runs the [reference client](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-client/README.md) that devnet-0 used. Later commits run devnet-1's, with `pnpm test:hegota:client:devnet1`. A reference block does not establish public admission.
 - `pnpm test:hegota:wallet` builds both browser surfaces and exercises local test keys with intercepted RPC responses. `pnpm test:inspect` also makes read-only public requests.
 - `pnpm exec tsx scripts/hegota-canary.ts` prepares disposable local test keys and reports the address and funding requirement. Its private files under the ignored `.qpay/hegota-0-canary-v1` directory are unencrypted and for test use only. Only the explicit `--first-payment` flag attempts one self-paid activation and transfer of 0.000001 test ETH to a second disposable address. `--repeat` sends one more transfer from the deployed account. Running without a flag checks both receipts. Never fund a fixture key.
-- `pnpm test:hegota:client` also runs the 19 account v2 cases. `pnpm check:api` runs the sponsor, onboarding, relay, recovery and push handlers in-process against the live devnet. The browser suites in the [runbook](../runbook.md#run-the-checks) drive the real UI against it.
-- `pnpm exec tsx spikes/hegota-live/p6-v2-shapes.ts` sends every account v2 shape from a fresh key. It spends test ETH from the devnet keys under `.qpay/`.
+- That suite also runs the 19 account v2 cases. `pnpm check:api` runs the sponsor, onboarding, relay, recovery and push handlers in-process against the live devnet. The browser suites in the [runbook](../runbook.md#run-the-checks) drive the real UI against it.
+- [`p6-v2-shapes.ts`](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p6-v2-shapes.ts) sent every account v2 shape from a fresh key on devnet-0. On devnet-1, `pnpm exec tsx spikes/hegota-live/p8-v3-shapes.ts` sends every account v3 shape. It spends test ETH from the devnet keys under `.qpay/`.
 - `pnpm test:daisugi:archive` checks the [historical evidence](daisugi-archive/README.md) without a node. The archive preserves selected public observations. Its state reads lack Merkle proofs.
 
 ## Full port
@@ -53,7 +55,7 @@ Desktop and mobile use the same driver. The extension and dapp connection use th
 
 ### Account v2
 
-The first release used a 79-byte v1 runtime with the key inlined, so it could not rotate or sign for dapps. [Account v2](../../packages/protocol/src/hegota-account/README.md#account-v2) is a 280-byte hand-assembled runtime. Slot 0 holds the verifier and slot 1 the key hash. Approved hashes live in a mapping at slot 2. VERIFY checks HASCLAIM for the stored signer over the signing hash, then APPROVEs the frame's allowed scope. `rotate` can only be called by the account, and it needs a proof by the new key in the same transaction. `approveHash` records a hash that `isValidSignature` then accepts. `signer()` returns the verifier and key hash. The address is CREATE2 through the Arachnid deployer with salt 0 over the initial signer, so it survives rotation. The reference client accepts all [19 offline cases](../../spikes/hegota-client/evidence/account-v2-report.json), including the negative controls for a stranger, an old key, a missing new-key proof, replay and the wrong chain.
+The first release used a 79-byte v1 runtime with the key inlined, so it could not rotate or sign for dapps. [Account v2](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/packages/protocol/src/hegota-account/README.md#account-v2) is a 280-byte hand-assembled runtime. Slot 0 holds the verifier and slot 1 the key hash. Approved hashes live in a mapping at slot 2. VERIFY checks HASCLAIM for the stored signer over the signing hash, then APPROVEs the frame's allowed scope. `rotate` can only be called by the account, and it needs a proof by the new key in the same transaction. `approveHash` records a hash that `isValidSignature` then accepts. `signer()` returns the verifier and key hash. The address is CREATE2 through the Arachnid deployer with salt 0 over the initial signer, so it survives rotation. The reference client accepts all [19 offline cases](../../spikes/hegota-client/evidence/account-v2-report.json), including the negative controls for a stranger, an old key, a missing new-key proof, replay and the wrong chain.
 
 ### Sponsorship and onboarding
 
@@ -78,7 +80,7 @@ Recovery and push requests are signed by the account's key over an EIP-191 messa
 
 ### Limits found on the live mempool
 
-The mempool caps the PROOF and VERIFY execution budgets at 100,000 gas. A prefix of 99,300 was admitted in block 3215 and 101,300 was refused ([`p5-prefix-cap.ts`](../../spikes/hegota-live/p5-prefix-cap.ts)). A Falcon-512 proof checked by a contract verifier costs about 295,000 gas, so it cannot fit. The mempool refused it ([`p4-falcon-proof.ts`](../../spikes/hegota-live/p4-falcon-proof.ts)). The Falcon profile therefore stays a Daisugi archive. Hegotá does emit EIP-7708 logs for ETH transfers, from `0xff…fe`, so activity and push notifications cover ETH too.
+The mempool caps the PROOF and VERIFY execution budgets at 100,000 gas. A prefix of 99,300 was admitted in block 3215 and 101,300 was refused ([`p5-prefix-cap.ts`](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p5-prefix-cap.ts)). A Falcon-512 proof checked by a contract verifier costs about 295,000 gas, so it cannot fit. The mempool refused it ([`p4-falcon-proof.ts`](https://github.com/Qrypt-Foundation/Qrypt/blob/28c689a93ff2d602e0d2e16fe11f279a710749d3/spikes/hegota-live/p4-falcon-proof.ts)). The Falcon profile therefore stays a Daisugi archive. Hegotá does emit EIP-7708 logs for ETH transfers, from `0xff…fe`, so activity and push notifications cover ETH too.
 
 ### Open risks
 

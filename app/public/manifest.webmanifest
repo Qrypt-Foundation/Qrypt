@@ -2,7 +2,7 @@
   "id": "/app",
   "name": "Qrypt",
   "short_name": "Qrypt",
-  "description": "Experimental leanSPHINCS wallet for Hegotá devnet-0 test ETH.",
+  "description": "Experimental leanSPHINCS wallet for Hegotá devnet test ETH.",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",

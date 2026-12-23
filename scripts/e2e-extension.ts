@@ -1,4 +1,4 @@
-// The Chrome extension as a Hegotá wallet, live on devnet-0, in a fresh Chromium profile: create and onboard through the
+// The Chrome extension as a Hegotá wallet, live on the Hegotá network in networks.json, in a fresh Chromium profile: create and onboard through the
 // local /api/onboard, a sponsored payment from the toolbar popup, a dapp connecting over EIP-6963, a personal_sign and an
 // eth_signTypedData_v4 whose signatures the account accepts through ERC-1271, a dapp eth_sendTransaction, and a request
 // that arrives while the wallet is locked.
@@ -10,12 +10,12 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright";
-import { encodeFunctionData, getAddress, hashMessage, hashTypedData, hexToString, parseAbi, stringToHex, type Address, type Hex } from "viem";
+import { encodeFunctionData, getAddress, hashMessage, hashTypedData, parseAbi, stringToHex, type Address, type Hex } from "viem";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
+import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
 import {
   SHOTS,
-  SPONSOR,
   USDC,
   balanceOf,
   button,
@@ -31,6 +31,7 @@ import {
   unlock,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const DAPP = process.env.QRYPT_DAPP ?? "http://localhost:5181";
@@ -88,7 +89,6 @@ try {
   await popup.locator("#send-amount").fill("1");
   await click(popup, "Review payment");
   await popup.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
-  const sponsorBefore = await balanceOf(USDC, SPONSOR);
   await click(popup, "Sign and send");
   const sent = await until("the popup payment to settle", async () => {
     const [latest] = await journal(tab, address);
@@ -96,9 +96,9 @@ try {
   }, 300_000);
   assert.equal(sent.status, "included", JSON.stringify(sent));
   const payment = await waitReceipt(sent.hash);
-  assert.equal(payment.payer?.toLowerCase(), SPONSOR.toLowerCase(), "the sponsor paid the gas");
-  assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "the sponsor was repaid in test USDC");
-  step("popup sent 1 test USDC, gas sponsored and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
+  assert.equal(payment.payer?.toLowerCase(), address.toLowerCase(), "the account paid its own gas with the station's test ETH");
+  assert((await repaidIn(payment)) > 0n, "the sponsor was repaid in test USDC");
+  step("popup sent 1 test USDC, topped up by the gas station and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
   await popup.close();
 
   // 3. A dapp finds the extension through EIP-6963 and connects; the approval opens in the extension's own window.
@@ -108,8 +108,8 @@ try {
   await qrypt.waitFor({ timeout: 15_000 });
   await approveIn(context, "Connect", () => qrypt.getByRole("button", { name: "Connect" }).click(), { shotName: "x4-approve-connect" });
   await dapp.getByText("Connected through Qrypt").waitFor({ timeout: 30_000 });
-  assert.equal(await dapp.evaluate(() => (window as unknown as { qrypt: { request(a: { method: string }): Promise<string> } }).qrypt.request({ method: "eth_chainId" })), "0x2a0f1895");
-  step("dapp found Qrypt through EIP-6963, connected, and eth_chainId is 0x2a0f1895", { shot: await shot(dapp, "x5-dapp-connected") });
+  assert.equal(await dapp.evaluate(() => (window as unknown as { qrypt: { request(a: { method: string }): Promise<string> } }).qrypt.request({ method: "eth_chainId" })), chainIdHex);
+  step("dapp found Qrypt through EIP-6963, connected, and eth_chainId is " + chainIdHex, { shot: await shot(dapp, "x5-dapp-connected") });
 
   // 4. personal_sign through the dapp's own button: the dapp checks it with ERC-1271 over the extension's RPC.
   const signApproval = await approveIn(context, "Sign message", () => dapp.getByRole("button", { name: "Sign a message" }).click(), {
@@ -138,7 +138,7 @@ try {
   step("personal_sign signature accepted by isValidSignature at the node", { message, signature: personal!.slice(0, 18) + "…" });
 
   const typed = {
-    domain: { name: "Qrypt e2e", version: "1", chainId: 705632405 },
+    domain: { name: "Qrypt e2e", version: "1", chainId: Number(network.chainId) },
     types: { Mail: [{ name: "to", type: "address" }, { name: "contents", type: "string" }] },
     primaryType: "Mail",
     message: { to: TIP_JAR, contents: "hello " + Date.now() },
@@ -156,7 +156,7 @@ try {
   assert(await accepts(address, hashTypedData(typed), typedSig!), "eth_signTypedData_v4 signature rejected by the account");
   step("eth_signTypedData_v4 signature accepted by isValidSignature at the node", { signature: typedSig!.slice(0, 18) + "…" });
 
-  // 6. eth_sendTransaction: the dapp's "Tip" button sends 0.01 test USDC; the account has no ETH, so the sponsor pays the gas.
+  // 6. eth_sendTransaction: the dapp's "Tip" button sends 0.01 test USDC; the station covers what the account's test ETH does not.
   const tipBefore = await balanceOf(USDC, TIP_JAR);
   await approveIn(context, "Sign and send", () => dapp.getByRole("button", { name: "Tip 0.01 test USDC" }).click(), {
     text: /Network fee [0-9.]+ test USDC/,
@@ -166,9 +166,9 @@ try {
   await included.waitFor({ timeout: 300_000 });
   const tip = (await journal(tab, address))[0];
   const tipReceipt = await waitReceipt(tip.hash);
-  assert.equal(tipReceipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assert.equal(tipReceipt.payer?.toLowerCase(), address.toLowerCase());
   assert.equal((await balanceOf(USDC, TIP_JAR)) - tipBefore, 10_000n, "the tip arrived");
-  step("dapp eth_sendTransaction: tip of 0.01 test USDC, gas sponsored", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
+  step("dapp eth_sendTransaction: tip of 0.01 test USDC, fee repaid in test USDC", { ...summary(tipReceipt), shown: await included.textContent(), shot: await shot(dapp, "x10-dapp-tipped") });
 
   // 7. Locked: closing the browser session locks the wallet, so a dapp request asks for the password before it shows.
   await worker.evaluate(() => chrome.storage.session.clear());

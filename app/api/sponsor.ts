@@ -1,104 +1,56 @@
-import { erc20Abi, isHex, size, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
-import { decodeHegota, type HegotaTx } from "../../packages/protocol/src/hegota.js"
-import { checkSponsored } from "../../packages/protocol/src/hegota-account/sponsor.js"
-import { authorizeSponsoredProofs, needsSigner } from "../../packages/protocol/src/hegota-account/server.js"
-import { sponsorDigest, SELECTOR } from "../../packages/protocol/src/hegota-account/v2.js"
+import { checkSponsoredV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
 import { json } from "./_account-auth.js"
-import { chain, client } from "./_chain.js"
-import { MAX_TX_BYTES, relayableTransaction } from "./hegota.js"
+import { bookCosignature, cosignatureAdds, overLimit, releasePassed } from "./_budget.js"
+import { clientIp } from "./_limits.js"
+import { answer, chainState, checkPrice, checked, limitRefusal, outOfEth, policyOf, Refusal, sponsorKey, sponsorMode, terms, transactionIn } from "./_sponsor.js"
+import { serially } from "./_store.js"
 
-/** The most one sponsored transaction may escrow, and the highest tip it may pay: the sponsor's own ETH is on the line. */
-const MAX_FEE_WEI = 10n ** 16n
-const MAX_TIP_WEI = 10n ** 9n
+export const config = { maxDuration: 30 }
 
-const terms = { sponsor: chain.sponsor, usdc: chain.usdc, usdcPerEth: chain.usdcPerEth }
-
-/** GET -> { sponsor, usdc, usdcPerEth }: what the wallet needs to build a sponsored transaction with `buildSponsored`. */
+/**
+ * GET -> { mode, sponsor, usdc, usdcPerEth, maxFeeWei, topUpFeeWei }: how the sponsor pays now (`station`, `pay` or `off`)
+ * and the terms `buildV3` prices with, wei and rates as decimal strings.
+ */
 export async function GET(): Promise<Response> {
-  return json({ sponsor: chain.sponsor, usdc: chain.usdc, usdcPerEth: chain.usdcPerEth.toString() })
-}
-
-class Refusal extends Error {
-  status: number
-  constructor(message: string, status = 422) {
-    super(message)
-    this.status = status
-  }
+  const t = terms()
+  return json({ mode: sponsorMode(), sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: t.usdcPerEth.toString(), maxFeeWei: t.maxFeeWei.toString(), topUpFeeWei: t.topUpFeeWei.toString() })
 }
 
 /**
- * POST { tx: 0x06… } -> { signature }.
- * `tx` is `encodeHegota` of a transaction built with `buildSponsored`, already carrying the account's leanSPHINCS signature and
- * the sponsor's proof still zero. The sponsor pays the gas in ETH and is repaid in USDC by the transaction's first call.
- * It co-signs (65 bytes `r ‖ s ‖ v` over `sponsorDigest(tx)`) only if
- *   - `checkSponsored` accepts the frame layout, the fee caps and the repay amount,
- *   - the account's leanSPHINCS proof verifies and its key controls the sender (as the chain says today),
- *   - the nonce is the sender's current one and the account holds the repay in USDC,
- *   - the sponsor holds the maximum fee in ETH.
- * The wallet fills the signature in with `fillSponsorProof` and sends the transaction itself.
+ * POST { tx: 0x06… } -> { signature }, only when SPONSOR_MODE is `pay`; otherwise 503 `{ error, code: "sponsor-off" }`.
+ * `tx` is `encodeHegota` of a `buildV3` transaction with the `sponsor` payment, already carrying the account's leanSPHINCS
+ * signature (and a rotation's new key's), the sponsor's proof still zero. The sponsor co-signs (65 bytes `r ‖ s ‖ v`,
+ * secp256k1 over the raw 32-byte `sigHash(tx)`, no prefix) if `checkSponsoredV3` accepts it, its maximum fee is what it can
+ * cost, the nonce is current, the account holds the repay, the sponsor holds the ETH and the day's limits allow it.
+ * Nothing expires a co-signature, so it counts until the account's nonce has passed it.
+ *
+ * The balance check is a courtesy: USDC can still leave the account by an old allowance before the transaction lands, and a
+ * reverted repay does not stop the calls after it. That costs the sponsor at most this maximum fee, within the account's
+ * share of the day. Only a sponsor contract that collects in its own VERIFY frame could enforce the repay.
  */
-export async function POST(request: Request): Promise<Response> {
-  const key = process.env.SPONSOR_KEY as Hex | undefined
-  if (!key) return json({ error: "the gas sponsor is not configured (SPONSOR_KEY)" }, 500)
-  const sponsor = privateKeyToAccount(key)
-  if (sponsor.address.toLowerCase() !== chain.sponsor.toLowerCase()) return json({ error: "the sponsor key does not match the deployment" }, 500)
-
-  let raw: unknown
-  try {
-    raw = ((await request.json()) as { tx?: unknown }).tx
-  } catch {
-    return json({ error: "expected a JSON body" }, 400)
-  }
-  if (!isHex(raw) || size(raw) > MAX_TX_BYTES) return json({ error: `tx must be a hex-encoded frame transaction of at most ${MAX_TX_BYTES} bytes` }, 400)
-  let tx: HegotaTx
-  try {
-    tx = decodeHegota(raw)
-  } catch (err) {
-    return json({ error: (err as Error).message }, 400)
-  }
-
-  try {
-    const { repay } = checkSponsored(tx, { ...terms, chainId: chain.chainId, maxFeeWei: MAX_FEE_WEI, maxTipWei: MAX_TIP_WEI })
-    // The relay has the final say on what it forwards: do not co-sign what the wallet could not send.
-    if (!relayableTransaction(raw)) throw new Refusal("this transaction is not one the relay forwards")
-    const account = tx.sender
-    let state
-    try {
-      const [code, nonce, usdc, eth] = await Promise.all([
-        client.getCode({ address: account }),
-        client.getTransactionCount({ address: account, blockTag: "latest" }),
-        client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] }),
-        client.getBalance({ address: chain.sponsor }),
-      ])
-      state = { code: (code ?? "0x") as Hex, nonce: BigInt(nonce), usdc, eth }
-    } catch {
-      throw new Refusal("could not read the chain", 502)
+export function POST(request: Request): Promise<Response> {
+  return answer(async () => {
+    const key = sponsorKey(request, "pay")
+    const { tx } = await transactionIn(request)
+    const state = await chainState(tx.sender)
+    if (tx.nonce !== state.nonce) throw new Refusal(`stale nonce: the account is at ${state.nonce}, the transaction uses ${tx.nonce}`, 409, "stale")
+    const { repay, digest, account } = checked(() => checkSponsoredV3(tx, policyOf(state)))
+    checkPrice(tx, state.sponsor.baseFee)
+    if (state.usdcBalance < repay) throw new Refusal(`the account holds ${state.usdcBalance} USDC base units, below the repay of ${repay}`, 409, "stale")
+    if (state.sponsor.balance < tx.maxFee) throw outOfEth()
+    const o = { account, nonce: tx.nonce, maxFee: tx.maxFee, ip: clientIp(request) }
+    const refusal = async () => {
+      const adds = cosignatureAdds(o.account, o.nonce, o.maxFee)
+      return adds === "stale" ? adds : adds ? overLimit(o.account, o.ip, adds) : null
     }
-    if (tx.nonce !== state.nonce) throw new Refusal(`stale nonce: the account is at ${state.nonce}, the transaction uses ${tx.nonce}`, 409)
-    let signerWord: Hex | null = null
-    if (needsSigner(state.code)) {
-      try {
-        signerWord = (await client.call({ to: account, data: SELECTOR.signer })).data ?? null
-      } catch {
-        throw new Refusal("could not read the account's signer", 502)
-      }
+    let over = await refusal()
+    if (over === "sponsor-cap") {
+      await releasePassed()
+      over = await refusal()
     }
-    const proof = authorizeSponsoredProofs(tx, { code: state.code, signerWord })
-    if (!proof.ok) throw new Refusal(proof.reason)
-    if (proof.kind === "v2-undeployed" || proof.kind === "v1-undeployed") {
-      if (!tx.frames.some((f) => f.mode === 0)) throw new Refusal("the account is not deployed and the transaction does not deploy it")
-    } else if (tx.frames.some((f) => f.mode === 0)) {
-      throw new Refusal("the account is already deployed")
-    }
-    if (state.usdc < repay) throw new Refusal(`the account holds ${state.usdc} USDC base units, below the repay of ${repay}`)
-    if (state.eth < tx.maxFee) throw new Refusal("the sponsor is out of ETH for this transaction", 503)
-  } catch (err) {
-    if (err instanceof Refusal) return json({ error: err.message }, err.status)
-    return json({ error: (err as Error).message }, 422)
-  }
-
-  const signature = await sponsor.sign({ hash: sponsorDigest(tx) })
-  return json({ signature })
+    over ??= await serially("sponsor", () => bookCosignature(o))
+    if (over) throw limitRefusal(over)
+    return { signature: await privateKeyToAccount(key).sign({ hash: digest }) }
+  })
 }
-

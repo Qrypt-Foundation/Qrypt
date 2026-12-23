@@ -1,16 +1,15 @@
-// Live Hegotá devnet-0 helpers for scripts: reads, the canary lean account and devnet EOAs under .qpay/.
+// Live Hegotá helpers for scripts, on the network named in packages/protocol/src/networks.json: reads and the devnet
+// EOAs under .qpay/.
 // Every key here is a disposable devnet key. Nothing prints a key.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createWalletClient, defineChain, http, toHex, type Address, type Hex } from "viem";
+import { createWalletClient, defineChain, http, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { rpc } from "@qpay/frametx";
 import { hegota as net } from "../../packages/protocol/src/hegota-network.ts";
-import { checkNetwork, hegotaFixture } from "../../packages/protocol/src/profiles.ts";
-import { identity, maxGas } from "../../packages/protocol/src/hegota-account/index.ts";
-import { encodeHegota, hegotaHashes, type HegotaTx, type ProofFrame } from "../../packages/protocol/src/hegota.ts";
-import { LeanSphincs, placeholderFrame, signHegota } from "../../packages/lean/hegota/protocol.ts";
+import { networkLabel } from "../../packages/protocol/src/networks.ts";
+import { checkNetwork } from "../../packages/protocol/src/profiles.ts";
 
 export { net };
 export const read = <T = Hex>(method: string, ...params: unknown[]) => rpc<T>(net.rpc, method, params);
@@ -24,7 +23,7 @@ export async function checkLive() {
   return tip;
 }
 
-export type FrameReceipt = { status: Hex; gasUsed: Hex; logs: unknown[] };
+export type FrameReceipt = { status: Hex; outcome?: string; gasUsed: Hex; logs: unknown[] };
 export type Receipt = {
   transactionHash: Hex;
   blockNumber: Hex;
@@ -47,13 +46,21 @@ export async function waitReceipt(hash: Hex, timeoutMs = 180_000): Promise<Recei
   throw Error("No receipt within " + timeoutMs / 1000 + " s for " + hash);
 }
 
-const QPAY = ".qpay";
+/** Where the devnet keys live. QRYPT_QPAY points a worktree at the main checkout's keys. */
+const QPAY = process.env.QRYPT_QPAY ?? ".qpay";
 
-/** A devnet secp256k1 key under .qpay/hegota-<name>.key, created on first use. */
+const keyPaths = new Map<string, string>();
+/** Reads the EOA `name` from `path` instead of .qpay/hegota-<name>.key (a fresh network wants a fresh deployer key). */
+export const useKeyFile = (name: string, path: string) => void keyPaths.set(name, path);
+
+/** A devnet secp256k1 key under .qpay/hegota-<name>.key (or the path given to `useKeyFile`), created on first use. */
 export function eoa(name: string) {
   mkdirSync(QPAY, { recursive: true, mode: 0o700 });
-  const path = join(QPAY, `hegota-${name}.key`);
-  if (!existsSync(path)) writeFileSync(path, generatePrivateKey(), { flag: "wx", mode: 0o600 });
+  const path = keyPaths.get(name) ?? join(QPAY, `hegota-${name}.key`);
+  if (!existsSync(path)) {
+    writeFileSync(path, generatePrivateKey(), { flag: "wx", mode: 0o600 });
+    console.log(`created a new ${name} key: ${path}`);
+  }
   assert.equal(statSync(path).mode & 0o077, 0, path + " is readable by others");
   const key = readFileSync(path, "utf8").trim() as Hex;
   return { key, account: privateKeyToAccount(key) };
@@ -61,43 +68,9 @@ export function eoa(name: string) {
 
 export const chain = defineChain({
   id: Number(net.chainId),
-  name: "Hegotá devnet-0",
+  name: networkLabel,
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: [net.rpc] } },
 });
 
 export const walletOf = (key: Hex) => createWalletClient({ account: privateKeyToAccount(key), chain, transport: http(net.rpc) });
-
-/** The canary lean account (old 79-byte template): approves both scopes in its VERIFY frame, so any SENDER frames run. */
-export function canary() {
-  const signer = new LeanSphincs(readFileSync(".qpay/hegota-0-canary-v1/sender"));
-  const pk = toHex(signer.publicKey);
-  return { signer, pk, ...identity(pk) };
-}
-
-/** Sign and send `frames` (SENDER/DEFAULT) from the canary, after its proof and VERIFY frames. Waits for the receipt. */
-export async function canarySend(frames: ProofFrame[], tipGwei = 1n): Promise<Receipt> {
-  const tip = await checkLive();
-  const c = canary();
-  const nonce = BigInt(await read("eth_getTransactionCount", c.address, "latest"));
-  assert((await read("eth_getCode", c.address, "latest")) !== "0x", "canary account is not deployed");
-  const tx: HegotaTx = {
-    revision: hegotaFixture.envelope,
-    chainId: net.chainId,
-    nonce,
-    sender: c.address.toLowerCase() as Address,
-    frames: [
-      placeholderFrame(c.signer),
-      { mode: 1, flags: 3, target: null, execution: 5000n, state: 0n, value: 0n, data: "0x" },
-      ...frames,
-    ],
-    maxFee: 0n,
-    priorityFee: tipGwei * 10n ** 9n,
-    blobs: [],
-  };
-  tx.maxFee = (BigInt(tip.baseFeePerGas) * 2n + tx.priorityFee) * maxGas(tx);
-  const signed = signHegota(tx, c.signer);
-  const { txHash } = hegotaHashes(signed);
-  assert.equal(await read("eth_sendRawTransaction", encodeHegota(signed)), txHash);
-  return waitReceipt(txHash);
-}

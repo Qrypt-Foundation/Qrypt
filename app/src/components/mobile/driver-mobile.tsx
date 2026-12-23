@@ -16,6 +16,7 @@ import {
   ShieldCheckIcon,
   type LucideIcon,
 } from "lucide-react"
+import { DeveloperPreview } from "@/components/brand/developer-preview"
 import { LogoMark } from "@/components/brand/logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -38,12 +39,12 @@ const TITLES: Record<Section, string> = {
   activity: "Activity",
   settings: "Settings",
   hood: "Under the hood",
-  backup: "Back up",
+  phrase: "Recovery phrase",
   rotate: "Rotate key",
 }
 
 /** Sections whose body is the parent's action form. */
-const ACTION_SECTIONS: readonly Section[] = ["send", "swap", "rotate", "backup"]
+const ACTION_SECTIONS: readonly Section[] = ["send", "swap", "rotate", "phrase"]
 
 const TABS: { section: Section; label: string; icon: LucideIcon }[] = [
   { section: "portfolio", label: "Home", icon: HouseIcon },
@@ -55,7 +56,7 @@ const TABS: { section: Section; label: string; icon: LucideIcon }[] = [
 
 /** Sections reached from settings (and the portfolio), not the tab bar. */
 const MORE: { section: Section; title: string; description: string; icon: LucideIcon }[] = [
-  { section: "backup", title: "Back up", description: "Save an encrypted recovery file", icon: ShieldCheckIcon },
+  { section: "phrase", title: "Recovery phrase", description: "Read, replace or save your 24 words", icon: ShieldCheckIcon },
   {
     section: "rotate",
     title: "Rotate key",
@@ -141,7 +142,7 @@ export function DriverMobile({
     body = (
       <div className="flex flex-col gap-6">
         <ItemGroup className="gap-2">
-          {MORE.filter((t) => !view.legacy || t.section !== "rotate").map(({ section: target, title, description, icon: Icon }) => (
+          {MORE.map(({ section: target, title, description, icon: Icon }) => (
             <Item key={target} variant="outline" render={<button type="button" onClick={() => navigate(target)} />}>
               <ItemMedia variant="icon">
                 <Icon />
@@ -208,14 +209,17 @@ export function DriverMobile({
                 />
               )}
             </h1>
-            <button
-              type="button"
-              className="w-fit truncate text-left font-mono text-xs text-muted-foreground hover:text-foreground"
-              aria-label="Receive to this account"
-              onClick={receive}
-            >
-              {short(view.account.address, 4)}
-            </button>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <button
+                type="button"
+                className="shrink-0 text-left font-mono text-xs text-muted-foreground hover:text-foreground"
+                aria-label="Receive to this account"
+                onClick={receive}
+              >
+                {short(view.account.address, 3)}
+              </button>
+              <DeveloperPreview className="h-[18px] shrink-0 px-1.5 text-[11px]" />
+            </div>
           </div>
           <Badge variant="outline" className="hidden min-[420px]:inline-flex">
             {driver.network.label}
@@ -240,8 +244,8 @@ export function DriverMobile({
           aria-label="Wallet"
           className="fixed inset-x-0 bottom-0 z-10 flex justify-center border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
         >
-          <div className={cn("grid w-full max-w-md", view.legacy ? "grid-cols-4" : "grid-cols-5")}>
-            {TABS.filter((t) => !view.legacy || t.section !== "swap").map(({ section: target, label, icon: Icon }) => {
+          <div className="grid w-full max-w-md grid-cols-5">
+            {TABS.map(({ section: target, label, icon: Icon }) => {
               const current = !scanning && section === target
               return (
                 <Button

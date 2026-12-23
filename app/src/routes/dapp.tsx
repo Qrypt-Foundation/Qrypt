@@ -42,6 +42,7 @@ import {
 import { CHAIN_ID_HEX } from "@/lib/connect/protocol"
 import { usdc } from "@/lib/hegota/assets"
 import { endpoint as NODE_RPC } from "@/lib/hegota/rpc"
+import { networkLabel } from "../../../packages/protocol/src/networks"
 
 /** The demo dapp's tip jar: nobody holds this address's key, so the test USDC is simply spent. */
 const TIP_JAR: Address = "0x000000000000000000000000000000000000dEaD"
@@ -133,7 +134,7 @@ export default function DappPage() {
     try {
       const [a] = (await call(w, "eth_requestAccounts")) as Address[]
       const id = await call(w, "eth_chainId")
-      if (id !== CHAIN_ID_HEX) throw Error("Select Hegotá devnet-0.")
+      if (id !== CHAIN_ID_HEX) throw Error(`Select ${networkLabel}.`)
       const funds = await call(w, "eth_getBalance", [a, "latest"])
       setBalance(BigInt(funds as string))
       setWallet(w)

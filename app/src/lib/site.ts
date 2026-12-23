@@ -1,3 +1,5 @@
+import { network } from "../../../packages/protocol/src/networks"
+
 export const BRAND = "Qrypt"
 
 /** daisugi.fyi answers CORS preflights; the ethpandaops endpoint the server uses does not. */
@@ -11,18 +13,18 @@ export const VAPID_PUBLIC_KEY: string =
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? ""
 
 export const links = {
-  repo: "https://github.com/yashj09/Qrypt",
+  repo: "https://github.com/Qrypt-Foundation/Qrypt",
   telegram: "https://t.me/qryptdotmoney",
-  faucet: "https://faucet.hegota-devnet-0.ethpandaops.io/",
-  contracts: "https://github.com/yashj09/Qrypt/tree/main/contracts",
-  frametx: "https://github.com/yashj09/Qrypt/tree/main/packages/frametx",
-  sponsor: "https://github.com/yashj09/Qrypt/blob/main/packages/frametx/src/sponsor.ts",
-  connect: "https://github.com/yashj09/Qrypt/tree/main/extension",
+  faucet: network.faucet,
+  contracts: "https://github.com/Qrypt-Foundation/Qrypt/tree/main/contracts",
+  frametx: "https://github.com/Qrypt-Foundation/Qrypt/tree/main/packages/frametx",
+  sponsor: "https://github.com/Qrypt-Foundation/Qrypt/blob/main/packages/frametx/src/sponsor.ts",
+  connect: "https://github.com/Qrypt-Foundation/Qrypt/tree/main/extension",
   daisugi: "https://daisugi.fyi",
 }
 
 export const EXPLORER = "https://explorer.daisugi.fyi"
-export const HEGOTA_EXPLORER = "https://dora.hegota-devnet-0.ethpandaops.io"
+export const HEGOTA_EXPLORER = network.explorer
 export const explorerTx = (hash: string) => `${EXPLORER}/tx/${hash}`
 
 /** The first wallet payment proven end to end on Daisugi; numbers below are from its receipt. */

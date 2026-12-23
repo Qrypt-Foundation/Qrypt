@@ -1,10 +1,27 @@
 import type { Address } from "viem"
 import { isIos, isStandalone } from "@/hooks/use-media-query"
 import { pushMessage, type PushRecord } from "@/lib/push-format"
+import { profile } from "@/lib/hegota/profile"
+import { keep } from "@/lib/storage"
 import { API_BASE, VAPID_PUBLIC_KEY } from "@/lib/site"
 import type { Auth } from "@/lib/wallet/driver"
 
-/** Payment notifications: the browser's push subscription, registered with /api/push under the account key's signature. */
+/**
+ * Payment notifications: the browser's push subscription, registered with /api/push under the account key's signature. The
+ * browser has one for the whole site, so every account with notifications on shares it. What each was registered with is
+ * kept here, so turning one off, which ends the subscription, does not turn off the rest: they register anew.
+ */
+const ON = profile + ".push"
+/** Account to the endpoint it is registered with. */
+function registered(): Record<string, string> {
+  try {
+    return (JSON.parse(localStorage.getItem(ON) ?? "{}") as Record<string, string>) ?? {}
+  } catch {
+    return {}
+  }
+}
+const register = (all: Record<string, string>) => keep(localStorage, ON, JSON.stringify(all))
+const lower = (a: Address) => a.toLowerCase()
 
 export type PushAvailability =
   | { kind: "ready"; subscribed: boolean }
@@ -17,7 +34,9 @@ const supported = () =>
   "PushManager" in window &&
   "Notification" in window
 
-export async function pushAvailability(): Promise<PushAvailability> {
+export async function pushAvailability(
+  account: Address
+): Promise<PushAvailability> {
   if (isIos() && !isStandalone()) return { kind: "needs-install" }
   if (!supported()) return { kind: "unsupported" }
   if (Notification.permission === "denied") return { kind: "blocked" }
@@ -25,7 +44,10 @@ export async function pushAvailability(): Promise<PushAvailability> {
   const subscription = await registration?.pushManager.getSubscription()
   return {
     kind: "ready",
-    subscribed: !!subscription && Notification.permission === "granted",
+    subscribed:
+      !!subscription &&
+      Notification.permission === "granted" &&
+      lower(account) in registered(),
   }
 }
 
@@ -42,6 +64,19 @@ export async function enablePush(
   const permission = await Notification.requestPermission()
   if (permission !== "granted")
     throw new Error("Notifications weren't allowed.")
+  await subscribe(account, authorize)
+  const registration = await navigator.serviceWorker.ready
+  await registration.showNotification("Payment notifications are on", {
+    body: "You'll hear from Qrypt when money arrives.",
+    icon: "/icons/icon-192.png",
+    tag: "qrypt-push-on",
+  })
+}
+
+async function subscribe(
+  account: Address,
+  authorize: (message: string) => Promise<Auth>
+) {
   const registration = await navigator.serviceWorker.ready
   const subscription =
     (await registration.pushManager.getSubscription()) ??
@@ -59,31 +94,43 @@ export async function enablePush(
     subscription: { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
   }
   const ts = Date.now()
-  const auth = await authorize(pushMessage(record, ts)).catch(async (e) => {
-    await subscription.unsubscribe()
-    throw e
-  })
+  const auth = await authorize(pushMessage(record, ts))
   const res = await fetch(`${API_BASE}/api/push`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ record, ts, auth }),
   })
-  if (!res.ok) {
-    await subscription.unsubscribe()
+  if (!res.ok)
     throw new Error(
       ((await res.json().catch(() => ({}))) as { error?: string }).error ??
         `couldn't register (${res.status})`
     )
-  }
-  await registration.showNotification("Payment notifications are on", {
-    body: "You'll hear from Qrypt when money arrives.",
-    icon: "/icons/icon-192.png",
-    tag: "qrypt-push-on",
-  })
+  register({ ...registered(), [lower(account)]: endpoint })
 }
 
-/** The push service then answers 410 to the watcher, which deletes our record. */
-export async function disablePush(): Promise<void> {
+/**
+ * Turns notifications off for `accounts`, if they are on. That ends the browser's subscription: the push service then
+ * answers 410 to the watcher, which deletes the records. The other accounts are left as they were, to `renewPush`.
+ */
+export async function silencePush(accounts: Address[]): Promise<void> {
+  const all = registered()
+  const off = accounts.map(lower).filter((a) => a in all)
+  if (!off.length) return
+  register(Object.fromEntries(Object.entries(all).filter(([a]) => !off.includes(a))))
+  if (!supported()) return
   const registration = await navigator.serviceWorker.getRegistration()
   await (await registration?.pushManager.getSubscription())?.unsubscribe()
+}
+
+/** Registers an account whose notifications are on with the subscription the browser has now. Costs a signature only then. */
+export async function renewPush(
+  account: Address,
+  authorize: (message: string) => Promise<Auth>
+): Promise<void> {
+  const endpoint = registered()[lower(account)]
+  if (!endpoint || !supported() || Notification.permission !== "granted") return
+  const registration = await navigator.serviceWorker.getRegistration()
+  if (!registration) return
+  const now = await registration.pushManager.getSubscription()
+  if (now?.endpoint !== endpoint) await subscribe(account, authorize)
 }

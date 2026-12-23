@@ -1,11 +1,11 @@
 /**
- * leanSPHINCS as ethereum/lean-sphincs specifies it at commit e03316dff00781c6e11a9ddaba15d3f6b63a87d5
- * (formal/Scheme/Spec.lean). This is the scheme that ethereum/execution-specs 58942c65b3 verifies through
- * py-lean-pq for the Hegotá LEANSPHINCS_VERIFIER (0x81a3). It is a different parameter set from the Daisugi
- * signer in ../leansphincs.ts: 18-byte hashes, layers 5, 5, 18, FORS 16 x 2^10, WOTS+C w = 16, v = 36, T = 340,
- * secrets from SHAKE256, a 36-byte public key and message, and a 5,646-byte signature.
+ * leanSPHINCS at its 160-bit parameter set, as ethereum/lean-sphincs specifies it at commit
+ * 27c690a43fef4df2077002ab50bbbd0fd5c79f49 (formal/Scheme/Spec.lean), the commit EIP-8141's
+ * LEANSPHINCS_VERIFIER (0x81a3) pins. It is a different parameter set from the Daisugi signer in
+ * ../leansphincs.ts: 20-byte hashes, layers 5, 5, 20, FORS 17 x 2^10, WOTS+C w = 16, v = 40, T = 375,
+ * secrets from SHAKE256, a 40-byte public key and message, and a 6,772-byte signature.
  *
- * Each function names the Spec.lean definition it transcribes. TEST SIGNER: no constant-time guarantees, no
+ * Each function names the Spec.lean definition it transcribes. No constant-time guarantees, no
  * signature counting, no key storage. Runs in Node and in browsers or Web Workers: SHAKE256 comes from ./shake.ts and
  * Keccak-256 from viem, with no Node built-ins.
  */
@@ -13,33 +13,39 @@ import { concatBytes, equalBytes, keccak } from "../bytes.js";
 import { shake256 } from "./shake.js";
 
 // Parameters
-export const N = 18;
-const LAYERS = [5, 5, 18] as const;
-const K = 16;
+export const N = 20;
+const LAYERS = [5, 5, 20] as const;
+const TOP = LAYERS[2];
+const K = 17;
 const A = 10;
-const V = 36;
+const V = 40;
 const W = 16;
-const T = 340;
-export const MSG_LEN = 36;
+const T = 375;
+export const MSG_LEN = 40;
 export const SEED_LEN = 32;
 export const PK_LEN = 2 * N;
 const WOTS_LEN = 4 + V * N;
 const FORS_LEN = K * (A + 1) * N;
 export const SIG_LEN = N + FORS_LEN + LAYERS.reduce((s, h) => s + WOTS_LEN + h * N, 0);
-if (SIG_LEN !== 5646) throw Error("SIG_LEN");
+if (SIG_LEN !== 6772) throw Error("SIG_LEN");
 const ATTEMPTS = 2 ** 32;
 
-/** Profile.b and Profile.limit: the signer keeps the first 2^b leaves of the top tree. */
+/**
+ * Profile.b and Profile.limit: the signer keeps the first 2^b leaves of the top tree, and a key serves at most
+ * `limit` signing requests, repeats and failed requests included. The profile is a keygen input: it changes the key.
+ */
 export const PROFILES = {
-  standard: { b: 10, limit: 340_000 },
-  automated: { b: 18, limit: 32_610_000 },
+  standard: { b: 10, limit: 130_687 },
+  automated: { b: 20, limit: 33_981_680 },
 } as const;
 export type Profile = keyof typeof PROFILES;
+export const STANDARD_SIGNING_LIMIT = PROFILES.standard.limit;
+export const AUTOMATED_SIGNING_LIMIT = PROFILES.automated.limit;
 
 const utf8 = (s: string) => new TextEncoder().encode(s);
 const TAG = utf8("leanSPHINCS");
-const CONTEXT = utf8("leanSPHINCS:n18:h5.5.18:k16a10w16v36T340");
-const FRAME = concatBytes(Uint8Array.of(0x00, 0x28), CONTEXT);
+const CONTEXT = utf8("leanSPHINCS:160-v1");
+const FRAME = concatBytes(Uint8Array.of(0x00, CONTEXT.length), CONTEXT);
 
 // Address types: 0 to 6 are FIPS 205's.
 const CHAIN = 0, WOTS_PK = 1, TREE = 2, FORS_TREE = 3, FORS_ROOTS = 4, WOTS_PRF = 5, FORS_PRF = 6;
@@ -178,12 +184,12 @@ class Hashes {
 
 const toBig = (x: Uint8Array) => x.reduce((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
 
-/** digest: FIPS 205's H_msg. The 28-bit hypertree index (bottom layer lowest) and the K FORS indices. */
+/** digest: FIPS 205's H_msg. The 30-bit hypertree index (bottom layer lowest) and the K FORS indices. */
 function digest(R: Uint8Array, P: Uint8Array, root: Uint8Array, m: Uint8Array) {
   const d = keccak(concatBytes(R, P, root, FRAME, m));
-  const index = (((d[20] << 16) | (d[21] << 8) | d[22]) % 2 ** 23) * 2 ** 5 + (d[23] % 2 ** 5);
-  const bits = toBig(d.subarray(0, 20));
-  const indices = Array.from({ length: K }, (_, c) => Number((bits >> BigInt(160 - A * (c + 1))) & BigInt(2 ** A - 1)));
+  const index = (new DataView(d.buffer, d.byteOffset).getUint32(22) % 2 ** 25) * 2 ** 5 + (d[26] % 2 ** 5);
+  const bits = toBig(d.subarray(0, 22));
+  const indices = Array.from({ length: K }, (_, c) => Number((bits >> BigInt(176 - A * (c + 1))) & BigInt(2 ** A - 1)));
   return { index, indices };
 }
 
@@ -220,11 +226,11 @@ export class LeanSphincs {
     checkLen("seed", seed, SEED_LEN);
     const b = PROFILES[profile].b;
     const S = seed.slice();
-    const o = shake256(concatBytes(TAG, new Uint8Array(6), Uint8Array.of(b), adrs(0, 0, KEYS), S), N + 32);
+    const o = shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(b), adrs(0, 0, KEYS), S), N + 32);
     const h = new Hashes(o.slice(0, N));
     const node = h.treeNode(2, 0);
     const kept = merkle(node, b, Array.from({ length: 2 ** b }, (_, j) => h.wotsPk(S, 2, 0, j)));
-    const surrogates = b < 18 ? h.secrets(S, 18 - b, adrs(2, 0, SURROGATE)) : [];
+    const surrogates = b < TOP ? h.secrets(S, TOP - b, adrs(2, 0, SURROGATE)) : [];
     const root = surrogates.reduce((r, s, j) => node(b + j + 1, 0, concatBytes(r, s)), kept[b][0]);
     this.profile = profile;
     this.#S = S;
@@ -237,7 +243,7 @@ export class LeanSphincs {
     this.publicKey = concatBytes(h.P, root);
   }
 
-  /** sign: deterministic. The caller must stay under PROFILES[profile].limit signatures per key. */
+  /** sign: deterministic, over a 40-byte message. The caller must stay under PROFILES[profile].limit requests per key. */
   sign(m: Uint8Array): Uint8Array {
     checkLen("message", m, MSG_LEN);
     const h = this.#h;

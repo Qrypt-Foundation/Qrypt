@@ -1,20 +1,25 @@
-# Hegotá leanSPHINCS: offline signer and verifier
+# Hegotá leanSPHINCS: signer and verifier
 
-This folder holds a TypeScript leanSPHINCS signer and verifier for the Hegotá `LEANSPHINCS_VERIFIER` proof frame. It matches the verifier in Ethereum execution-specs at commit [`58942c65b3f1e13b4fc513d5a0b0ab22455ae252`](https://github.com/ethereum/execution-specs/blob/58942c65b3f1e13b4fc513d5a0b0ab22455ae252/src/ethereum/forks/bogota/vm/protocol_verifiers/leansphincs.py). It runs offline only, in Node and in a browser or Web Worker. It has no RPC, no key storage and no transaction submission. The production wallet does not use it; the browser support exists for a test-only wallet worker.
+This folder holds the TypeScript leanSPHINCS signer and verifier for the Hegotá `LEANSPHINCS_VERIFIER` (`0x81a3`). It implements the 160-bit parameter set of [ethereum/lean-sphincs `27c690a43`](https://github.com/ethereum/lean-sphincs/tree/27c690a43fef4df2077002ab50bbbd0fd5c79f49), the commit that EIP-8141 pins at [`19ca3abf`](https://github.com/ethereum/EIPs/blob/19ca3abf6cd6c1ded15cc53ac2dfc9f414987ab0/EIPS/eip-8141.md), the version hegota-devnet-1 runs. The Qrypt wallet signs with it in a Web Worker through `app/src/lib/hegota/signer-core.ts`. It runs in Node, in a browser and in a Web Worker. It has no RPC, no key storage and no transaction submission.
 
-The parameter set differs from the Daisugi signer in [`../leansphincs.ts`](../leansphincs.ts). A Daisugi key or signature does not work here, and a key or signature from this folder does not work on Daisugi.
+The folder signs and verifies 40-byte messages only. Building the proof frame's claim, computing the transaction's signing hash and resolving a zero message to it belong to [`packages/protocol`](../../protocol/src/hegota.ts).
 
-| | Hegotá (this folder) | Daisugi (`../leansphincs.ts`) |
-|---|---|---|
-| Specification | lean-sphincs `e03316d`, `formal/Scheme/Spec.lean` | EthLib `f0e41b61` |
-| Hash size | 18 bytes | 16 bytes |
-| Layer heights (bottom first) | 5, 5, 18 | 8, 8, 10 |
-| FORS | 16 trees of height 10 | 24 trees of height 10 |
-| WOTS+C | w = 16, v = 36, T = 340 | w = 4, v = 64, T = 128 |
-| Secret derivation | SHAKE256 | Keccak-256 |
-| Public key | 36 bytes | 32 bytes |
-| Message | 36 bytes | 32 bytes |
-| Signature | 5,646 bytes | 7,740 bytes |
+The parameter set differs from the devnet-0 set and from the Daisugi signer in [`../leansphincs.ts`](../leansphincs.ts). A key or signature from one set does not work with another.
+
+| | Hegotá devnet-1 (this folder) | Hegotá devnet-0 (retired) | Daisugi (`../leansphincs.ts`) |
+|---|---|---|---|
+| Specification | lean-sphincs `27c690a`, `formal/Scheme/Spec.lean` | lean-sphincs `e03316d` | EthLib `f0e41b61` |
+| Context | `leanSPHINCS:160-v1` | `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340` | |
+| Hash size | 20 bytes | 18 bytes | 16 bytes |
+| Layer heights (bottom first) | 5, 5, 20 | 5, 5, 18 | 8, 8, 10 |
+| FORS | 17 trees of height 10 | 16 trees of height 10 | 24 trees of height 10 |
+| WOTS+C | w = 16, v = 40, T = 375 | w = 16, v = 36, T = 340 | w = 4, v = 64, T = 128 |
+| Secret derivation | SHAKE256 | SHAKE256 | Keccak-256 |
+| Public key | 40 bytes (`PK.seed` and `PK.root`) | 36 bytes | 32 bytes |
+| Message | 40 bytes, signed as given | 36 bytes (32-byte digest and 4 zero bytes) | 32 bytes |
+| Signature | 6,772 bytes | 5,646 bytes | 7,740 bytes |
+| Signing limit, standard profile | 130,687 | 340,000 | |
+| Signing limit, automated profile | 33,981,680 | 32,610,000 | |
 
 ## Run
 
@@ -22,7 +27,7 @@ Run these from the repository root:
 
 ```sh
 # Offline signer and verifier tests
-node_modules/.bin/tsx --test packages/lean/hegota/test.ts
+pnpm test:hegota
 
 # Type check
 node_modules/.bin/tsc --ignoreConfig --noEmit --strict --target ES2022 --module ESNext \
@@ -32,56 +37,60 @@ node_modules/.bin/tsc --ignoreConfig --noEmit --strict --target ES2022 --module 
 # Rebuild the fixture. The tests fail if the rebuilt bytes differ from the stored file.
 node_modules/.bin/tsx packages/lean/hegota/fixture.ts --write
 
-# Optional independent check with py-lean-pq, the binding execution-specs verifies with.
-# This step needs network access to install the pinned wheel.
-uv run --no-project --python 3.12 --with py-lean-pq==0.23.0b3 python -I packages/lean/hegota/crosscheck.py
+# Optional independent check with py-lean-pq 0.25.0, the leanVM bindings-v0.25.0 build that devnet-1 clients run.
+# This step needs network access to install the wheel.
+uv run --no-project --python 3.12 --with py-lean-pq==0.25.0 python -I packages/lean/hegota/crosscheck.py
 ```
 
 ## How signing works
 
-The protocol verifier receives `key (32) || msg (32) || pk (36) || signature (5646)`. It checks that `key == keccak256(pk)`. It then verifies the signature over `msg || 0x00000000`, because the scheme signs 36-byte messages.
-
-Qrypt signs the frame transaction's signing hash. That hash is the `sigHash` from [`hegotaHashes`](../../protocol/src/hegota.ts), which replaces each proof with its claim and its length. In that claim the message field is zero, and the verifier resolves zero to the signing hash. The steps are:
-
-1. Put `placeholderFrame(signer)` into the transaction. It holds the real key, a zero message and 5,646 zero bytes.
-2. `signHegota(tx, signer)` computes `sigHash` and signs `sigHash || 0x00000000`. It then replaces the placeholder signature with the real one.
-3. The signing hash stays the same because the proof length does not change. The transaction identifier changes.
-
-A claim with an explicit nonzero message is signed with `signDigest(signer, message)`.
+1. The wallet derives a 32-byte seed S for the key. It then calls `new LeanSphincs(S, profile)`. The profile (`standard` or `automated`) is a keygen input. It is not part of the seed derivation, and it changes the public key.
+2. The caller computes the 40-byte message: the transaction's 40-byte signing hash, or an explicit claim message.
+3. `signDigest(signer, message)` signs those 40 bytes directly, with no padding and no further hashing.
+4. The protocol verifier receives the resolved claim followed by the signature: `0x28 || 0x28 || pk (40) || msg (40) || signature (6772)`, 6,854 bytes. `leansphincsVerifier(input)` checks both length bytes and the input length, then runs `verify(pk, msg, signature)`.
 
 ## Exports
 
+`protocol.ts` is the entry point. It re-exports the scheme.
+
 | Export | File | What it does |
 |---|---|---|
-| `LeanSphincs(seed, profile = "standard")` | `scheme.ts` | Builds a key from a 32-byte seed. Exposes `.publicKey` (36 bytes) and `.sign(message36)`. |
-| `verify(pk, message, sig)` | `scheme.ts` | Verifies with `Spec.lean`'s `verify`. Returns `false` for wrong lengths and never throws. |
-| `PROFILES`, `SIG_LAYOUT`, `PK_LEN`, `MSG_LEN`, `SIG_LEN`, `SEED_LEN`, `N` | `scheme.ts` | Constants, and field offsets used by the negative tests. |
-| `leansphincsVerifier(data)` | `protocol.ts` | Port of `leansphincs_verifier` from execution-specs. |
-| `paddedMessage(digest)` | `protocol.ts` | Returns `digest \|\| 0x00000000`. |
-| `signDigest(signer, digest)` | `protocol.ts` | Signs a 32-byte digest the way the verifier checks it. |
-| `placeholderFrame(signer)`, `signHegota(tx, signer)` | `protocol.ts` | Fills every canonical-digest proof frame for this key. Throws if the transaction has no such frame. |
-| `verifyHegota(tx)` | `protocol.ts` | Returns one boolean per proof claim. A claim to any other verifier is `false`. |
-| `LEANSPHINCS_VERIFIER`, `PROOF_LEN` | `protocol.ts` | `0x…81a3` (a provisional devnet address) and 5,682. |
+| `new LeanSphincs(seed, profile = "standard")` | `scheme.ts` | Builds a key from a 32-byte seed. Exposes `.publicKey` (40 bytes), `.profile` and `.sign(message40)`. `sign` throws `RangeError` for any other message length. |
+| `verify(pk, message, sig)` | `scheme.ts` | `Spec.lean`'s `verify`. Returns `false` for wrong lengths and never throws. |
+| `PROFILES`, `STANDARD_SIGNING_LIMIT`, `AUTOMATED_SIGNING_LIMIT`, `Profile` | `scheme.ts` | Profile pruning depth `b` and signing limit: standard `b = 10`, 130,687 requests; automated `b = 20`, 33,981,680 requests. |
+| `PK_LEN`, `MSG_LEN`, `SIG_LEN`, `SEED_LEN`, `N`, `SIG_LAYOUT` | `scheme.ts` | 40, 40, 6,772, 32 and 20, and the signature's field offsets for negative tests. |
+| `leansphincsVerifier(input)` | `protocol.ts` | `leansphincs_verifier` from EIP-8141. |
+| `signDigest(signer, message)` | `protocol.ts` | Signs a 40-byte hex message as the verifier checks it. |
+| `LEANSPHINCS_VERIFIER`, `VERIFIER_INPUT_LEN` | `protocol.ts` | `0x…81a3` (a provisional devnet address) and 6,854. |
 | `buildFixture()`, `FIXTURE_SEED` | `fixture.ts` | The deterministic public fixture. Node only (`node:fs`). |
 | `shake256(data, length)` | `shake.ts` | One-shot SHAKE256 (FIPS 202) in plain TypeScript. Used for secret derivation. |
 
-`protocol.ts` re-exports everything in `scheme.ts`.
-
 ## Fixtures and provenance
 
-- `fixtures/leansphincs-vectors-58942c65b3.json` is a verbatim copy of the six vectors in [`tests/bogota/eip8141_frame_transactions/leansphincs_vectors.json`](https://github.com/ethereum/execution-specs/blob/58942c65b3f1e13b4fc513d5a0b0ab22455ae252/tests/bogota/eip8141_frame_transactions/leansphincs_vectors.json). Its SHA-256 is `867e66f94e83f9dbf0413ddc56688cdb88271f8aa4b9f6db19064f0b1edb62a9` and its git blob is `51b520ce`. Three vectors are valid: a second counter, a nonzero counter, and top leaf `0x3ffff`. Three are invalid: digit sum one too high at layer 0, one too low at layer 2, and root bit 143. The tests run each one through both the scheme verifier and the protocol verifier.
-- `fixtures/qrypt-canonical.json` is the public test fixture. Its seed is `keccak256("qrypt/hegota/leansphincs/public-test-fixture/v1")`. Its transaction is the upstream `no-proofs` hash vector with one leanSPHINCS proof frame added in front. The file records the seed, public key, key hash, signing hash, padded message, signature and its SHA-256, the unsigned and signed raw transactions, the witness hash and the transaction hash. **The seed is public, so this key must never hold value.**
-- Scheme source: [ethereum/lean-sphincs `e03316dff00781c6e11a9ddaba15d3f6b63a87d5`](https://github.com/ethereum/lean-sphincs/tree/e03316dff00781c6e11a9ddaba15d3f6b63a87d5) (Apache-2.0 / MIT). `scheme.ts` follows `formal/Scheme/Spec.lean` one definition at a time, and was written from that file. Execution-specs pins the same commit and the same `evm/sphincs.py` blob (`4e2e7720`).
-- Agreement with upstream code, checked on 13 December 2026:
-  - For seed `0^32` and message `00..23`, the reference script `evm/sphincs.py` produces public key `bfa620a5…7b29` and a signature with SHA-256 `a61a5f1f…a87b`. The tests pin both values.
-  - With `py-lean-pq==0.23.0b3`, `crosscheck.py` shows four things. The binding accepts this fixture's signature. It rejects a flipped bit and a nonzero pad. `SphincsSecretKey.from_seed` derives the same public key from the published seed and signs the same bytes. It agrees with all six vectors.
+- `fixtures/leansphincs-vectors-27c690a43.json` holds 19 of the 37 cases in lean-sphincs `evm/test/LeanSphincs.t.sol` at `27c690a43` (git blob `a017bcc1`), which `evm/gen.py` generates from `evm/sphincs.py`. The 10 valid cases are: two messages for each of the standard keys of seeds `0x09^32` and `0x07^32`, a second counter, counter `fedcc9c1`, and top leaves `fffff`, `aa555`, `55aaa` and `80000`. The 9 invalid cases are a digit sum one below and one above the target at each layer, and root bits 0, 82 and 159. The tests run each one through `verify` and `leansphincsVerifier`. They also regenerate the keys of seeds `0x09^32` and `0x07^32` and re-sign three of the messages, byte for byte.
+- [`scripts/fixtures/eip-8141-19ca3abf/mixed-signatures.json`](../../../scripts/fixtures/eip-8141-19ca3abf/mixed-signatures.json) is a verbatim copy of `assets/eip-8141/mixed-signatures.json` at EIPs `19ca3abf` (git blob `85dfea4b`). Its leanSPHINCS proof frame uses the standard key of seed `0^32`. The tests check that the frame carries 40 zero bytes for `msg` and that the resolved claim matches `resolvedClaims[1]`. They also check that the verifier accepts the resolved claim and proof, and that this signer signs `wideSigHash` to the same signature.
+- `fixtures/qrypt-public-key.json` is the public test fixture. Its seed is `keccak256("qrypt/hegota/leansphincs/public-test-fixture/v1")`. The key signs the mixed-signature vector's `wideSigHash`. The file records the seed, public key, message, signature and its SHA-256, and the verifier input. **The seed is public, so this key must never hold value.**
+- Key derivation: the lean-sphincs #117 vector (`wallet/key-derivation.md`) gives seed S `ad907646…9b31`. With the standard profile, it must give public key `356e0363…3004`. The tests pin that value.
+- Agreement with upstream code, checked on 19 December 2026:
+  - For seed `0^32` and message `00..27`, the reference script `evm/sphincs.py` produces public key `7738fcd7…80c2` and a signature with SHA-256 `0f351146…49f7`. The tests pin both values. The script also derives the #117 public key.
+  - With `py-lean-pq==0.25.0`, `crosscheck.py` shows five things:
+    - The binding accepts this fixture's signature.
+    - It rejects a flipped bit, and it rejects the 32-byte prefix padded with zeros.
+    - `SphincsSecretKey.from_seed` derives the same public key from the published seed and signs the same bytes.
+    - It derives the #117 public key.
+    - It agrees with all 19 vectors.
+- `scheme.ts` follows `formal/Scheme/Spec.lean` one definition at a time. No change to `formal/Scheme/` between `27c690a43` and lean-sphincs `8cc0d7605` (18 December) alters the scheme.
 
 ## Constraints
 
-- This is a test signer. It gives no constant-time guarantee and does not count signatures. The caller must stay under the profile limit: 340,000 signatures for `standard`. Key generation takes about 2 s, and each signature about 0.3 s.
-- The `automated` profile (b = 18) is implemented but has not been tested. Its key generation builds 2^18 top leaves, about 256 times the work of `standard`.
-- `scheme.ts`, `protocol.ts` and `shake.ts` use no Node built-ins: SHAKE256 comes from `shake.ts` and Keccak-256 from viem, as in `../bytes.ts`. Their import graph is `viem` plus relative files, so a bundler can load `protocol.ts` into a Web Worker. `fixture.ts`, `test.ts` and `browser-check.ts` are Node only.
-- `shake.ts` is a one-shot sponge for test use. It is not constant time, does not stream, and does not wipe its state. It runs slower than `node:crypto`'s native SHAKE256, but secret derivation is a small share of the work next to viem's Keccak-256. The timings above still hold with it (measured in Node 24).
-- `LeanSphincs` keeps the seed and its derived secrets in memory for the object's lifetime, with no way to wipe them. A worker that uses it should be short-lived. The signer is synchronous: key generation blocks the worker's thread for about 2 s, so run it off the main thread.
-- Three tests guard browser support. One checks `shake256` against a FIPS 202 vector and against `node:crypto` across block boundaries. One walks the import graph from `protocol.ts` and fails on any import other than `viem` or a relative file, or any use of `Buffer`, `require`, `process` or `__dirname`. One runs `browser-check.ts` in a child process that deletes `Buffer`, `require`, `global` and `setImmediate` before any key generation, signing or verification. It then compares the seed-`0^32` public key and signature hash and the full fixture signature, byte for byte. The tsx loader needs `Buffer` to load modules, so that process removes the globals after loading, not before. This is a Node stand-in, not a run in a real browser.
-- The code follows the draft EIP-8141 as written at execution-specs `58942c65b3`. The verifier address `0x81a3` is provisional. Gas, admission rules and fork activation are out of scope.
+- The signer gives no constant-time guarantee and does not count signatures. The caller must count every signing request, including repeats and failures, and stay under the profile limit. Import the limit from `STANDARD_SIGNING_LIMIT` or `PROFILES` rather than repeating the number.
+- Measured in Node 24.15 on an Apple M4 (median of 5 key generations and 15 signatures): standard key generation takes 2.38 s, and each signature takes 0.32 s.
+- The `automated` profile (b = 20) is implemented, but this folder does not test it. Its key generation builds 2^20 top leaves, about 1,024 times the work of `standard`, so it is impractical in a browser.
+- `scheme.ts`, `protocol.ts` and `shake.ts` use no Node built-ins. SHAKE256 comes from `shake.ts`, and Keccak-256 comes from viem, as in `../bytes.ts`. Their import graph is `viem` plus relative files, and it contains no transaction code. A bundler can therefore load `protocol.ts` into a Web Worker. `fixture.ts`, `test.ts` and `browser-check.ts` are Node only.
+- `shake.ts` is a one-shot sponge. It is not constant time, does not stream, and does not wipe its state.
+- `LeanSphincs` keeps the seed and its derived secrets in memory for the object's lifetime, with no way to wipe them. A worker that uses it should be short-lived. The signer is synchronous: key generation blocks its thread for about 2.4 s, so run it off the main thread.
+- Three tests guard browser support:
+  - One checks `shake256` against a FIPS 202 vector, and against `node:crypto` across block boundaries.
+  - One walks the import graph from `protocol.ts`. It fails on any import other than `viem` or a relative file, and on any use of `Buffer`, `require`, `process` or `__dirname`.
+  - One runs `browser-check.ts` in a child process that deletes `Buffer`, `require`, `global` and `setImmediate` before any key generation, signing or verification. The process then compares the seed-`0^32` key and signature hash, and the full fixture signature, byte for byte. The tsx loader needs `Buffer` to load modules, so the process removes the globals after loading, not before. This is a Node stand-in, not a run in a real browser.
+- The verifier follows EIP-8141 at `19ca3abf`. The address `0x81a3` is provisional. Gas, admission rules and fork activation are out of scope. The pinned scheme is under audit, and its parameters may change before activation.

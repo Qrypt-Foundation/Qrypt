@@ -4,6 +4,8 @@
 
 Qrypt · Daisugi devnet · Observations from 13 December 2026 · No proposal has been submitted
 
+**Update, 16 December 2026.** At the wallet call, Uniswap Labs asked for a per-frame `outcome` field on frame receipts ([PQAI #001](https://forkcast.org/calls/pqai/001/) 01:36:50, [video](https://youtu.be/p0TJ1uDb5Pk?t=5293)). lightclient said he would think about it more. [Execution APIs #907](https://github.com/ethereum/execution-apis/pull/907) is the venue. This brief remains unsent. See [report 28](pq-roadmap-dec-2026.md#receipts).
+
 ## A reproducible case
 
 Two transactions on Daisugi have the same RPC status, `0x0`, and the same frame statuses, `1 1 1 1 0`. One left a token approval behind. The other rolled it back. Both paid the same fee.
@@ -11,7 +13,7 @@ Two transactions on Daisugi have the same RPC status, `0x0`, and the same frame 
 | Observed | [Transaction A](https://explorer.daisugi.fyi/tx/0xa75d74b6c453bf466d3b9163ba3f93a1c367dbf2f61139b53ed56eb704fb1354) | [Transaction B](https://explorer.daisugi.fyi/tx/0x96e7a72d6de28ddddac25c8630a7b8cfe38a2d80c0919955b58935451872538b) |
 |---|---|---|
 | Block | 175166 | 175167 |
-| Frames 0–2 | Falcon VERIFY, EOA pays, 0.072403 test USDC repaid | Same |
+| Frames 0 to 2 | Falcon VERIFY, EOA pays, 0.072403 test USDC repaid | Same |
 | Frame 3 | Approve 111 tEUR base units, grouped with frame 4 | Approve 222 base units, independent |
 | Frame 4 | USDC transfer fails | USDC transfer fails |
 | Persisting allowance, read from tEUR | 0 | 222 base units |

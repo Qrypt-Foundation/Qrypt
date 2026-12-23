@@ -1,4 +1,4 @@
-// The Hegotá wallet on a phone viewport, live on devnet-0: create and onboard, the five-tab bar with Swap, the page
+// The Hegotá wallet on a phone viewport, live on the Hegotá network in networks.json: create and onboard, the five-tab bar with Swap, the page
 // fits the screen, a pay link opens the wallet with the payment filled in and pays it with the fee in test USDC, and
 // Receive builds a pay link that parses back to the same request.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
@@ -10,15 +10,16 @@ import { parsePaymentRequest } from "../app/src/lib/payment-request.ts";
 import {
   RECIPIENT,
   SHOTS,
-  SPONSOR,
   USDC,
   WALLET,
+  assertPaid,
   balanceOf,
-  button,
   click,
   create,
   deployed,
   evidence,
+  readPhrase,
+  showPhrase,
   shot,
   signAndSettle,
   step,
@@ -36,7 +37,7 @@ try {
   const errors = watch(context);
   page = await context.newPage();
   const p = page;
-  const { address } = await create(p);
+  const { address, phrase } = await create(p);
   await deployed(address);
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   await p.reload();
@@ -69,13 +70,24 @@ try {
   await click(p, "Review payment");
   await p.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
   const r = await signAndSettle(p, address);
-  assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+  assertPaid(r, address, "station");
   step("paid the pay link, fee in test USDC from a zero-ETH account", { ...summary(r.receipt), fee: r.attempt.fee });
 
   await p.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();
   await p.getByText("Rotate key").first().waitFor();
+  await p.getByText("Recovery phrase").first().waitFor();
+  assert.equal(await p.getByText(/encrypted backup|Download backup/i).count(), 0, "no backup file anywhere in settings");
   assert(await fits(p), "settings overflows the phone screen");
-  step("settings lists backup, key change and under the hood", { shot: await shot(p, "m4-settings") });
+  step("settings lists the recovery phrase, key rotation and under the hood", { shot: await shot(p, "m4-settings") });
+
+  // The phrase screen and the replace flow fit the phone, and the words read back as the ones the wallet was created with.
+  await p.getByRole("button", { name: /Recovery phrase/ }).click();
+  assert.equal(await showPhrase(p), phrase);
+  assert(await fits(p), "the recovery phrase overflows the phone screen");
+  await click(p, "Replace recovery phrase");
+  await readPhrase(p);
+  assert(await fits(p), "the new phrase overflows the phone screen");
+  step("the recovery phrase and the replace screen fit the phone", { shot: await shot(p, "m5-phrase") });
   assert.deepEqual(errors, []);
   writeFileSync(join(SHOTS, "evidence-mobile.json"), JSON.stringify(evidence, null, 1));
   console.log("PASS live phone wallet; evidence in " + SHOTS);

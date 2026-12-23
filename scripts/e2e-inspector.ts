@@ -1,18 +1,48 @@
-// Read-only integration smoke test. Load the built app locally and permit only
-// public Daisugi lookups. No wallet, extension, backend, or signing keys.
-import {POST} from "../app/api/hegota.ts";
+// Read-only integration smoke test. Load the built app locally, permit only public Daisugi lookups and answer the
+// Hegotá ones here, as a devnet-1 node does. No wallet, extension, backend, or signing keys.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import vectors from "../app/src/lib/inspect/vectors.json";
+import { keccak256, toHex, type Hex } from "viem";
+import hashVectors from "./fixtures/eip-8141-19ca3abf/transaction-hash-vectors.json";
+import eels from "./fixtures/hegota-devnet1-eels.json";
+import { decodeHegota, hegotaHashes } from "../packages/protocol/src/hegota.ts";
+import { hegota } from "../packages/protocol/src/hegota-network.ts";
 import { chromium, type Page } from "playwright";
 
-// Keep the browser demo tied to the transaction that actually ran in the reference VM.
-const fixtures = JSON.parse(readFileSync("spikes/hegota-client/fixtures/cases.json", "utf8"));
-const signed = fixtures.cases.find((c: { name: string }) => c.name === "qrypt-signed-payment");
-const demo = vectors.find((v) => v.id === "hegota-qrypt");
-assert(demo && signed);
-assert.equal(demo.raw, signed.raws[0]);
-assert.equal(demo.expected.txHash, signed.qrypt[0].txHash);
+// ---- A Hegotá node with one transaction, named by whatever hash a case asks for ----
+const sent = { ...decodeHegota(eels.vectors.find((v) => v.name === "atomic-batch")!.rawTransaction as Hex), chainId: hegota.chainId };
+const { txHash, fullHash: payloadHash } = hegotaHashes(sent);
+const otherHash = keccak256("0x1234");
+const node = { name: txHash, answersTo: [txHash], statuses: ["0x1", "0x1", "0x1", "0x0"] };
+const q = (n: bigint | number) => toHex(n);
+const at = { blockHash: keccak256("0x01"), blockNumber: "0x12d687" };
+function hegotaNode(method: string, [param]: unknown[]) {
+  if (method === "eth_chainId") return q(hegota.chainId);
+  if (method === "eth_getBlockByNumber")
+    return param === "0x0" ? { hash: hegota.genesis, number: "0x0", timestamp: "0x0" } : { hash: at.blockHash, number: at.blockNumber, timestamp: "0x6b2ae250", baseFeePerGas: "0x7" };
+  if (!node.answersTo.includes(param as Hex)) return null;
+  if (method === "eth_getTransactionByHash")
+    return {
+      type: "0x6",
+      hash: node.name,
+      chainId: q(sent.chainId),
+      nonce: q(sent.nonce),
+      from: sent.sender,
+      maxFee: q(sent.maxFee),
+      maxPriorityFeePerGas: q(sent.priorityFee),
+      frames: sent.frames.map((f) => ({ mode: q(f.mode), flags: q(f.flags), ...(f.target && { target: f.target }), executionGas: q(f.execution), stateGas: q(f.state), value: q(f.value), data: f.data })),
+      ...at,
+    };
+  return {
+    transactionHash: node.name,
+    ...at,
+    status: "0x1",
+    gasUsed: q(531_472),
+    effectiveGasPrice: "0x3dd6b9d5",
+    payer: sent.sender,
+    logs: [],
+    frameReceipts: node.statuses.map((s) => ({ status: s, gasUsed: "0x5208", executionGasUsed: "0x5208", stateGasUsed: "0x0", logs: [] })),
+  };
+}
 
 const origin = "https://localhost";
 const cases = [
@@ -53,10 +83,10 @@ try {
     if (url.origin === origin && request.method() === "GET" && !url.pathname.startsWith("/api/")) {
       return route.fulfill({ path: "app/dist" + (url.pathname === "/inspect" ? "/app.html" : url.pathname) });
     }
-    if (url.href === origin+"/api/hegota"&&request.method()==="POST"&&allowed.has(request.postDataJSON().method)){
-      calls.push(request.postDataJSON().method)
-      const reply=await POST(new Request(url,{method:"POST",headers:{"content-type":"application/json"},body:request.postData()}))
-      return route.fulfill({status:reply.status,contentType:"application/json",body:await reply.text()})
+    if (url.origin === origin && url.pathname === "/api/hegota" && request.method() === "POST") {
+      const { id, method, params } = request.postDataJSON();
+      assert(allowed.has(method), method);
+      return route.fulfill({ json: { jsonrpc: "2.0", id, result: hegotaNode(method, params) } });
     }
     if (url.href === "https://daisugi.fyi/rpc") {
       if (request.method() === "OPTIONS") return route.continue();
@@ -89,8 +119,12 @@ try {
   await page.locator("#inspect-raw").fill("0x0200");
   await page.getByRole("button", { name: "Decode as Daisugi" }).click();
   await page.getByText(/Type byte is 0x02/).waitFor();
-  await page.getByRole("button", { name: /Hegotá Qrypt payment/ }).click();
+  await page.getByRole("button", { name: /Hegotá Sponsored USDC payment/ }).click();
   await page.getByText("Matches 3 pinned hashes").first().waitFor();
+  await page.getByText("Not for the public mempool").waitFor();
+  await page.locator("#inspect-raw").fill(hashVectors.find((v) => v.name === "elided-flag-set")!.rawTransaction!);
+  await page.getByRole("button", { name: "Decode as Hegotá" }).click();
+  await page.getByText(/this is a signing preimage, not a transaction/).waitFor();
   await page.setViewportSize({ width: 375, height: 840 });
   await page.getByRole("tab", { name: "Key upgrade" }).click();
   await page.getByText("Nonce 2", { exact: true }).waitFor();
@@ -110,10 +144,28 @@ try {
     .waitFor();
   assert.equal(calls.length, 0);
   console.log("PASS local vectors, wrong envelope, invalid type, key upgrade and Falcon payment, no requests");
-  await page.goto(origin+"/inspect?network=hegota&tx=0x4188cdb635b23552cb5921013a273adb0d5c7f061dcebe49e310e491f3a3e7a8")
-  await page.getByText(/Hegotá block 3,?000/).first().waitFor({timeout:25000})
-  await fits(page)
-  console.log("PASS native Hegotá payment and two-dimensional receipt")
+
+  const find = async (hash: Hex, names: Hex, text: string | RegExp) => {
+    Object.assign(node, { name: names, answersTo: [names, hash] });
+    await page.goto(`${origin}/inspect?network=hegota&tx=${hash}`);
+    await page.getByText(text).first().waitFor();
+    await fits(page);
+  };
+  await find(txHash, txHash, "Atomic batch rolled back: frames 2, 3");
+  await page.getByText(/^Frame 3 reverted\. Frame 2 reports success/).waitFor();
+  await page.getByText(txHash, { exact: true }).first().waitFor();
+  assert.equal(await page.getByText(/This node names the transaction/).count(), 0);
+  await find(payloadHash, payloadHash, "This node names the transaction by its payload hash");
+  await find(payloadHash, txHash, "Atomic batch rolled back: frames 2, 3");
+  await find(otherHash, otherHash, "This node names the transaction by another hash");
+  await find(otherHash, txHash, "Node returned a different transaction than requested.");
+  node.statuses = ["0x1", "0x1", "0x0", "0x2"];
+  await find(txHash, txHash, "Skipped");
+  Object.assign(node, { answersTo: [] });
+  await page.goto(`${origin}/inspect?network=hegota&tx=${payloadHash}`);
+  await page.getByText(/Hegotá names a transaction by its signature hash/).waitFor();
+  console.log("PASS Hegotá lookup by hash, a skipped frame, and nodes that use another hash");
+
   for (const { hash, block, gas, width } of cases) {
     calls.length = 0;
     await page.setViewportSize({ width, height: 880 });

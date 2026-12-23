@@ -1,103 +1,150 @@
-import { concat, createWalletClient, defineChain, encodeFunctionData, http, isHex, parseAbi, size, type Address, type Hex } from "viem"
+import { encodeFunctionData, isHex, parseAbi, size, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
-import { CREATE2_DEPLOYER, SALT } from "../../packages/protocol/src/hegota-account/index.js"
-import { identityV2 } from "../../packages/protocol/src/hegota-account/v2.js"
+import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { chain, client } from "./_chain.js"
+import { broadcast, chain, client, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call } from "./_chain.js"
+import { bookGrant, bursting, BURST_MESSAGE, clientIp, dropGrant, grantOf, knownFull, limited, ONBOARD_LIMIT_MESSAGE, type Grant } from "./_limits.js"
+import { serially } from "./_store.js"
+
+export const config = { maxDuration: 60 }
 
 const STARTER_USDC = 100_000_000n
-/** The tip for the onboarding EOA's own transactions. The devnet's base fee is a few wei, so this is nearly all of the price. */
-const TIP_WEI = 50_000_000n
-/** `eth_estimateGas` of a v2 deploy is about 880,000 (code deposit and two fresh slots are state gas); this is the floor. */
+/** Below this an account may not cover one network fee, so it gets the starter grant again. 1 test USDC is several fees. */
+const REGRANT_BELOW = 1_000_000n
+/** The reference client measures a v3 deploy at 762,098 (703,800 of it state gas: code deposit and two fresh slots). */
 const DEPLOY_GAS_FLOOR = 1_200_000n
 const MINT_GAS_FLOOR = 300_000n
+/** How long a request waits for the chain, well inside `maxDuration`. */
+const WAIT_MS = 45_000
+/** A grant that has not landed after this long may be sent again. */
+const RESEND_MS = 2 * 60 * 1000
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
 
-const devnet = defineChain({
-  id: Number(chain.chainId),
-  name: "Hegotá devnet-0",
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: [chain.rpc] } },
-})
-
-/** One onboarding at a time per instance: they share the EOA's nonce. */
-let queue: Promise<unknown> = Promise.resolve()
-const serially = <T>(job: () => Promise<T>): Promise<T> => {
-  const run = queue.then(job, job)
-  queue = run.catch(() => undefined)
-  return run
+const gasFor = async (from: Address, call: Omit<Call, "gas">, floor: bigint): Promise<Call> => {
+  const estimate = ((await client.estimateGas({ account: from, ...call }).catch(() => 0n)) * 3n) / 2n
+  return { ...call, gas: estimate > floor ? estimate : floor }
 }
 
-async function deployAndMint(operatorKey: Hex, account: Address, initcode: Hex): Promise<{ created: boolean }> {
-  const operator = privateKeyToAccount(operatorKey)
-  const wallet = createWalletClient({ account: operator, chain: devnet, transport: http(chain.rpc) })
-  const data = concat([SALT, initcode])
-  const mintData = encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] })
-  const gasFor = async (to: Address, input: Hex, floor: bigint) => {
-    const estimate = await client.estimateGas({ account: operator.address, to, data: input }).catch(() => 0n)
-    return estimate * 3n / 2n > floor ? estimate * 3n / 2n : floor
-  }
-  const [deployGas, mintGas] = await Promise.all([gasFor(CREATE2_DEPLOYER, data, DEPLOY_GAS_FLOOR), gasFor(chain.usdc, mintData, MINT_GAS_FLOOR)])
+const isReady = async (account: Address, deployed: boolean) => deployed && (await usdcOf(account)) >= REGRANT_BELOW
 
+/** Grants this instance sent, so that asking again about them does not read the store. */
+const granted = new Map<Address, Grant>()
+
+/** The store did not answer, and nothing goes out uncounted. */
+class Paused extends Error {}
+const counted = <T>(job: Promise<T>): Promise<T> =>
+  job.catch((err) => {
+    console.error(`Onboarding is paused, the store that counts it does not answer: ${reason(err)}`)
+    throw new Paused("new wallets are paused, because the service that counts them does not answer. Try again later")
+  })
+
+type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit"
+
+/**
+ * Sends what `account` still needs, the deployment and the starter mint or the mint alone, unless a grant is on its way. It
+ * is counted before it goes out and taken off again if the node refuses it. Both transactions go out together and usually
+ * share a block; the mint is harmless if the deploy loses a race (open test token).
+ */
+async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<Sent> {
+  const deployed = await hasCode(account)
+  if (await isReady(account, deployed)) return "ready"
+  let last = granted.get(account)
+  if (!last && knownFull(ip)) return "limit"
+  last ??= await counted(grantOf(account))
+  if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
+
+  const from = privateKeyToAccount(key).address
+  const mint = { to: chain.usdc, data: encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] }) }
+  const calls = await Promise.all([
+    ...(deployed ? [] : [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)]),
+    gasFor(from, mint, MINT_GAS_FLOOR),
+  ])
   for (let attempt = 0; ; attempt++) {
-    const [block, nonce] = await Promise.all([client.getBlock(), client.getTransactionCount({ address: operator.address, blockTag: "pending" })])
-    const maxFeePerGas = (block.baseFeePerGas ?? 0n) * 2n + TIP_WEI
-    const fees = { maxFeePerGas, maxPriorityFeePerGas: TIP_WEI, type: "eip1559" as const }
+    const signed = await signNext(key, calls)
+    const { hash } = signed[signed.length - 1]
+    const booked = await counted(bookGrant(ip, account, hash, last?.hash))
+    if (booked !== "booked") return booked
+    if (granted.size > 1_000) granted.clear()
+    granted.set(account, { at: Date.now(), hash })
     try {
-      // Both go out together and usually share a block; the mint is harmless if the deploy loses a race (open test token).
-      const deployHash = await wallet.sendTransaction({ to: CREATE2_DEPLOYER, data, gas: deployGas, nonce, ...fees })
-      const mintHash = await wallet.sendTransaction({ to: chain.usdc, data: mintData, gas: mintGas, nonce: nonce + 1, ...fees })
-      const [deployed, minted] = await Promise.all([
-        client.waitForTransactionReceipt({ hash: deployHash, pollingInterval: 2_000, timeout: 180_000 }),
-        client.waitForTransactionReceipt({ hash: mintHash, pollingInterval: 2_000, timeout: 180_000 }),
-      ])
-      if (deployed.status !== "success") {
-        // Someone deployed this account between our check and our transaction.
-        if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
-        throw Error(`account deployment reverted (${deployHash})`)
+      for (const t of signed) {
+        await broadcast(t.raw)
+        spendNonce(key, t.nonce)
       }
-      if (minted.status !== "success") throw Error(`minting the starter USDC reverted (${mintHash})`)
-      return { created: true }
+      return { deploy: deployed ? null : signed[0].hash }
     } catch (err) {
-      // A nonce taken by another instance's onboarding: read it again and retry.
-      if (attempt < 2 && /nonce|already known|underpriced/i.test((err as Error).message)) continue
-      throw err
+      if (refused(err)) {
+        granted.delete(account)
+        await counted(dropGrant(ip, account, hash))
+      }
+      if (attempt >= 2 || !nonceTaken(err)) throw err
+      spendNonce(key, signed[0].nonce)
     }
   }
 }
 
+/** The grant is out and the network is slow. */
+class Late extends Error {}
+/** Waits until the account runs its code and holds its test USDC. */
+async function landed(account: Address, deploy: Hex | null, until: number): Promise<void> {
+  for (;;) {
+    const deployed = await hasCode(account)
+    if (await isReady(account, deployed)) return
+    if (deploy && !deployed) {
+      const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [deploy] })
+      if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${deploy})`)
+    }
+    if (Date.now() > until) throw new Late("the network has not confirmed the new account yet, ask again in a moment")
+    await new Promise((r) => setTimeout(r, 2_000))
+  }
+}
+
 /**
- * POST { pk: 0x<36-byte leanSPHINCS public key> } -> { account, created }.
- * The v2 account's address is fixed by the key (CREATE2 through the Arachnid deployer), so the wallet already knows it. This
- * deploys it and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the
- * account pays its gas in USDC through /api/sponsor. Idempotent: an address that already has code returns `created: false`
- * and mints nothing.
+ * POST { pk: 0x<40-byte leanSPHINCS public key> } -> { account, created }.
+ * The v3 account's address is fixed by its first key (CREATE2 through the Arachnid deployer, `identityV3`), so the wallet
+ * already knows it. This deploys it with a plain EIP-1559 transaction (the devnet-1 public mempool admits no deploy frame)
+ * and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the sponsor covers
+ * the network fee and is repaid in USDC. An account that exists with under 1 test USDC (a restore after a sweep) gets the
+ * grant again.
+ *
+ * Idempotent: a ready account returns `created: false`, and asking again while a grant is on its way waits for that one. A
+ * request waits 45 seconds at most, then answers 502, and the grant still lands. Each grant is two store reads and one write,
+ * and without the store none goes out (503). A network (IP address) may take
+ * ONBOARD_IP_LIMIT (default 5) grants a UTC day, to new accounts or old; the next one gets 429
+ * `{ error, code: "onboard-limit" }`.
  */
 export async function POST(request: Request): Promise<Response> {
-  const operatorKey = process.env.ONBOARD_KEY as Hex | undefined
-  if (!operatorKey) return json({ error: "onboarding is not configured (ONBOARD_KEY)" }, 500)
-  if (privateKeyToAccount(operatorKey).address.toLowerCase() !== chain.onboard.toLowerCase()) {
+  const until = Date.now() + WAIT_MS
+  const key = process.env.ONBOARD_KEY as Hex | undefined
+  if (!key) {
+    console.error("ONBOARD_KEY is not set")
+    return json({ error: "onboarding is not configured" }, 500)
+  }
+  if (privateKeyToAccount(key).address.toLowerCase() !== chain.onboard.toLowerCase()) {
     return json({ error: "the onboarding key does not match the deployment" }, 500)
   }
+  if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   let pk: unknown
   try {
-    pk = ((await request.json()) as { pk?: unknown }).pk
+    pk = ((await request.json()) as { pk?: unknown } | null)?.pk
   } catch {
     return json({ error: "expected a JSON body" }, 400)
   }
   if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
 
-  const { address: account, initcode } = identityV2(pk)
+  const { address: account } = identityV3(pk)
   try {
-    if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return json({ account, created: false })
-    const { created } = await serially(async () => {
-      // Another request for this key may have finished while this one waited its turn.
-      if (((await client.getCode({ address: account })) ?? "0x") !== "0x") return { created: false }
-      return deployAndMint(operatorKey, account, initcode)
-    })
-    return json({ account, created })
+    if (await isReady(account, await hasCode(account))) return json({ account, created: false })
+    // One at a time per instance, since they share the EOA's nonce. The wait for the chain is outside the queue.
+    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request)))
+    if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
+    if (sent !== "ready") await landed(account, typeof sent === "object" ? sent.deploy : null, until)
+    return json({ account, created: typeof sent === "object" && sent.deploy !== null })
   } catch (err) {
-    return json({ error: `account creation failed: ${(err as Error).message.split("\n")[0]}` }, 502)
+    if (err instanceof Paused) return json({ error: err.message }, 503)
+    if (err instanceof Late) return json({ error: err.message }, 502)
+    console.error(`Onboarding failed: ${reason(err)}`)
+    return json({ error: "account creation failed, try again in a moment" }, 502)
   }
 }

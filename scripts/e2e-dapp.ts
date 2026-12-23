@@ -1,4 +1,4 @@
-// The demo dapp at /dapp with the website wallet's popup provider (nothing installed), live on Hegotá devnet-0: connect,
+// The demo dapp at /dapp with the website wallet's popup provider (nothing installed), live on the Hegotá network in networks.json: connect,
 // sign a message and check it through ERC-1271, sign typed data, and send a small test USDC payment.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
 import assert from "node:assert/strict";
@@ -6,6 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
 import { encodeFunctionData, getAddress, hashTypedData, parseAbi, type Hex } from "viem";
+import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
 import { SHOTS, SPONSOR, USDC, WALLET, balanceOf, click, create, deployed, evidence, shot, step, summary, until, watch } from "./lib/hegota-wallet-e2e.ts";
 
@@ -24,10 +25,13 @@ try {
   let popup = p.waitForEvent("popup");
   await p.getByRole("button", { name: "Connect" }).last().click();
   let approval = await popup;
+  // The approval window closes a moment after it answers; a request before then would land in that same window.
+  const closed = approval.waitForEvent("close");
   await click(approval, "Connect");
+  await closed;
   await p.getByText("Hegotá test ETH ·").waitFor();
   assert.equal(await p.getByText("eth_chainId").count(), 1);
-  step("popup provider connected on chain 0x2a0f1895", { address, shot: await shot(p, "d1-connected") });
+  step("popup provider connected on chain " + chainIdHex, { address, shot: await shot(p, "d1-connected") });
 
   popup = p.waitForEvent("popup");
   await click(p, "Sign a message");
@@ -42,7 +46,7 @@ try {
 
   // eth_signTypedData_v4, checked from this script against the node.
   const typed = {
-    domain: { name: "Qrypt e2e", version: "1", chainId: 705632405 },
+    domain: { name: "Qrypt e2e", version: "1", chainId: Number(network.chainId) },
     types: { Mail: [{ name: "to", type: "address" }, { name: "contents", type: "string" }] },
     primaryType: "Mail",
     message: { to: TIP_JAR, contents: "hello " + Date.now() },

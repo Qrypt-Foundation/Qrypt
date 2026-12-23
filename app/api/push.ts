@@ -1,25 +1,30 @@
-import { put } from "@vercel/blob"
 import { isAddress } from "viem"
-import { isPushEndpoint, pushMessage, pushPath, type PushRecord } from "../src/lib/push-format.js"
-import { accountSigned, freshTimestamp, json } from "./_account-auth.js"
+import { isPushEndpoint, pushMessage, type PushRecord } from "../src/lib/push-format.js"
+import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
+import { bursting, BURST_MESSAGE, clientIp, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp } from "./_limits.js"
+import { subscribe } from "./_push.js"
+import { keepsRecords } from "./_store.js"
+
+export const config = { maxDuration: 30 }
 
 /**
  * Payment-notification subscriptions, read by the push watcher (scripts/push-watcher.ts).
  *
  * POST { record, ts, auth } -> stores the browser's push subscription for the account, if `auth` is { pk, signature }
- *                              with the account's current leanSPHINCS key signing the EIP-191 digest of
+ *                              with the account's current leanSPHINCS key signing authMessage40 of
  *                              pushMessage(record, ts).
+ *
+ * Only a deployed account can subscribe, a network (IP address) writes at most RECORDS_IP_LIMIT records a UTC day and an
+ * account at most 10 (both shared with recovery), and an account keeps its MAX_SUBSCRIPTIONS newest subscriptions (`_push.ts`).
  *
  * Turning notifications off just unsubscribes in the browser: the push service then answers 410 and the watcher
  * deletes the record.
  */
 export async function POST(request: Request): Promise<Response> {
-  let body: { record?: PushRecord; ts?: unknown; auth?: unknown }
-  try {
-    body = await request.json()
-  } catch {
-    return json({ error: "expected a JSON body" }, 400)
-  }
+  if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
+  if (!keepsRecords()) return json({ error: "notifications are not set up on this site" }, 500)
+  const body = await signedBody<{ record: PushRecord; ts: unknown; auth: unknown }>(request)
+  if (!body) return json({ error: "expected a JSON body" }, 400)
   const { record, ts, auth } = body
   const keys = record?.subscription?.keys
   if (
@@ -37,17 +42,18 @@ export async function POST(request: Request): Promise<Response> {
   if (!freshTimestamp(ts)) return json({ error: "stale or missing timestamp" }, 400)
   const authorized = await accountSigned(record.account, pushMessage(record, ts), auth)
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
+  if (!authorized.deployed) return json({ error: "this account is not set up yet" }, 409)
+  if (!recordsPerIp.take(clientIp(request)) || !recordsPerAccount.take(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
   // Store exactly the fields we validated, nothing else from the request.
   const stored: PushRecord = {
     v: 1,
     account: record.account,
     subscription: { endpoint: record.subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
   }
-  await put(pushPath(stored.account, stored.subscription.endpoint), JSON.stringify(stored), {
-    access: "private",
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: "application/json",
-  })
+  try {
+    await subscribe(stored)
+  } catch {
+    return json({ error: "could not reach the store" }, 502)
+  }
   return json({ ok: true })
 }

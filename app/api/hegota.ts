@@ -2,11 +2,13 @@ import { decodeHegota } from "../../packages/protocol/src/hegota.js"
 import { chain } from "./_chain.js"
 
 /**
- * The browser's only way to the Hegotá devnet-0 RPC (the public endpoint sends no CORS headers). One fixed upstream, no
+ * The browser's only way to the active Hegotá network's RPC (the public endpoint sends no CORS headers). One fixed upstream, no
  * forwarded headers, no signing keys and no general-purpose RPC: a method allowlist with every parameter checked, and
  * `eth_sendRawTransaction` only for a well-formed type-6 frame transaction on this chain.
  */
 const endpoint = chain.rpc
+
+export const config = { maxDuration: 30 }
 
 /** A frame transaction with two leanSPHINCS proofs (rotation) is about 11.4 kB and a swap adds calldata. */
 export const MAX_TX_BYTES = 32 * 1024

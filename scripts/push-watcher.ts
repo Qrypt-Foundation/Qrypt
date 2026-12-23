@@ -1,16 +1,23 @@
 // Payment notifications. Runs on any always-on machine with the VAPID keys in .qpay/push.env:
 //   nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 //
-// Every minute it reloads the push subscriptions that accounts registered through /api/push (private Vercel Blob).
-// Every few seconds it reads new `Transfer` logs to those accounts on Hegotá devnet-0 (USDC, tEUR, and ETH through the
+// Every ten minutes it reloads the push subscriptions that accounts registered through /api/push (one document in the private
+// Vercel Blob store), so turning notifications on can take that long to start working. A reload is one read through the CDN
+// cache, which is billed only when it misses. If every one missed, ten minutes would still be 4,464 of the 10,000 reads that
+// Vercel's Hobby plan includes a month before it blocks Blob for 30 days. QRYPT_PUSH_REFRESH_MS changes it.
+// Every few seconds it reads new `Transfer` logs to those accounts on the Hegotá network in networks.json (USDC, tEUR, and ETH through the
 // EIP-7708 log from 0xff…fe) and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { del, get, list } from "@vercel/blob";
+import { get } from "@vercel/blob";
 import webpush, { WebPushError } from "web-push";
-import { createPublicClient, formatUnits, getAddress, http, parseAbiItem, zeroAddress, type Address } from "viem";
-import deployment from "../deployments/705632405.json" with { type: "json" };
-import { isPushEndpoint, PUSH_PREFIX, type PushRecord } from "../app/src/lib/push-format.ts";
+import { createPublicClient, formatUnits, getAddress, http, parseAbiItem, toHex, zeroAddress, type Address } from "viem";
+import { deployment } from "../packages/protocol/src/deployment.ts";
+import { hegota } from "../packages/protocol/src/hegota-network.ts";
+import { network } from "../packages/protocol/src/networks.ts";
+import { checkNetwork } from "../packages/protocol/src/profiles.ts";
+import { PUSH_PATH, sameSubscription, unsubscribe, type Subscriptions } from "../app/api/_push.ts";
+import { isPushEndpoint, type PushRecord } from "../app/src/lib/push-format.ts";
 import { ROOT, STATE_DIR } from "./lib/config.ts";
 
 process.loadEnvFile(resolve(STATE_DIR, "push.env"));
@@ -20,11 +27,13 @@ for (const name of ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "BLOB_READ_WRITE_TO
 }
 webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "https://qrypt.money", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
 
-const RPC = process.env.QPAY_NODE_RPC ?? deployment.rpc;
+const RPC = process.env.QPAY_NODE_RPC ?? network.rpc;
 const STATE_FILE = process.env.QRYPT_PUSH_STATE ?? resolve(STATE_DIR, "push-watcher.json");
 const POLL_MS = 4_000;
-const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 60_000);
+const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 10 * 60_000);
 const MAX_RANGE = 500n;
+/** Accounts in one `eth_getLogs` filter, so that many subscriptions cannot grow it past what the node accepts. */
+const MAX_TOPICS = 500;
 /** After downtime, catch up at most this far back rather than notifying about old payments. */
 const MAX_CATCH_UP = 1_000n;
 const ETH_LOG_ADDRESS = "0xfffffffffffffffffffffffffffffffffffffffe";
@@ -36,36 +45,22 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 // --- subscriptions ---------------------------------------------------------------------------------------------
 
-/** Lowercase account -> its subscriptions, keyed by blob pathname. Records are immutable, so each is fetched once. */
-let byAccount = new Map<string, Map<string, PushRecord>>();
+/** Lowercase account -> its subscriptions. */
+let byAccount = new Map<string, PushRecord[]>();
+const total = () => [...byAccount.values()].reduce((n, records) => n + records.length, 0);
 
+/** One read through the CDN cache, which follows a change within a minute and bills only the first read after it. */
 async function refreshSubscriptions() {
-  const next = new Map<string, Map<string, PushRecord>>();
-  const known = new Map([...byAccount.values()].flatMap((m) => [...m]));
-  let cursor: string | undefined;
-  do {
-    const page = await list({ prefix: PUSH_PREFIX, cursor });
-    for (const blob of page.blobs) {
-      let record = known.get(blob.pathname);
-      if (!record) {
-        const got = await get(blob.pathname, { access: "private", useCache: false });
-        if (!got || got.statusCode !== 200) continue;
-        record = JSON.parse(await new Response(got.stream).text()) as PushRecord;
-      }
-      if (!isPushEndpoint(record.subscription.endpoint)) {
-        await del(blob.pathname);
-        continue;
-      }
-      const account = record.account.toLowerCase();
-      if (!next.has(account)) next.set(account, new Map());
-      next.get(account)!.set(blob.pathname, record);
-    }
-    cursor = page.hasMore ? page.cursor : undefined;
-  } while (cursor);
-  const before = [...byAccount.values()].reduce((n, m) => n + m.size, 0);
-  byAccount = next;
-  const after = [...next.values()].reduce((n, m) => n + m.size, 0);
-  if (after !== before) log(`${after} subscription(s) for ${next.size} account(s)`);
+  const got = await get(PUSH_PATH, { access: "private" });
+  const { records } = got?.statusCode === 200 ? ((await new Response(got.stream).json()) as Subscriptions) : { records: [] };
+  const before = total();
+  byAccount = new Map();
+  for (const r of records) {
+    if (!isPushEndpoint(r.subscription.endpoint)) continue;
+    const account = r.account.toLowerCase();
+    byAccount.set(account, [...(byAccount.get(account) ?? []), r]);
+  }
+  if (total() !== before) log(`${total()} subscription(s) for ${byAccount.size} account(s)`);
 }
 
 // --- tokens ----------------------------------------------------------------------------------------------------
@@ -87,14 +82,14 @@ async function notify(account: string, payload: { title: string; body: string; t
   const subs = byAccount.get(account);
   if (!subs) return;
   await Promise.all(
-    [...subs].map(async ([pathname, record]) => {
+    subs.map(async (record) => {
       try {
         await webpush.sendNotification(record.subscription, JSON.stringify(payload), { TTL: 3600, urgency: "high" });
         log(`pushed "${payload.title}" to ${short(account)} (${new URL(record.subscription.endpoint).hostname})`);
       } catch (e) {
         if (e instanceof WebPushError && (e.statusCode === 404 || e.statusCode === 410)) {
-          subs.delete(pathname);
-          await del(pathname);
+          byAccount.set(account, (byAccount.get(account) ?? []).filter((r) => r !== record));
+          await unsubscribe((r) => sameSubscription(r, record));
           log(`dropped an expired subscription for ${short(account)}`);
         } else {
           log(`push to ${short(account)} failed: ${(e as Error).message}`);
@@ -121,13 +116,19 @@ async function poll(last: bigint): Promise<bigint> {
   if (byAccount.size === 0) return head; // nobody to notify: skip ahead
   const from = last + 1n;
   const to = head - from >= MAX_RANGE ? from + MAX_RANGE - 1n : head;
-  const logs = await client.getLogs({
-    event: transfer,
-    address: [...WATCHED.keys()].map((a) => getAddress(a)),
-    args: { to: [...byAccount.keys()].map((a) => getAddress(a)) },
-    fromBlock: from,
-    toBlock: to,
-  });
+  const accounts = [...byAccount.keys()].map((a) => getAddress(a));
+  const logs = [];
+  for (let i = 0; i < accounts.length; i += MAX_TOPICS) {
+    logs.push(
+      ...(await client.getLogs({
+        event: transfer,
+        address: [...WATCHED.keys()].map((a) => getAddress(a)),
+        args: { to: accounts.slice(i, i + MAX_TOPICS) },
+        fromBlock: from,
+        toBlock: to,
+      })),
+    );
+  }
   for (const l of logs) {
     // ERC-721 Transfers share the topic but index the token id: four topics, no value.
     if (l.topics.length !== 3 || l.args.value === undefined || !l.args.to || !l.args.from) continue;
@@ -147,6 +148,7 @@ async function poll(last: bigint): Promise<bigint> {
 
 async function main() {
   chainId = await client.getChainId();
+  checkNetwork(hegota, toHex(chainId), (await client.getBlock({ blockNumber: 0n })).hash);
   const head = await client.getBlockNumber();
   const saved = loadCursor();
   let last = saved === null || saved > head || head - saved > MAX_CATCH_UP ? head : saved;
