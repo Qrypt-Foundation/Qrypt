@@ -7,7 +7,7 @@
 //    send one self-paid frame transaction. The pool must admit it and every frame must succeed, or this exits 1. The gas
 //    station's transactions have the same validation prefix, so they need the same answer.
 // 3. The sponsor's `pay` shape, which decides nothing by itself: a public pool is expected to refuse it (ADR 0005).
-// Sends real transactions and spends about 1 test ETH of the deployer's. Key files default to .qpay/hegota-<role>.key
+// Sends real transactions and spends a few thousandths of a test ETH of the deployer's at devnet prices. Key files default to .qpay/hegota-<role>.key
 // (QRYPT_QPAY moves the directory). Keys are read from files and never printed.
 import { readFileSync } from "node:fs";
 import {
@@ -85,12 +85,14 @@ note("deployV3", { tx: deployHash, gasUsed: deployReceipt.gasUsed, status: deplo
 const signer = decodeSigner(await call("eth_call", { to: account, data: SIGNER_CALLDATA }, "latest"));
 if (signer.key !== publicKey) throw Error("signer() does not return the key");
 
-const fundHash = await wallet.sendTransaction({ to: account, value: parseEther("1") });
+const baseFee = BigInt((await call<{ baseFeePerGas: Hex }>("eth_getBlockByNumber", "latest", false)).baseFeePerGas);
+const maxFeePerGas = baseFee * 2n + 10n ** 9n;
+/** What each transaction pays the recipient, and enough for both and their fees: neither may cost a million gas. */
+const PAYMENT = parseEther("0.0001");
+const fundHash = await wallet.sendTransaction({ to: account, value: 2n * (PAYMENT + 1_000_000n * maxFeePerGas) });
 await pub.waitForTransactionReceipt({ hash: fundHash, timeout: 90_000 });
 note("funded", `${formatEther(await pub.getBalance({ address: account }))} ETH`);
 
-const baseFee = BigInt((await call<{ baseFeePerGas: Hex }>("eth_getBlockByNumber", "latest", false)).baseFeePerGas);
-const maxFeePerGas = baseFee * 2n + 10n ** 9n;
 const recipient = privateKeyToAccount(generatePrivateKey()).address as Address;
 
 /** Submits one signed transaction and reports the pool's answer, the receipt and every frame's status and gas. */
@@ -130,7 +132,7 @@ async function submit(label: string, tx: HegotaTx) {
 
 const fees = { maxFeePerGas };
 const nonce = BigInt(await call("eth_getTransactionCount", account, "latest"));
-const self = buildV3({ chainId, account, publicKey, nonce, fees, calls: [paymentCall(recipient, parseEther("0.01"))], payment: { kind: "self" } });
+const self = buildV3({ chainId, account, publicKey, nonce, fees, calls: [paymentCall(recipient, PAYMENT)], payment: { kind: "self" } });
 const selfTx = signHegota(self.tx, lean);
 const selfResult = await submit("self", selfTx);
 if (selfResult.admitted && selfResult.included) {
@@ -150,7 +152,7 @@ if (option("usdc")) {
 const nonce2 = BigInt(await call("eth_getTransactionCount", account, "latest"));
 const sponsored = buildV3({
   chainId, account, publicKey, nonce: nonce2, fees,
-  calls: [paymentCall(recipient, parseEther("0.01"))],
+  calls: [paymentCall(recipient, PAYMENT)],
   payment: { kind: "sponsor", sponsor, usdc, usdcPerEth: 3000n * 10n ** 6n },
 });
 const leanSigned = signHegota(sponsored.tx, lean);
