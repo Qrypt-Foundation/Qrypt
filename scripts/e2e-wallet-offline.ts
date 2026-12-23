@@ -261,19 +261,33 @@ scenario("a station that does not answer", async (w) => {
   assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
   ok("once the station is back, the wallet finishes what the user signed");
 
-  chain.eth.set(address, 0n);
-  chain.head++;
+  // It went out by itself. The user, who last read that it had not, sends the same again.
+  await d.review("1");
+  await d.alert(/Your earlier transaction \(1 USDC\) has gone through after all, so nothing more was sent\. To send it a second time, review it again\./);
+  assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
+  ok("sending it again after it landed stops once, and says so");
+});
+
+scenario("sending again after a lost answer", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
   await d.context.route("**/api/station", (route) => route.abort());
   await d.review("1");
   await d.sign();
   await d.alert(/The gas station did not answer\. It may still arrive\. If you send it again, only one of the two can go through\./);
   await d.context.unroute("**/api/station");
   const before = await d.signatures();
+  await d.visit();
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "1");
+  assert.equal(await d.signatures(), before, "the same bytes went out");
   await d.review("1");
+  await d.alert(/has gone through after all, so nothing more was sent/);
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  await d.click("Review payment");
   await d.sign();
-  await d.settled(address, (e) => e.status === "included" && e.nonce === "3");
-  assert.equal(await d.signatures(), before);
-  ok("no answer at all: it may be out, and the next try offers the same bytes");
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "2");
+  assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
+  ok("the first went out later by itself, and a second payment is one the user asked for twice");
 });
 
 scenario("nodes that disagree", async (w) => {

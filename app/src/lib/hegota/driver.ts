@@ -137,6 +137,8 @@ type Attempt = Activity & {
   raw?: Hex
   /** A rotation's new key, so the wallet adopts only rotations this device made. */
   next?: Hex
+  /** It was held up once, so the user may have given up on it, or been told that sending it again cannot pay twice. */
+  late?: boolean
 }
 /** An attempt that never changed the account and never will. */
 const over = (a: Attempt) => ["rejected", "dropped", "failed"].includes(a.status)
@@ -147,7 +149,11 @@ function history(address: Address): Attempt[] {
   return Array.isArray(entries) ? entries : []
 }
 function write(address: Address, entries: Attempt[]) {
-  const kept = entries.slice(0, 50).map((a) => (unsettled(a) ? a : { ...a, raw: undefined }))
+  const kept = entries.slice(0, 50).map((a) => ({
+    ...a,
+    raw: unsettled(a) ? a.raw : undefined,
+    late: a.late || a.status === "delayed" || undefined,
+  }))
   keep(localStorage, journal(address), JSON.stringify(kept))
 }
 const unsettled = (a: Attempt): a is Attempt & Unsettled =>
@@ -994,6 +1000,21 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           throw needsFunds(Error(live ? SPONSOR_OFF : refusal() + TO_SEND_NOW, { cause: e }))
         }
       }
+      /**
+       * A payment that was held up can land by itself before the user sends it again. A new review builds on the next nonce,
+       * so both would go through. The same one again therefore stops once, and says what happened to the first.
+       */
+      function assertOnce(kind: Activity["kind"], label: string, to?: Address) {
+        // A rotation or a signature does nothing twice, and different signatures share a label.
+        if (kind === "rotate" || kind === "sign") return
+        const same = history(key.account).filter((a) => a.late && a.kind === kind && a.label === label && a.to === to)
+        if (same.some((a) => unsettled(a) && BigInt(a.nonce ?? 0) < state.nonce))
+          throw new Changed("The network has moved past your earlier transaction (" + label + "), and the wallet is checking whether it went through. Try again in a minute.")
+        const arrived = same.find((a) => a.status === "included")
+        if (!arrived) return
+        write(key.account, history(key.account).map((a) => (a.hash === arrived.hash ? { ...a, late: false } : a)))
+        throw new Changed("Your earlier transaction (" + label + ") has gone through after all, so nothing more was sent. To send it a second time, review it again.")
+      }
       function review(
         intent: Review["intent"],
         make: Maker,
@@ -1013,6 +1034,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             "Your wallet is moving to a fresh key. Try again in a moment."
           )
         assertIdle(key.account)
+        assertOnce(intent.kind, opts.label, opts.to)
         const planned = plan(make, state)
         const fresh = async () => {
           const now = await accountState(key.account, await head())
