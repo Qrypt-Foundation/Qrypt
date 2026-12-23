@@ -107,7 +107,7 @@ function when(seconds: unknown) {
 }
 const by = (seconds: unknown) => {
   const date = when(seconds)
-  return date ? "It has to be used before " + date + "." : "It can be used at any time."
+  return date ? "The signature has to be used before " + date + "." : "The signature can be used at any time."
 }
 
 /** A permit in plain words: who may spend how much of what, and until when. */
@@ -131,7 +131,7 @@ function describePermit(type: string, m: Json, contract: unknown, account: Addre
   if (type.includes("TransferFrom")) {
     const items = (Array.isArray(m.permitted) ? m.permitted : [m.permitted]) as Json[]
     return [
-      ...items.map((p) => "This lets " + spender + " take up to " + sum(p.token, p.amount) + " from this account, once."),
+      ...items.map((p) => "This lets " + spender + " take " + (num(p.amount) >= UNLIMITED ? "" : "up to ") + sum(p.token, p.amount) + " from this account, once."),
       by(m.deadline),
     ]
   }

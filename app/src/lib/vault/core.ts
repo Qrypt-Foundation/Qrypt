@@ -118,8 +118,11 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie", group = na
     }
     return Date.now() - s.lastActive < AUTO_LOCK_MS ? s : undefined
   }
-  const startSession = async (dataKey: Uint8Array) =>
-    backend.write("session", SESSION, { dataKey: toHex(dataKey), lastActive: Date.now(), epoch: await epoch() } satisfies Session)
+  const startSession = async (dataKey: Uint8Array) => {
+    // Without an epoch to end, Lock could not reach this session from another tab.
+    if (!(await epoch())) await backend.write("local", EPOCH, toHex(random(8))).catch(() => undefined)
+    await backend.write("session", SESSION, { dataKey: toHex(dataKey), lastActive: Date.now(), epoch: await epoch() } satisfies Session)
+  }
   const unlocked = async () => {
     const s = await readSession()
     if (!s) throw new Error("Unlock the wallet first.")
@@ -245,7 +248,8 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie", group = na
     /** Ends every session of the group: this one, its siblings' and the ones other tabs hold. */
     async lock() {
       await backend.remove("session", SESSION)
-      await backend.write("local", EPOCH, toHex(random(8)))
+      // With no room for a new epoch, taking the old one away ends the same sessions.
+      await backend.write("local", EPOCH, toHex(random(8))).catch(() => backend.remove("local", EPOCH))
       await dropEnded()
     },
 

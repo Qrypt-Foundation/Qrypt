@@ -3,14 +3,14 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
-import { encodeFunctionData, erc20Abi, type Address } from "viem";
+import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
 import { decodeHegota, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
-import { LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
+import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
-import { Chain, Device, PASSWORD, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, pkOf, valueOf } from "./lib/offline-chain.ts";
+import { Chain, Device, PASSWORD, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, origin, pkOf, valueOf } from "./lib/offline-chain.ts";
 
 type World = { chain: Chain; services: Services; d: Device };
 const scenarios: [string, (w: World) => Promise<void>][] = [];
@@ -252,7 +252,7 @@ scenario("a station that does not answer", async (w) => {
   services.refusal = { error: "upstream timed out", status: 502, times: 99 };
   await d.review("1");
   await d.sign();
-  await d.alert(/The gas station did not answer\. It may still arrive\. If you send it again, only one of the two can go through\./);
+  await d.alert(/The gas station is not answering, so this has not gone out\. .* To send now, add test ETH/);
   assert.equal((await d.journal(address))[0].status, "delayed");
   const signed = await d.signatures();
   services.refusal = null;
@@ -260,6 +260,20 @@ scenario("a station that does not answer", async (w) => {
   assert.equal(await d.signatures(), signed);
   assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
   ok("once the station is back, the wallet finishes what the user signed");
+
+  chain.eth.set(address, 0n);
+  chain.head++;
+  await d.context.route("**/api/station", (route) => route.abort());
+  await d.review("1");
+  await d.sign();
+  await d.alert(/The gas station did not answer\. It may still arrive\. If you send it again, only one of the two can go through\./);
+  await d.context.unroute("**/api/station");
+  const before = await d.signatures();
+  await d.review("1");
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "3");
+  assert.equal(await d.signatures(), before);
+  ok("no answer at all: it may be out, and the next try offers the same bytes");
 });
 
 scenario("nodes that disagree", async (w) => {
@@ -344,27 +358,23 @@ scenario("sending again at the same nonce", async (w) => {
   const [first] = chain.pool;
   await d.review("25");
   await d.sign();
-  await d.settled(address, (e) => e.status === "pending");
-  assert.equal(chain.pool.length, 1);
+  await wait("the pool to take the second in place of the first", () => chain.pool.length === 1 && chain.pool[0] !== first);
   const [second] = chain.pool;
-  assert.notEqual(second, first, "the pool took the second in place of the first");
   assert.equal(decodeHegota(second).nonce, decodeHegota(first).nonce, "both use one nonce");
   // Another node kept the first and includes it. The second can no longer land.
   chain.include(first);
   await assert.rejects(async () => chain.include(second), /nonce is not current/);
   await d.page.reload();
-  await d.settled(address, (e) => e.status === "pending" || e.status === "delayed");
-  chain.head += 1;
-  await d.page.reload();
   await d.see("75.00");
-  chain.head += FINAL_BLOCKS + 1;
-  await d.page.reload();
   await d.settled(address, (e) => e.status === "dropped");
   const entries = await d.journal(address);
   assert.deepEqual(entries.map((e) => e.status), ["dropped", "included"]);
   assert.equal(chain.held(USDC, RECIPIENT), 25n * UNIT, "paid once");
   assert.equal(spent(w, address, 1n).length, 1);
-  ok("the recipient was paid once; the other is dropped only after the nonce passed it");
+  await d.see("Only one of the two could go through, and the earlier one did:");
+  await d.see("Payment, 25 USDC to 0x1111");
+  await d.see("This one cost nothing.");
+  ok("the recipient was paid once, and the card names the payment that went through (R4)");
 });
 
 async function replacePhrase({ d }: World) {
@@ -507,7 +517,7 @@ scenario("rotate the key through the station", async (w) => {
   await d.visit("#rotate");
   await d.page.locator("aside nav").getByRole("button", { name: "Rotate key", exact: true }).click();
   await d.click("Rotate to the next key");
-  await d.see("Review key change");
+  await d.see("Review key rotation");
   assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC/);
   await d.sign();
   assert.equal((await d.settled(address)).via, "station");
@@ -571,6 +581,325 @@ scenario("a dapp asks for a payment", async (w) => {
   assert.match((await refused.answer).error!.message, /The sponsor is out for today\. Try again tomorrow\. To send now, add test ETH/);
   assert.equal(chain.mined.length, 1);
   ok("a refusal reaches the dapp in the same words");
+});
+
+/** Removes the open or locked account's wallet from its menu, after reading what the confirmation says. */
+async function removeWallet(d: Device, account: number, says?: RegExp) {
+  await d.page.goto(origin + "/app?account=" + account);
+  await d.page.getByRole("button", { name: new RegExp("Account " + account) }).first().click();
+  await d.page.getByRole("menuitem", { name: "Remove this wallet from this device" }).click();
+  await d.page.getByText("Remove this wallet from this device?").waitFor();
+  if (says) await d.alert(says);
+  else assert.equal(await d.page.getByRole("alertdialog").getByRole("alert").count(), 0, "no warning where nothing is unfinished");
+  await d.click("I have my phrase, remove it");
+  await d.page.waitForURL(origin + "/app");
+}
+const unlock = async (d: Device) => {
+  await d.page.locator("#unlock-password").fill(PASSWORD);
+  await d.click("Unlock with password");
+  await d.address();
+};
+const SILENT = { error: "upstream timed out", status: 502, times: 999 };
+
+scenario("remove the new phrase while its sweep never went out (R1)", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  const { target } = await replacePhrase(w);
+  services.refusal = { ...SILENT };
+  await d.sign();
+  await d.alert(/The gas station is not answering, so this has not gone out/);
+  await removeWallet(d, 2, /The move from Account 1 into this wallet stops here\. Nothing has moved, and nothing will\./);
+  assert.deepEqual(await d.journal(address), [], "its signed bytes are gone");
+  services.refusal = null;
+  await unlock(d);
+  await d.visit("#phrase");
+  await d.page.getByRole("button", { name: "Replace recovery phrase" }).waitFor();
+  assert.equal(await d.page.getByText("is not finished").count(), 0);
+  const asked = services.stationTxs.length;
+  await new Promise((r) => setTimeout(r, 14_000));
+  assert.equal(services.stationTxs.length, asked);
+  assert.equal(chain.held(USDC, target), 100n * UNIT, "only its own grant");
+  ok("the station came back and nothing moved to the removed phrase");
+
+  // Another account takes the slot. The old move does not come back with it.
+  await d.page.getByRole("button", { name: /Account 1/ }).first().click();
+  await d.page.getByRole("menuitem", { name: /Add account/ }).click();
+  await d.page.waitForURL(/account=2/);
+  assert.notEqual(await d.address(), target);
+  await d.visit("", 1);
+  await unlock(d);
+  await d.visit("#phrase", 1);
+  await d.page.getByRole("button", { name: "Replace recovery phrase" }).waitFor();
+  assert.equal(await d.page.getByText("is not finished").count(), 0);
+  ok("nor does the account that takes its slot inherit the move");
+});
+
+scenario("remove a phrase while its sweep may be out (R1)", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  const { target } = await replacePhrase(w);
+  chain.holding = true;
+  await d.sign();
+  await wait("the sweep", () => chain.pool.length === 1);
+  const [sweep] = chain.pool;
+  await removeWallet(d, 2, /Everything in Account 1 is being moved into this wallet, and that can still arrive after you remove it\. Then only the 24 words of this wallet open it\. Keep them\./);
+  const [entry] = await d.journal(address);
+  assert.deepEqual([entry.kind, entry.status, entry.raw], ["sweep", "delayed", undefined]);
+  ok("the confirmation says it can still arrive and to keep the new words");
+  // The nodes lose it. This device must not bring it back.
+  chain.pool = [];
+  const offered = chain.offered.length;
+  await unlock(d);
+  await d.see("This may still move everything to a wallet you removed from this device.");
+  await new Promise((r) => setTimeout(r, 14_000));
+  assert.equal(chain.offered.length, offered, "it is never offered again");
+  chain.pool = [sweep];
+  await d.review("1");
+  await d.sign();
+  await wait("the payment to replace the sweep", () => chain.pool.length === 1 && chain.pool[0] !== sweep);
+  chain.holding = false;
+  chain.include(chain.pool[0]);
+  await d.settled(address, (e) => e.kind === "send" && e.status === "included");
+  assert.equal(chain.held(USDC, target), 100n * UNIT, "only its own grant");
+  ok("the next payment takes its place at the same nonce");
+});
+
+scenario("remove the old phrase before the move is finished (R1)", async (w) => {
+  const { services, d } = w;
+  const { address } = await funded(w);
+  services.onboardRefuses = (a) => a !== address;
+  await replacePhrase(w);
+  await d.sign();
+  await d.alert(/Nothing has moved\. Your new phrase is kept as Account 2/);
+  await removeWallet(d, 1, /The move to Account 2 is not finished\. What has not moved stays in Account 1, and only the 24 words of this wallet open it\./);
+  ok("the confirmation says the assets stay with the words that are going");
+});
+
+scenario("many tries while the station is down (R2, R6)", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  const signed = await d.signatures();
+  // Once it is back, the station judges the price as the server does (offline-chain.ts): at most one and a half times today's.
+  services.refusal = { ...SILENT };
+  await d.review("1");
+  const line = await d.feeLine();
+  for (let i = 0; i < 6; i++) {
+    if (i) await d.review("1");
+    assert.equal(await d.feeLine(), line, "the fee does not rise");
+    await d.sign();
+    await d.alert(/The gas station is not answering, so this has not gone out.*To send now, add test ETH/);
+  }
+  assert.equal(new Set(services.stationTxs).size, 1, "always the same signed bytes");
+  assert.equal(await d.signatures(), signed + 1, "one signature");
+  assert.equal((await d.journal(address)).length, 1);
+  ok("six tries: one signature, one price, and the message says what is wrong and what to do");
+
+  const asked = services.stationTxs.length;
+  await new Promise((r) => setTimeout(r, 40_000));
+  assert(services.stationTxs.length - asked <= 1, "an idle tab backs off");
+  ok("an idle tab asked " + (services.stationTxs.length - asked) + " times in 40 s");
+  services.refusal = null;
+  await d.visit();
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(await d.signatures(), signed + 1);
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("the station is back: the same bytes went through");
+});
+
+scenario("replacing until the station would refuse (R2)", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  chain.holding = true;
+  let sent = 0;
+  for (; sent < 8; sent++) {
+    await d.review("1");
+    const dear = d.page.getByRole("alert").filter({ hasText: "the gas station does not pay more to replace them again" });
+    await d.page.getByRole("button", { name: "Sign and send" }).or(dear).first().waitFor();
+    if (await dear.count()) {
+      assert.match(await dear.innerText(), /Wait until one goes through\. To send now, add test ETH/);
+      break;
+    }
+    const before = chain.pool[0];
+    await d.sign();
+    await wait("the replacement", () => chain.pool.length === 1 && chain.pool[0] !== before);
+    chain.head += LATE_BLOCKS + 1;
+    await d.page.reload();
+    await d.see("it may still arrive");
+  }
+  assert(sent >= 4 && sent < 8, "stopped after " + sent);
+  chain.fund(address, 10n ** 15n);
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  assert.equal(services.owed.length, 0);
+  ok("after " + sent + " held transactions the wallet says so before signing, and test ETH is a way out");
+});
+
+scenario("a receipt that arrives late (R5)", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  chain.fund(address, 10n ** 16n);
+  let behind = true;
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => (behind && method === "eth_getTransactionReceipt" ? null : rpc(method, params));
+  await d.review("25");
+  await d.sign();
+  await wait("inclusion", () => chain.mined.length === 1);
+  await d.page.reload();
+  await d.see("75.00");
+  chain.head += FINAL_BLOCKS + 1;
+  await d.page.reload();
+  await d.settled(address, (e) => e.status === "dropped");
+  await d.see("no block shows it so far. Check your balance before you send it again.");
+  behind = false;
+  await d.settled(address, (e) => e.status === "included");
+  await d.page.getByText("no block shows it so far").waitFor({ state: "detached" });
+  ok("dropped for want of a receipt, and included once a node had it");
+});
+
+scenario("a full browser storage (R7)", async (w) => {
+  const { chain, d } = w;
+  await funded(w);
+  const other = await d.context.newPage();
+  await other.goto(origin + "/app");
+  await other.locator("#unlock-password").fill(PASSWORD);
+  await other.getByRole("button", { name: "Unlock with password", exact: true }).click();
+  await other.getByRole("button", { name: "Copy wallet address" }).waitFor();
+  const signed = await d.signatures();
+  await d.review("1");
+  await d.feeLine();
+  await d.page.evaluate(() => {
+    for (let size = 1 << 20, n = 0; size >= 1; )
+      try {
+        localStorage.setItem("filler" + n++, "x".repeat(size));
+      } catch {
+        size >>= 1;
+      }
+  });
+  await d.sign();
+  await d.alert("This browser has no storage left for Qrypt, so nothing was signed or sent.");
+  assert.equal(await d.signatures(), signed);
+  assert.equal(chain.offered.length, 0);
+  ok("a plain message, and nothing was signed or sent");
+  await d.click("Lock wallet");
+  await d.page.locator("#unlock-password").waitFor();
+  await other.locator("#unlock-password").waitFor();
+  const left = (p: typeof other) => p.evaluate(() => Object.keys(sessionStorage).filter((k) => k.endsWith(".session")));
+  assert.deepEqual([...(await left(d.page)), ...(await left(other))], []);
+  ok("Lock still ends the sessions of both tabs");
+});
+
+scenario("notifications of a removed wallet (R8)", async (w) => {
+  const { d } = w;
+  // tsx names the functions of the next script through a helper the page does not have.
+  await d.context.addInitScript("globalThis.__name = (f) => f");
+  await d.context.addInitScript(() => {
+    const at = "stub.push";
+    const subscription = () => {
+      const endpoint = localStorage.getItem(at);
+      return endpoint && { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: "p", auth: "a" } }), unsubscribe: async () => (localStorage.removeItem(at), true) };
+    };
+    const registration = {
+      pushManager: {
+        getSubscription: async () => subscription(),
+        subscribe: async () => (localStorage.setItem(at, "https://fcm.googleapis.com/" + crypto.randomUUID()), subscription()),
+      },
+      showNotification: async () => undefined,
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: { ready: Promise.resolve(registration), getRegistration: async () => registration, register: async () => registration } });
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
+    Notification.requestPermission = async () => "granted";
+  });
+  const records: { account: string; endpoint: string }[] = [];
+  await d.context.route("**/api/push", (route) => {
+    const { record } = route.request().postDataJSON();
+    records.push({ account: lower(record.account), endpoint: record.subscription.endpoint });
+    return route.fulfill({ json: { ok: true } });
+  });
+  const { address } = await funded(w);
+  const { target } = await replacePhrase(w);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  const turnOn = async (account: number) => {
+    await d.visit("#settings", account);
+    const toggle = d.page.getByRole("switch", { name: "Payment received" });
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false", "off until this account turns it on");
+    await toggle.click();
+    await d.page.locator('[role=switch][aria-checked="true"]').waitFor();
+  };
+  await turnOn(1);
+  await d.visit("", 2);
+  await unlock(d);
+  await turnOn(2);
+  assert.deepEqual(records.map((r) => r.account), [address, target]);
+  assert.equal(records[0].endpoint, records[1].endpoint, "one subscription for the site");
+  await removeWallet(d, 1);
+  assert.equal(await d.page.evaluate(() => localStorage.getItem("stub.push")), null, "the removed account's subscription ended");
+  await d.page.goto(origin + "/app?account=2");
+  await unlock(d);
+  await wait("Account 2 to register again", () => records.length === 3);
+  assert.equal(records[2].account, target);
+  assert.notEqual(records[2].endpoint, records[0].endpoint);
+  await d.visit("#settings", 2);
+  await d.page.locator('[role=switch][aria-checked="true"]').waitFor();
+  assert.equal(records.length, 3);
+  ok("removing one account ends its notifications, and the other's start again when it opens");
+});
+
+scenario("restore at key index 12 (W7)", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.keys.set(account, await pkOf(phrase, 0, 12));
+  chain.nonce.set(account, 20n);
+  chain.head = 30_000;
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => {
+    const { address, topics, fromBlock, toBlock } = (params[0] ?? {}) as { address?: Address; topics?: Hex[]; fromBlock?: Hex; toBlock?: Hex };
+    if (method !== "eth_getLogs" || topics?.[0] !== EVENT_V3.SignerRotated) return rpc(method, params);
+    assert.equal(lower(address!), account);
+    assert(Number(toBlock) - Number(fromBlock) < 1000, "the relay's range limit");
+    return Array.from({ length: 12 }, (_, i) => 2_000 * (i + 1)).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
+  };
+  let workers = 0;
+  let live = 0;
+  let most = 0;
+  d.page.on("worker", (worker) => {
+    workers++;
+    most = Math.max(most, ++live);
+    worker.on("close", () => live--);
+  });
+  const start = Date.now();
+  await d.restore(phrase);
+  assert.equal(await d.address(), account);
+  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 13));
+  assert(workers <= 9, workers + " signer workers");
+  assert(most <= 4, most + " at once");
+  ok(`${workers} signer workers, at most ${most} at once, ${Math.round((Date.now() - start) / 1000)} s with the securing rotation`);
+  workers = 0;
+  await d.page.reload();
+  await d.address();
+  assert.equal(workers, 0);
+  ok("and a page load derives nothing (R9)");
+});
+
+scenario("securing while the station is down (R10)", async (w) => {
+  const { chain, services, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.nonce.set(account, 2n);
+  services.refusal = { ...SILENT };
+  await d.restore(phrase);
+  await d.see("Could not secure your wallet", 240_000);
+  await d.see("The gas station is not answering, so this has not gone out.");
+  await d.see("A little test ETH at this address pays the network fee.");
+  assert(!services.asked.includes("POST /api/onboard"), "a silent station is not a missing grant");
+  services.refusal = null;
+  await d.click("Try again");
+  assert.equal(await d.address(), account);
+  assert.equal(new Set(services.stationTxs).size, 1, "the same rotation, signed once");
+  assert.equal(chain.mined.length, 1);
+  ok("the screen names the reason, and trying again sends the rotation it had signed");
 });
 
 const chosen = pick(scenarios.map(([name]) => name), process.argv.slice(2));

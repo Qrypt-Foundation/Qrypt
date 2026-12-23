@@ -92,7 +92,7 @@ test("ERC-2612 Permit: the allowance has no end date, and another owner is named
   });
   const mine = await typed(permit(ME));
   assert(mine.text.includes(`This lets ${SPENDER} spend 2.5 test USDC from this account, with no end date.`));
-  assert(mine.text.includes("It has to be used before "));
+  assert(mine.text.includes("The signature has to be used before "));
   assert(!mine.text.includes("another account"));
   assert((await typed(permit(SPENDER))).text.includes("It is about another account, " + SPENDER));
 });
