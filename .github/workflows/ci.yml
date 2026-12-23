@@ -80,7 +80,8 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
       - if: steps.browsers.outputs.cache-hit != 'true'
         run: pnpm exec playwright install chromium
-      - run: pnpm exec playwright install-deps chromium
+      # The runner image has every library Chromium needs. Asking apt for them anyway once took nine minutes on a slow mirror.
+      - run: node -e "require('playwright').chromium.launch().then((b) => b.close())" || pnpm exec playwright install-deps chromium
       - run: pnpm test:offline "$GROUP"
         env:
           GROUP: ${{ matrix.group }}
