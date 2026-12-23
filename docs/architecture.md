@@ -79,13 +79,13 @@ The address is CREATE2 through the Arachnid deployer `0x4e59…956c`, salt 0, ov
 
 | Refusal | Status | Meaning |
 | --- | ---: | --- |
-| `sponsor-cap` | 503 | The day's total is used up, or the sponsor is out of test ETH |
+| `sponsor-cap` | 503 | The day's total is used up |
 | `sponsor-account-limit` | 429 | This account has used its share of the day |
 | `station-ip-limit` | 429 | Too many requests from this network address |
-| `sponsor-off` | 503 | The mode does not offer this |
+| `sponsor-off` | 503 | The mode does not offer this, or the sponsor is out of test ETH |
 | `stale` | 409 | The nonce or the balance moved. The wallet rebuilds. |
 
-The sponsor cannot move a user's funds. Only the account's key approves anything. If the sponsor is down, an account that holds test ETH can still pay for itself. What the sponsor risks is a top-up whose payment is never submitted: one maximum fee per account and nonce, inside the limits above.
+The sponsor cannot move a user's funds. Only the account's key approves anything. If the sponsor is down, an account that holds test ETH can still pay for itself. What the sponsor risks is an account that races another transaction to the same nonce and keeps the top-up: one maximum fee per account and nonce, inside the limits above.
 
 ## Onboarding
 
