@@ -20,8 +20,8 @@ import {
   SIGNER_CALLDATA,
   identityV3,
 } from "../../packages/protocol/src/hegota-account/index.ts";
-import { checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.ts";
-import { Refusal as ServiceRefusal, checkPrice, checked, policyOf, terms } from "../../app/api/_sponsor.ts";
+import { SPONSOR_MAX_TIP_WEI, checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.ts";
+import { Refusal as ServiceRefusal, checkPrice, checked, terms } from "../../app/api/_sponsor.ts";
 import { profile } from "../../app/src/lib/hegota/profile.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
@@ -313,12 +313,11 @@ export class Services {
     if (this.mode !== "station") return refuse({ error: "The gas station is off.", code: "sponsor-off", status: 503 });
     const tx = decodeHegota(raw);
     const account = lower(tx.sender);
-    const balance = this.chain.ethOf(account);
     let topUp: bigint;
     try {
-      const state = { code: this.chain.code.get(account) ?? "0x", signer: this.chain.signerOf(account), nonce: this.chain.nonce.get(account) ?? 0n, usdcBalance: this.chain.held(USDC, account), balance };
-      const policy = policyOf({ ...state, pendingBalance: balance, sponsorEth: 0n, baseFee: BASE_FEE });
-      ({ topUp } = checked(() => checkStationV3(tx, { ...policy, ...state })));
+      const { code, nonce } = this.chain;
+      const state = { code: code.get(account) ?? "0x", signer: this.chain.signerOf(account), nonce: nonce.get(account) ?? 0n, usdcBalance: this.chain.held(USDC, account), balance: this.chain.ethOf(account) } as const;
+      ({ topUp } = checked(() => checkStationV3(tx, { ...terms(), ...state, chainId: network.chainId, maxTipWei: SPONSOR_MAX_TIP_WEI })));
       if (topUp) checkPrice(tx, BASE_FEE);
     } catch (e) {
       if (!(e instanceof ServiceRefusal)) throw e;

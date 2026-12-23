@@ -1,8 +1,8 @@
 import { isAddress, isHex, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
-import { bursting, BURST_MESSAGE, clientIp, grantOf, lookupsPerIp, RECORDS_LIMIT_MESSAGE, recordsPerIp } from "./_limits.js"
-import { keepsRecords, peek, StoreMissing, update } from "./_store.js"
+import { bursting, BURST_MESSAGE, clientIp, grantOf, LOOKUPS_MESSAGE, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
+import { keepsRecords, peek, update } from "./_store.js"
 
 export const config = { maxDuration: 30 }
 
@@ -24,7 +24,8 @@ export const config = { maxDuration: 30 }
  * A key costs nothing to make, so an account that is not deployed may write only if its onboarding is on its way (a wallet
  * saved right after it was created), if it replaces its own record, or if a deployed member co-signs (Replace recovery
  * phrase, which saves the new phrase before it moves anything). A network (IP address) writes at most RECORDS_IP_LIMIT
- * records a UTC day, shared with push.
+ * records a UTC day and an account at most 10, shared with push. Lookups need no key, so each instance reads the store for
+ * at most 60 a day, 15 for one network, and answers 429 after that (`takeLookup`). Saves go on.
  * A record is exactly { v: 2, account, iv (12 bytes), ct (48 bytes: 32 of entropy and the 16-byte tag), prfSalt (16 to 32 bytes) }.
  */
 const path = (id: Hex) => `recovery/${id}/records.json`
@@ -63,15 +64,34 @@ interface Records {
   records: RecoveryRecord[]
 }
 
+/**
+ * What this instance read or wrote in the last half minute, ids without records too, so that asking again costs the store
+ * nothing. Another instance's save shows here at most that much later.
+ */
+const known = new Map<Hex, { records: RecoveryRecord[]; until: number }>()
+function remembered(id: Hex): RecoveryRecord[] | undefined {
+  const k = known.get(id)
+  if (k && Date.now() < k.until) return k.records
+  known.delete(id)
+}
+function remember(id: Hex, records: RecoveryRecord[]) {
+  if (known.size >= 5_000) known.clear()
+  known.set(id, { records, until: Date.now() + 30_000 })
+  return records
+}
+
 export async function GET(request: Request): Promise<Response> {
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
-  if (!keepsRecords()) return json({ error: new StoreMissing().message }, 500)
+  if (!keepsRecords()) return json({ error: "passkey recovery is not set up on this site" }, 500)
   const id = new URL(request.url).searchParams.get("id")
   if (!validId(id)) return json({ error: "id must be a 32-byte hex hash" }, 400)
-  if (!lookupsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
-  let records: RecoveryRecord[]
+  let records: RecoveryRecord[] | undefined
   try {
-    records = (await peek<Records>(path(id)))?.records ?? []
+    records = remembered(id)
+    if (!records) {
+      if (!takeLookup(clientIp(request))) return json({ error: LOOKUPS_MESSAGE }, 429)
+      records = remember(id, (await peek<Records>(path(id)))?.records ?? [])
+    }
   } catch {
     return json({ error: "could not reach the store" }, 502)
   }
@@ -80,7 +100,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function PUT(request: Request): Promise<Response> {
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
-  if (!keepsRecords()) return json({ error: new StoreMissing().message }, 500)
+  if (!keepsRecords()) return json({ error: "passkey recovery is not set up on this site" }, 500)
   const body = await signedBody<{ id: unknown; record: unknown; ts: unknown; auth: unknown; member: { account?: unknown; auth?: unknown } }>(request)
   if (!body) return json({ error: "expected a JSON body" }, 400)
   const { id, ts, auth, member } = body
@@ -95,9 +115,9 @@ export async function PUT(request: Request): Promise<Response> {
   const authorized = await accountSigned(record.account, message, auth)
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
 
-  if (!lookupsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
-
   const save = async (): Promise<Response> => {
+    // A key without an account costs nothing, so its reads come out of the lookups' budget.
+    if (!authorized.deployed && !takeLookup(clientIp(request))) return json({ error: LOOKUPS_MESSAGE }, 429)
     const recorded = ((await peek<Records>(path(id)))?.records ?? []).map((r) => r.account)
     let cosigner: Address | null = null
     let established = authorized.deployed
@@ -110,14 +130,16 @@ export async function PUT(request: Request): Promise<Response> {
     const admission = admit(recorded, record.account, cosigner)
     if (!admission.ok) return json({ error: admission.error }, admission.status)
     if (!established && admission.joins && !(await grantOf(record.account))) return json({ error: "this account is not set up yet" }, 409)
-    if (!recordsPerIp.take(clientIp(request))) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
+    if (!recordsPerIp.take(clientIp(request)) || !recordsPerAccount.take(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
 
     // Admitted again on what is stored at the write, since another account may have joined meanwhile.
     const saved = await update<Records, Admission>(path(id), (doc) => {
       const records = doc?.records ?? []
       const result = admit(records.map((r) => r.account), record.account, cosigner)
       const others = records.filter((r) => r.account.toLowerCase() !== record.account.toLowerCase())
-      return { next: result.ok ? { records: [...others, record] } : undefined, result }
+      const next = result.ok ? { records: [...others, record] } : undefined
+      remember(id, next?.records ?? records)
+      return { next, result }
     })
     return saved.ok ? json({ ok: true }) : json({ error: saved.error }, saved.status)
   }

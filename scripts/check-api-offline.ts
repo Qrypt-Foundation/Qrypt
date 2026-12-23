@@ -6,17 +6,18 @@
 // Covers the relay's allowlist, the gas station's and the co-signing sponsor's refusals, the abuse limits under the attacks
 // of the devnet-1 review (findings S1 to S7), onboarding, who may write recovery and push records, and what each of these
 // costs of the Blob plan's monthly operations.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { encodeFunctionResult, toHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { LeanSphincs, SEED_LEN, signDigest } from "../packages/lean/hegota/protocol.ts";
-import { encodeHegota, txHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
+import { encodeHegota, maxGas, txHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { signHegota } from "../packages/protocol/src/hegota-sign.ts";
 import {
   ACCOUNT_V3_ABI,
   LEANSPHINCS_VERIFIER,
   RUNTIME_V3,
   SPONSOR_MAX_FEE_WEI,
+  STORAGE_SET_GAS,
   TIP_WEI,
   buildSweepV3,
   buildV3,
@@ -33,6 +34,7 @@ import { authMessage40, authorizeAccount } from "../packages/protocol/src/hegota
 import { deployment } from "../packages/protocol/src/deployment.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { recoveryMessage, type RecoveryRecord } from "../app/src/lib/recovery-format.ts";
+import { findRoute, swapCalls } from "../app/src/lib/swap.ts";
 import { pushMessage, type PushRecord } from "../app/src/lib/push-format.ts";
 import type { Subscriptions } from "../app/api/_push.ts";
 import { stub as blob } from "./lib/api-stub/blob.mjs";
@@ -43,6 +45,11 @@ const { check, failed } = checks();
 const env = (vars: Record<string, string | undefined>) => {
   for (const [k, v] of Object.entries(vars)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
 };
+/** Moves this process's clock forward. */
+let skew = 0;
+const realNow = Date.now;
+Date.now = () => realNow() + skew;
+const wait = (ms: number) => void (skew += ms);
 const node = await startNode(network.chainId, deployment.usdc as Address);
 const sponsorKey = generatePrivateKey();
 const onboardKey = generatePrivateKey();
@@ -89,6 +96,7 @@ function reset(account: Address = alice.address, eth = 0n) {
   node.mine();
   blob.blobs.clear();
   budget.forget();
+  limits.forgetCounts();
   Object.assign(node, { auto: true, pool: [], accepted: [], next: null, showsPending: false, frames: [], takesFrames: false });
   node.eth.set(SPONSOR, 10n ** 18n);
   fresh(account, eth);
@@ -112,6 +120,8 @@ const params = (over: Partial<BuildV3Params> = {}): BuildV3Params => ({
   payment: stationTerms(0n),
   ...over,
 });
+/** Calls worth more than a payment, for a request over a small limit. */
+const swap3 = () => Array.from({ length: 6 }, () => erc20TransferCall(USDC, DEAD, 1n));
 const sign = (tx: HegotaTx, ...signers: Key[]) => (signers.length ? signers : [alice]).reduce((t, k) => signHegota(t, k.signer), tx);
 let turn = 0;
 /** A network of its own per request unless a test names one, so that only the limit under test applies. */
@@ -190,7 +200,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   node.auto = false;
   const tx = sign(buildV3(params()).tx);
   const together = await Promise.all([askStation(tx), askStation(tx), askStation(tx)]);
-  check(together.every((r) => r.status === 200) && together.filter((r) => r.body.topUp.sent).length === 1 && node.accepted.length === 1, "three requests at once for one transaction: one top-up");
+  check(together.every((r) => r.status === 200) && new Set(together.map((r) => r.body.topUp.hash)).size === 1 && node.accepted.length === 1, "N3: three requests at once for one transaction share one top-up and one answer");
   // A pool takes a replacement at the same nonce only with both fee fields up by a tenth.
   const tenth = (n: bigint) => (n * 11n + 9n) / 10n;
   const bumped = { maxFeePerGas: tenth(price), priorityFeePerGas: tenth(TIP_WEI) };
@@ -213,13 +223,24 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   const tx = sign(buildV3(params()).tx);
   await askStation(tx);
   const [first] = node.pool.splice(0);
+  wait(4_000);
   const again = await askStation(tx);
   check(again.body.topUp.sent === false && node.pool.length === 1 && node.pool[0].hash === first.hash, "a top-up the node dropped is broadcast again, the very same transaction");
   node.pool = [];
   node.nonce.set(SPONSOR, first.nonce + 1);
+  budget.lookAgain();
+  wait(4_000);
+  const doubted = await askStation(tx);
+  wait(20_000);
+  const still = await askStation(tx);
+  check(!doubted.body.topUp.sent && !still.body.topUp.sent && node.accepted.length === 2, "N5: a used nonce without a receipt may be a node that lags, so for half a minute nothing more is sent");
+  wait(15_000);
   const retry = await askStation(tx);
   node.mine();
   check(retry.body.topUp.sent === true && node.eth.get(alice.address) === tx.maxFee && (await spentToday()) < 3n * tx.maxFee, "one whose nonce went to something else is replaced");
+  // Ends the station's own watch over these transactions, which runs for the rest of its minute.
+  wait(60_000);
+  await new Promise((r) => setTimeout(r, 2_200));
 }
 {
   reset();
@@ -292,17 +313,20 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   }
   check((await spentToday()) === 0n && !booked(alice.address), "S1: none of those requests is counted");
   node.eth.set(SPONSOR, 1n);
+  budget.lookAgain();
   await refuses("when the sponsor has no ETH", good, 503, "sponsor-off");
 }
 {
   // The caps, on the ETH that leaves.
   reset();
   const tx = sign(buildV3(params()).tx);
-  env({ SPONSOR_DAILY_CAP_WEI: tx.maxFee.toString(), SPONSOR_ACCOUNT_DAILY_WEI: (10n ** 18n).toString() });
+  env({ SPONSOR_DAILY_CAP_WEI: tx.maxFee.toString(), SPONSOR_ACCOUNT_DAILY_WEI: (10n ** 18n).toString(), SPONSOR_IP_DAILY_WEI: (10n ** 18n).toString() });
   const cap = await askStation(tx);
+  budget.forget();
   env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: tx.maxFee.toString() });
   const share = await askStation(tx);
-  env({ SPONSOR_ACCOUNT_DAILY_WEI: undefined, STATION_IP_LIMIT: "2" });
+  budget.forget();
+  env({ SPONSOR_ACCOUNT_DAILY_WEI: undefined, SPONSOR_IP_DAILY_WEI: ((tx.maxFee * 5n) / 2n).toString() });
   check(is(cap, 503, "sponsor-cap") && is(share, 429, "sponsor-account-limit") && !node.accepted.length, `over the day's cap (${told(cap)}) and the account's share (${told(share)}) nothing is sent`);
   const ip = "192.0.2.1";
   const from = async (n: number, network: string) => {
@@ -310,10 +334,10 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
     return askStation(sign(buildV3(params({ account: acct(n) })).tx), network);
   };
   const three = [await from(1, ip), await from(2, ip), await from(3, ip), await from(3, "192.0.2.2")];
-  check(three[0].body.topUp?.sent && three[1].body.topUp?.sent && is(three[2], 429, "station-ip-limit") && three[3].body.topUp?.sent, `S2: one network stops at STATION_IP_LIMIT (${told(three[2])}), another goes on`);
-  env({ STATION_IP_LIMIT: undefined });
-  check(limits.stationIpLimit() === 200 && budget.sponsorCapWei() === 5n * 10n ** 16n && budget.sponsorShareWei() === 5n * 10n ** 15n && limits.onboardLimit() === 5, "defaults: 200 sponsored transactions per network, 0.05 ETH in all and 0.005 per account, 5 grants per network a day");
-  check(200n * tx.maxFee < budget.sponsorCapWei() / 7n, "a network at its limit has used under a seventh of the day's cap");
+  check(three[0].body.topUp?.sent && three[1].body.topUp?.sent && is(three[2], 429, "station-ip-limit") && three[3].body.topUp?.sent, `S2, N2: one network stops at its share in wei, SPONSOR_IP_DAILY_WEI (${told(three[2])}), another goes on`);
+  env({ SPONSOR_IP_DAILY_WEI: undefined });
+  check(budget.sponsorCapWei() === 5n * 10n ** 16n && budget.sponsorShareWei() === 5n * 10n ** 15n && budget.sponsorIpWei() === 5n * 10n ** 15n && limits.onboardLimit() === 5, "defaults: 0.05 ETH a day in all, 0.005 per account and per network, 5 grants per network");
+  check(budget.sponsorIpWei() / (tx.maxFee + 3n * 10n ** 12n) >= 160n, `N2: that is ${budget.sponsorIpWei() / (tx.maxFee + 3n * 10n ** 12n)} payments from accounts without ETH`);
   const flood = [];
   for (let i = 0; i < 61; i++) flood.push(await call(station.POST, "POST", {}, { ip: "192.0.2.9" }));
   check(flood[59].status === 400 && is(flood[60], 429, "station-ip-limit"), "the 61st request of one network in a minute is refused before any work");
@@ -345,7 +369,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   // Parallel requests, and another instance writing between this one's read and its write.
   reset();
   const unit = 10n ** 13n;
-  env({ SPONSOR_DAILY_CAP_WEI: (5n * unit).toString(), SPONSOR_ACCOUNT_DAILY_WEI: (5n * unit).toString() });
+  env({ SPONSOR_DAILY_CAP_WEI: (5n * unit).toString(), SPONSOR_ACCOUNT_DAILY_WEI: (5n * unit).toString(), SPONSOR_IP_DAILY_WEI: (5n * unit).toString() });
   const book = (n: number, nonce = 1n, maxFee = unit) => budget.bookCosignature({ account: acct(n), nonce, maxFee, ip: String(n) });
   const { serially } = await import("../app/api/_store.ts");
   const twelve = await Promise.all(Array.from({ length: 12 }, (_, i) => serially("sponsor", () => book(i))));
@@ -353,7 +377,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   reset();
   await book(1, 2n);
   check((await book(1, 1n)) === "stale", "a nonce the account has moved past is not booked");
-  env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined });
+  env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined, SPONSOR_IP_DAILY_WEI: undefined });
 }
 
 // ---- The day's budget is the sponsor's own balance and nonce --------------------------------------------------------------
@@ -364,7 +388,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   };
   const cost = buildV3(params()).topUp;
   const cap = 10n ** 14n;
-  env({ SPONSOR_DAILY_CAP_WEI: cap.toString(), SPONSOR_ACCOUNT_DAILY_WEI: cap.toString() });
+  env({ SPONSOR_DAILY_CAP_WEI: cap.toString(), SPONSOR_ACCOUNT_DAILY_WEI: cap.toString(), SPONSOR_IP_DAILY_WEI: cap.toString() });
   const until = async (first: number, between: () => void) => {
     for (let n = first; ; n++) {
       const r = await from(n);
@@ -392,7 +416,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   const path = `limits/${chain.chainId}/sponsor/${limits.today()}.json`;
   blob.beforePut = () => void blob.blobs.set(path, { body: JSON.stringify({ balance: (10n ** 18n + cap).toString(), nonce: node.nonce.get(SPONSOR) }), etag: '"other"', uploadedAt: new Date() });
   check(is(await from(1), 503, "sponsor-cap"), "two instances starting the day: the second takes the first one's record");
-  env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined });
+  env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined, SPONSOR_IP_DAILY_WEI: undefined });
 
   reset();
   node.auto = false;
@@ -423,6 +447,225 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   node.mine();
   await new Promise((x) => setTimeout(x, 2_500));
   check(node.frames.filter((h) => h === r.body.hash).length === 1 && node.nonce.get(account) === 2, "then it submits the very transaction itself, so the ETH is not kept by staying silent");
+}
+
+// ---- The recheck of 23 December (N2 to N9) ------------------------------------------------------------------------------
+{
+  // N2: one request takes at most what the wallet's largest shape needs, and one network a tenth of the day.
+  const uni = deployment.uniswap as Parameters<typeof findRoute>[0];
+  const NATIVE = "0x0000000000000000000000000000000000000000";
+  const route = findRoute(uni, deployment.tokens[0].address as Address, NATIVE)!;
+  const raw = swapCalls(uni, route, 10n ** 18n - 1n, 10n ** 17n + 7n, 1_900_000_000n, { in: "tEUR", out: "ETH" });
+  const swap = buildV3(params({ atomic: true, calls: raw.map((c, i) => ({ to: c.to, value: 0n, data: c.data ?? "0x", execution: c.gas!.execution, state: STORAGE_SET_GAS * (i === raw.length - 1 ? 4n : 2n) })) }));
+  reset();
+  const swapped = await askStation(sign(swap.tx));
+  check(route.hops.length === 2 && swapped.body.topUp?.sent === true, `N2: the wallet's largest shape, a swap over two pools (${maxGas(swap.tx)} gas), is funded`);
+  reset();
+  const padded = (account: Address, execution = 3_350_000n) => sign(buildV3(params({ account, calls: [{ to: DEAD, value: 0n, data: "0x", execution, state: 0n }] })).tx);
+  const fat = await askStation(padded(alice.address));
+  check(fat.status === 422 && !node.accepted.length, `N2: padded gas budgets are not (${told(fat)})`);
+  let taken = 0n;
+  for (let n = 1; n <= 60; n++) {
+    fresh(acct(n));
+    const r = await askStation(padded(acct(n), 2_100_000n), "192.0.2.20");
+    if (is(r, 429, "station-ip-limit")) break;
+    taken += BigInt(r.body.topUp.amount);
+  }
+  fresh(acct(99));
+  const neighbour = await askStation(sign(buildV3(params({ account: acct(99) })).tx), "192.0.2.21");
+  check(taken > 0n && taken <= budget.sponsorIpWei() && neighbour.body.topUp?.sent === true, `N2: one network with many accounts and the largest requests gets ${taken} wei, a tenth of the day, and others go on`);
+}
+{
+  // N3: requests over a limit neither queue nor reach the node again.
+  reset();
+  node.latencyMs = 100;
+  const honest = async (n: number) => {
+    fresh(acct(n));
+    const tx = sign(buildV3(params({ account: acct(n) })).tx);
+    const t0 = realNow();
+    const r = await askStation(tx);
+    return { ms: realNow() - t0, sent: r.body.topUp?.sent };
+  };
+  await honest(1);
+  const idle = await honest(2);
+  const replayed = [];
+  let answers = 0;
+  let codes = new Set<string>();
+  const flood = async (tx: HegotaTx, during: () => Promise<{ ms: number; sent: boolean }>) => {
+    answers = 0;
+    codes = new Set();
+    const timer = setInterval(() => void askStation(tx, `198.18.9.${++answers % 200}`).then((r) => codes.add(r.body.code ?? String(r.body.topUp?.sent))), 50);
+    await new Promise((r) => setTimeout(r, 3_000));
+    const result = await during();
+    clearInterval(timer);
+    return result;
+  };
+  env({ SPONSOR_ACCOUNT_DAILY_WEI: "40000000000000" });
+  fresh(acct(3));
+  const over = sign(buildV3(params({ account: acct(3), calls: swap3() })).tx);
+  replayed.push(await flood(over, () => honest(4)));
+  check(replayed[0].sent && replayed[0].ms < idle.ms + 1_500 && [...codes].join() === "sponsor-account-limit", `N3: behind 20 replays a second of a refused transaction an honest payment takes ${replayed[0].ms} ms (${idle.ms} ms alone)`);
+  env({ SPONSOR_ACCOUNT_DAILY_WEI: undefined });
+  node.auto = false;
+  fresh(acct(5));
+  const waiting = sign(buildV3(params({ account: acct(5) })).tx);
+  await askStation(waiting);
+  const sentBefore = node.accepted.length;
+  replayed.push(await flood(waiting, () => honest(6)));
+  check(replayed[1].sent && replayed[1].ms < idle.ms + 1_500 && node.accepted.length === sentBefore + 1, `N3: and behind replays of one whose top-up is on its way, ${replayed[1].ms} ms, with no second top-up`);
+  node.latencyMs = 0;
+}
+{
+  // N4: a failed read is not the day's start, and a refill is seen by the instance that is up.
+  const cap = 10n ** 15n;
+  env({ SPONSOR_DAILY_CAP_WEI: cap.toString(), SPONSOR_ACCOUNT_DAILY_WEI: cap.toString(), SPONSOR_IP_DAILY_WEI: cap.toString() });
+  let n = 200;
+  const one = () => {
+    fresh(acct(++n));
+    return askStation(sign(buildV3(params({ account: acct(n) })).tx));
+  };
+  const quiet = console.warn;
+  console.warn = () => undefined;
+  reset();
+  await one();
+  node.eth.set(SPONSOR, node.eth.get(SPONSOR)! - (cap * 97n) / 100n);
+  budget.forget();
+  blob.blocked = true;
+  const during = await one();
+  blob.blocked = false;
+  wait(16_000);
+  const after = await one();
+  check(during.body.topUp?.sent === true && is(after, 503, "sponsor-cap"), "N4: an instance whose first read failed takes the day's start as soon as the store answers, and stops");
+
+  const spend = async (limit: number) => {
+    let sent = 0;
+    while (sent < limit && (await one()).body.topUp?.sent) sent++;
+    return sent;
+  };
+  const refill = (wei: bigint) => {
+    node.eth.set(SPONSOR, node.eth.get(SPONSOR)! + wei);
+    wait(1_100);
+  };
+  reset();
+  const all = await spend(100);
+  reset();
+  const first = await spend(5);
+  refill(10n ** 18n);
+  const rest = await spend(100);
+  check(first + rest <= all + 1 && all > 20, `N4: a refill of 1 ETH during the day does not add to the cap (${all} payments without it, ${first} and ${rest} around it)`);
+  reset();
+  blob.blocked = true;
+  const early = await spend(5);
+  refill(10n ** 18n);
+  blob.blocked = false;
+  wait(16_000);
+  const late = await spend(100);
+  const stored = JSON.parse(blob.blobs.get(`limits/${chain.chainId}/sponsor/${limits.today()}.json`)!.body);
+  check(early + late <= all + 1 && stored.balance === (10n ** 18n).toString(), "N4: nor does one while the store is away, which then gets the balance from before it");
+  console.warn = quiet;
+  env({ SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined, SPONSOR_IP_DAILY_WEI: undefined });
+}
+{
+  // N5: one account at one nonce.
+  reset();
+  let total = 0n;
+  const answers = [];
+  for (let i = 0; i < 4; i++) {
+    const held = node.eth.get(alice.address)!;
+    const r = await askStation(sign(buildV3(params({ calls: [paymentCall(DEAD, held)], payment: stationTerms(held) })).tx));
+    total += BigInt(r.body.topUp?.amount ?? 0);
+    answers.push(r);
+  }
+  const most = buildV3(params({ calls: [paymentCall(DEAD, 1n)], payment: stationTerms(1n) })).tx.maxFee * 2n;
+  check(answers[0].body.topUp?.sent === true && is(answers[1], 429, "sponsor-account-limit") && total < most, `N5: sending the last top-up away at the same nonce does not earn another (${told(answers[1])})`);
+
+  reset();
+  const tx = sign(buildV3(params()).tx);
+  const first = await askStation(tx);
+  node.landed.delete(first.body.topUp.hash);
+  node.eth.set(alice.address, 0n);
+  wait(4_000);
+  const lagging = await askStation(tx);
+  node.landed.add(first.body.topUp.hash);
+  check(lagging.body.topUp?.sent === false && node.accepted.length === 1, "N5: a node that shows the sponsor's nonce but neither the receipt nor the balance does not cause a second transfer");
+}
+{
+  // N6: only the account's nonce ends a co-signature.
+  env({ SPONSOR_MODE: "pay" });
+  reset();
+  const pay = { ...stationTerms(0n), kind: "sponsor" as const };
+  const ask = (n: number, nonce = 1n) => {
+    if (nonce === 1n) fresh(acct(n));
+    return askSponsor(sign(buildV3(params({ account: acct(n), nonce, payment: pay })).tx));
+  };
+  const one = buildV3(params({ payment: pay })).tx.maxFee;
+  env({ SPONSOR_DAILY_CAP_WEI: (3n * one).toString(), SPONSOR_ACCOUNT_DAILY_WEI: (3n * one).toString(), SPONSOR_IP_DAILY_WEI: (3n * one).toString() });
+  for (const n of [1, 2, 3]) await ask(n);
+  wait(24 * 60 * 60 * 1000);
+  check(is(await ask(4), 503, "sponsor-cap") && (await spentToday()) === 3n * one, "N6: a day later three unsubmitted co-signatures still count, because they can still land");
+  node.nonce.set(acct(2), 2);
+  wait(6_000);
+  check((await ask(4)).status === 200 && (await spentToday()) === 3n * one, "N6: one whose account has moved past its nonce makes room for the next");
+  env({ SPONSOR_MODE: undefined, SPONSOR_DAILY_CAP_WEI: undefined, SPONSOR_ACCOUNT_DAILY_WEI: undefined, SPONSOR_IP_DAILY_WEI: undefined });
+}
+{
+  // N7: the station looks after a transfer it answered about, with nobody asking again.
+  reset();
+  node.auto = false;
+  const account = acct(78);
+  fresh(account);
+  await askStation(sign(buildV3(params({ account })).tx));
+  const [dropped] = node.pool.splice(0);
+  await new Promise((r) => setTimeout(r, 5_000));
+  check(node.pool.some((t) => t.hash === dropped.hash), "N7: a transfer the node dropped is broadcast again while the function still runs");
+  node.mine();
+
+  const taken = acct(79);
+  fresh(taken);
+  const asked = await askStation(sign(buildV3(params({ account: taken })).tx));
+  node.nonce.set(SPONSOR, node.pool.splice(0)[0].nonce + 1);
+  await new Promise((r) => setTimeout(r, 3_500));
+  wait(31_000);
+  await new Promise((r) => setTimeout(r, 3_500));
+  check(asked.body.topUp.sent === true && node.pool.length === 1 && node.pool[0].to === taken && node.pool[0].hash !== asked.body.topUp.hash, "N7: one whose nonce went to another transaction is sent again, once, after half a minute");
+  node.mine();
+
+  // N8: twelve instances write one document at once, a write taking about 120 ms.
+  const copies = await Promise.all(Array.from({ length: 12 }, (_, i) => import(`../app/api/_store.ts?copy=${i}`) as Promise<typeof import("../app/api/_store.ts")>));
+  blob.writeMs = 120;
+  let written = 0;
+  for (let run = 0; run < 3; run++) {
+    const results = await Promise.allSettled(copies.map((s, i) => s.update<{ n: number[] }, void>(`limits/test/${run}.json`, (doc) => ({ next: { n: [...(doc?.n ?? []), i] }, result: undefined }))));
+    written += results.filter((r) => r.status === "fulfilled").length;
+    if (JSON.parse(blob.blobs.get(`limits/test/${run}.json`)!.body).n.length !== results.filter((r) => r.status === "fulfilled").length) written = -100;
+  }
+  blob.writeMs = 0;
+  check(written === 36, `N8: of 36 writes by twelve instances at once none is lost and none gives up (${written})`);
+
+  // N9: what leaves the API, and what the store keeps of an address.
+  const { networkOf } = limits;
+  const folded = ["2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:DB8:0001:2:0:0:0:9"].map(networkOf);
+  check(new Set(folded).size === 1 && networkOf("2001:db8:1:3::1") !== folded[0] && networkOf("::1") === networkOf("::2") && networkOf("::ffff:192.0.2.1") === "192.0.2.1" && networkOf("192.0.2.1") === "192.0.2.1", `N9: IPv6 addresses count per /64 (${folded[0]})`);
+  const wire: string[] = [];
+  const loud = console.error;
+  console.error = () => undefined;
+  for (const tx of ["0x06", "0x06c0", "0x06ff", "0x1234", encodeHegota(sign(buildV3(params()).tx)).slice(0, 400)]) wire.push(JSON.stringify((await call(station.POST, "POST", { tx })).body));
+  reset();
+  node.next = { refuse: "insufficient funds for gas * price + value: have 1 want 2" };
+  wire.push(JSON.stringify((await askStation(sign(buildV3(params()).tx))).body));
+  blob.blocked = true;
+  wire.push(JSON.stringify((await call(onboard.POST, "POST", { pk: "0x" + "77".repeat(40) }, { ip: "198.18.7.1" })).body));
+  blob.blocked = false;
+  env({ SPONSOR_KEY: undefined });
+  wire.push(JSON.stringify((await askStation(sign(buildV3(params()).tx))).body));
+  env({ SPONSOR_KEY: sponsorKey });
+  console.error = loud;
+  check(wire.every((w) => !/viem|version|vercel|blob|_KEY|TOKEN|insufficient|http/i.test(w)), `N9: errors name no library, variable or node message (${wire[0]}, ${wire[5]})`);
+  reset();
+  const pk = ("0x" + "78".repeat(40)) as Hex;
+  await call(onboard.POST, "POST", { pk }, { ip: "198.18.7.2" });
+  const kept = Object.keys(JSON.parse(blob.blobs.get(`limits/${chain.chainId}/onboard.json`)!.body).ips)[0];
+  check(kept.length === 32 && kept !== createHash("sha256").update("198.18.7.2").digest("hex").slice(0, 32), "N9: the store keeps a keyed hash of an address, not a plain one");
 }
 
 // ---- Onboarding ---------------------------------------------------------------------------------------------------------
@@ -530,18 +773,37 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   await setup;
   node.auto = true;
 
+  limits.forgetCounts();
   for (let i = 0; i < 10; i++) await subscribe(alice, `browser-${i}`);
   const kept = [...blob.blobs].filter(([p]) => p === PUSH_PATH).flatMap(([, b]) => (JSON.parse(b.body) as Subscriptions).records).map((r) => JSON.stringify(r));
   check(kept.length === MAX_SUBSCRIPTIONS && kept.some((b) => b.includes("browser-9")) && !kept.some((b) => b.includes("browser-1\"") || b.includes("browser-0\"")), `S7: an account keeps its ${MAX_SUBSCRIPTIONS} newest subscriptions`);
+  const eleventh = await subscribe(alice, "browser-10");
+  check(eleventh.status === 429, `N1: an account writes ten records a day, from any network (${told(eleventh)})`);
+  limits.forgetCounts();
   env({ RECORDS_IP_LIMIT: "2" });
   const ip = "198.18.3.1";
   const writes = [await save(id, alice, { ip }), await subscribe(alice, "a", ip), await save(id, alice, { ip }), await subscribe(alice, "b", ip)];
   check(writes[0].status === 200 && writes[1].status === 200 && writes[2].status === 429 && writes[3].status === 429, `S7: one network's recovery and push writes stop at RECORDS_IP_LIMIT (${told(writes[2])})`);
   env({ RECORDS_IP_LIMIT: undefined });
   check((await call(recovery.PUT, "PUT", { id, pad: "x".repeat(50_000) })).status === 400 && (await call(push.POST, "POST", { pad: "x".repeat(50_000) })).status === 400, "S7: an oversized body is refused");
-  const probes = [];
-  for (let i = 0; i < 61; i++) probes.push((await call(recovery.GET, "GET", undefined, { url: `http://localhost/api/recovery?id=${toHex(i, { size: 32 })}`, ip: "198.18.3.2" })).status);
-  check(probes[59] === 404 && probes[60] === 429, "S7: guessing recovery ids stops at 60 a minute per network");
+  limits.forgetCounts();
+  const guess = (id: Hex, i: number) => call(recovery.GET, "GET", undefined, { url: `http://localhost/api/recovery?id=${id}`, ip: `198.19.${i >> 8}.${i & 255}` });
+  const same = await costOf(async () => {
+    const id = toHex(randomBytes(32));
+    return [await guess(id, 0), await guess(id, 1), await guess(id, 2), await guess(id, 3)];
+  });
+  check(same.simple === 1 && same.result.every((r) => r.status === 404), "N1: an unknown recovery id asked for four times is read once");
+  const swarm = await costOf(async () => {
+    const statuses = [];
+    for (let i = 0; i < 400; i++) statuses.push((await guess(toHex(randomBytes(32)), i)).status);
+    return statuses;
+  });
+  check(swarm.simple === 59 && swarm.result.filter((x) => x === 429).length === 341, `N1: 400 networks guessing an id each cost the store ${swarm.simple} reads, then lookups stop for the day`);
+  const spent = await guess(toHex(randomBytes(32)), 999);
+  check(spent.status === 429 && !spent.body.code && (await save(toHex(randomBytes(32)), alice)).status === 200 && (await save(toHex(randomBytes(32)), bob)).status === 200, `N1: saves by deployed accounts go on (lookups: ${told(spent)})`);
+  const keyless = key();
+  const cheap = await costOf(() => save(toHex(randomBytes(32)), keyless));
+  check(cheap.result.status === 429 && cheap.simple === 0, "N1: a key without an account cannot make the store read once the budget is gone");
 }
 
 // ---- What it costs the store --------------------------------------------------------------------------------------------
@@ -563,7 +825,8 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
     ["onboarding a wallet", () => join(pk, "198.18.4.2"), 1, 2],
     ["asking again for a ready wallet", () => join(pk, "198.18.4.2"), 0, 0],
     ["saving recovery", () => save(id, alice), 1, 2],
-    ["looking recovery up", () => look(id), 0, 1],
+    ["looking up what was just saved", () => look(id), 0, 0],
+    ["looking recovery up", async () => (wait(31_000), look(id)), 0, 1],
     ["a malformed recovery id", () => look("0x1234"), 0, 0],
     ["subscribing to push", () => subscribe(alice, "cost"), 1, 1],
   ];

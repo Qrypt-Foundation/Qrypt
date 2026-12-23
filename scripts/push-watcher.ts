@@ -1,8 +1,10 @@
 // Payment notifications. Runs on any always-on machine with the VAPID keys in .qpay/push.env:
 //   nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 //
-// Every 15 minutes it reloads the push subscriptions that accounts registered through /api/push, one document in the private
-// Vercel Blob store, so turning notifications on can take that long to start working. QRYPT_PUSH_REFRESH_MS changes it.
+// Every ten minutes it reloads the push subscriptions that accounts registered through /api/push (one document in the private
+// Vercel Blob store), so turning notifications on can take that long to start working. A reload is one read through the CDN
+// cache, which is billed only when it misses. If every one missed, ten minutes would still be 4,464 of the 10,000 reads that
+// Vercel's Hobby plan includes a month before it blocks Blob for 30 days. QRYPT_PUSH_REFRESH_MS changes it.
 // Every few seconds it reads new `Transfer` logs to those accounts on the Hegotá network in networks.json (USDC, tEUR, and ETH through the
 // EIP-7708 log from 0xff…fe) and sends each subscribed browser a Web Push. Subscriptions the push service reports gone are deleted.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -28,12 +30,7 @@ webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "https://qrypt.money", proc
 const RPC = process.env.QPAY_NODE_RPC ?? network.rpc;
 const STATE_FILE = process.env.QRYPT_PUSH_STATE ?? resolve(STATE_DIR, "push-watcher.json");
 const POLL_MS = 4_000;
-/**
- * A reload is a read, and a read is free only when Vercel's CDN has the document. It may not, above all before the first
- * subscription, when there is no document to cache. So count every one: 15 minutes is 2,976 reads in a month of 31 days, of the
- * 10,000 the Hobby plan includes for everything Qrypt stores. Past those the whole store is blocked for 30 days.
- */
-const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 15 * 60_000);
+const REFRESH_MS = Number(process.env.QRYPT_PUSH_REFRESH_MS ?? 10 * 60_000);
 const MAX_RANGE = 500n;
 /** Accounts in one `eth_getLogs` filter, so that many subscriptions cannot grow it past what the node accepts. */
 const MAX_TOPICS = 500;
@@ -52,7 +49,7 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 let byAccount = new Map<string, PushRecord[]>();
 const total = () => [...byAccount.values()].reduce((n, records) => n + records.length, 0);
 
-/** One read through the CDN cache, which follows a change within a minute. */
+/** One read through the CDN cache, which follows a change within a minute and bills only the first read after it. */
 async function refreshSubscriptions() {
   const got = await get(PUSH_PATH, { access: "private" });
   const { records } = got?.statusCode === 200 ? ((await new Response(got.stream).json()) as Subscriptions) : { records: [] };

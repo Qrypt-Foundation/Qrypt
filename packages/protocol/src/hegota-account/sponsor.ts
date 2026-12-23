@@ -8,6 +8,7 @@ import {
   SECP256K1_PROOF_GAS,
   SECP256K1_VERIFIER,
   decodeClaim,
+  maxGas,
   sigHash,
   type HegotaTx,
   type ProofFrame,
@@ -54,6 +55,12 @@ export interface Sponsorable {
 export const SPONSOR_MAX_FEE_WEI = 2n * 10n ** 14n;
 export const SPONSOR_MAX_TIP_WEI = 10n ** 9n;
 
+/**
+ * The most gas one sponsored transaction may declare. Its budgets are the sender's to choose, and the sponsor puts up the
+ * price of all of them. The wallet's largest shape, a swap over two pools with its approvals, declares 2,348,666.
+ */
+export const SPONSOR_MAX_GAS = 2_500_000n;
+
 /** The account moved on since the transaction was built (its nonce, its balance), so only a new one can work. */
 export class StaleTransaction extends Error {}
 
@@ -72,6 +79,7 @@ function checkSender(tx: HegotaTx, p: CommonPolicy): Hex {
   if (tx.maxFee > p.maxFeeWei) throw Error("maximum fee above the sponsor's cap");
   if (tx.priorityFee > p.maxTipWei) throw Error("tip above the sponsor's cap");
   if (tx.blobs.length) throw Error("blobs are not sponsored");
+  if (maxGas(tx) > SPONSOR_MAX_GAS) throw Error(`the gas budgets add up to more than ${SPONSOR_MAX_GAS}`);
   if (p.code.toLowerCase() !== RUNTIME_V3.toLowerCase()) throw Error("the sender is not a Qrypt v3 account");
   let signer;
   try {

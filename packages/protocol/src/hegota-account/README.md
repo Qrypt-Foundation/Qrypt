@@ -192,15 +192,9 @@ Both policies are pure and throw a reason fit for an API response. Both take `Sp
 
 The API passes `SPONSOR_MAX_FEE_WEI` (0.0002 ETH, about four rotations at the wallet's price `TIP_WEI`) and `SPONSOR_MAX_TIP_WEI`. It also refuses a maximum fee more than one and a half times what the transaction can cost at the current base fee, so what the sponsor commits is what it can spend.
 
-**Gas station.** `POST /api/station { tx }` sends the account exactly the `topUp` it lacks and answers with the transfer's hash. Then it submits the account's transaction itself, best effort, once the top-up lands. The wallet submits the same bytes. Asking again while the top-up is on its way broadcasts the same transfer again, which can land only once, and a higher fee at the same nonce gets the difference.
+**Gas budgets.** Both policies refuse a transaction whose `maxGas` is over `SPONSOR_MAX_GAS` (2,500,000). The sender chooses its budgets and the sponsor puts up the price of all of them, so padding would take more ETH than the payment needs. The wallet's largest shape, a swap over two pools with its approvals, declares 2,348,666.
 
-**Daily limits** (`app/api/_budget.ts`). The ledger is the chain. Spent today is the sponsor's balance when the UTC day began minus its balance now, plus transfers on their way. Each of its transactions counts as at least 0.00003 ETH, about one payment, so a refill during the day does not start the cap over. A document in the Blob store holds where the day began: one write a day. Shares per account and per network are counted in each function instance's memory.
-
-What these limits do not stop:
-
-- Two instances that race on one transaction can both send its top-up, on a node that shows no pending state. The extra, at most one maximum fee, stays in the account and lowers its next top-ups.
-- An account can race another transaction of its own to the same nonce and keep a top-up without repaying. The daily limits bound the loss.
-- The account's USDC can leave by an old allowance before the transaction lands. The repay then reverts and the calls still run. The loss is at most that maximum fee. Only a sponsor contract that collects in its own VERIFY frame could enforce the repay.
+How the API uses these policies, what it guarantees and what it does not are in [Gas sponsorship](../../../../docs/architecture.md#gas-sponsorship).
 
 ## Authorization for Qrypt's APIs
 
