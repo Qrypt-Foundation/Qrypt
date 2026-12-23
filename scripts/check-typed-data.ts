@@ -44,7 +44,7 @@ test("Permit2 PermitSingle: who, how much, until when, on which contract and net
   assert(r.text.includes(new Date(until * 1000).toLocaleString()));
   assert(r.text.includes(`Contract: ${PERMIT2} (Permit2)`));
   assert(r.text.includes(`Network: ${networkLabel} (chain ${chainId})`));
-  assert(r.warning?.includes(SPENDER));
+  assert.match(r.warning ?? "", /permission to move your tokens/);
 });
 
 test("an unlimited permit with no end date says so, whatever name the site gives itself", async () => {

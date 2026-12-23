@@ -187,7 +187,7 @@ export function describeTypedData(typed: TypedDataDefinition, account: Address) 
     ),
   ]
   const warning = permit
-    ? "This is a permission to move your tokens. Once you approve it, " + named(message.spender) + " can use it without asking you again."
+    ? "This is a permission to move your tokens. Once you approve it, the address named above can use it without asking you again."
     : undefined
   return { lines, warning }
 }
