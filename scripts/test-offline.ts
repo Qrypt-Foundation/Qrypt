@@ -10,13 +10,15 @@ const SUITES = {
     "pnpm test:hegota",
     "pnpm test:phrase",
     "pnpm test:payment",
+    "pnpm test:keys",
+    "pnpm test:typed-data",
     "pnpm test:pay-request",
     "pnpm test:agile",
     "pnpm test:swap-encoding",
     "pnpm test:release",
     "pnpm check:api",
   ],
-  browser: ["tsx scripts/e2e-inspector.ts", "tsx scripts/e2e-wallet-offline.ts", "tsx scripts/check-extension-zip.ts"],
+  browser: ["tsx scripts/e2e-inspector.ts", "tsx scripts/e2e-wallet-offline.ts", "tsx scripts/e2e-lifecycle-offline.ts", "tsx scripts/e2e-extension-offline.ts", "tsx scripts/check-extension-zip.ts"],
 };
 
 const groups = process.argv.slice(2);
