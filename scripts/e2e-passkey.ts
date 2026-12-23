@@ -105,7 +105,7 @@ try {
   // Rotate key: the next index of the same phrase. Recovery saved before it would still find the key by scanning.
   await go(p, "Rotate key");
   await click(p, "Rotate to the next key");
-  await p.getByText("Review key change").waitFor();
+  await p.getByText("Review key rotation").waitFor();
   r = await signAndSettle(p, address);
   step("rotated to the next key index", summary(r.receipt));
   await until("the wallet to adopt the new key", async () => {

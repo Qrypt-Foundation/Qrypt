@@ -14,7 +14,9 @@ Object.assign(globalThis, {
   },
 });
 Object.defineProperty(navigator, "locks", { value: { request: (_: string, fn: () => unknown) => fn() }, configurable: true });
-console.warn = () => undefined; // There is no Worker here, and the key code says so every time.
+// There is no Worker here, and the key code says so every time, which counts the keys it derives.
+let derived = 0;
+console.warn = () => void derived++;
 const { keys, KEY_LIMIT } = await import("../app/src/lib/hegota/keys.ts");
 const { makeVault } = await import("../app/src/lib/vault/core.ts");
 const { profile } = await import("../app/src/lib/hegota/profile.ts");
@@ -33,7 +35,8 @@ const entropy = toHex(new Uint8Array(32).fill(7));
 async function at(index: number, securing = false) {
   const vault = memoryVault();
   const store = keys(vault);
-  const w = { ...(await store.wallet(entropy, 0)), index, securing };
+  const [{ pk }] = await store.keysAt(entropy, 0, [index]);
+  const w = { ...(await store.wallet(entropy, 0)), index, pk, securing };
   await store.install(vault, w, { password: "a long enough password" });
   return { store, key: (await store.current()).key };
 }
@@ -58,6 +61,33 @@ test("the scan finds a key within the account's history, and past it if it must"
   const start = Date.now();
   assert.equal(await store.locate(entropy, 0, (await store.current()).key.pk, 200n), 0);
   assert(Date.now() - start < 1000, "an account still on its first key derives nothing");
+});
+
+test("an account's rotations say which key it is on, so the scan derives only that one", async () => {
+  const [twelfth] = await (await at(0)).store.keysAt(entropy, 0, [12]);
+  const locate = async (nonce: bigint, rotations: number) => {
+    const { store } = await at(0);
+    derived = 0;
+    assert.equal(await store.locate(entropy, 0, twelfth.pk, nonce, rotations), 12);
+    return derived;
+  };
+  assert.equal(await locate(40n, 12), 1);
+  assert((await locate(40n, 9)) <= 6, "events that could not all be read still say where to start");
+});
+
+test("an open wallet knows its public key without deriving it, and a wrong one signs nothing", async () => {
+  const vault = memoryVault();
+  const store = keys(vault);
+  const w = await store.wallet(entropy, 0);
+  await store.install(vault, w, { password: "a long enough password" });
+  derived = 0;
+  const { key } = await keys(vault).current();
+  assert.equal(key.pk, w.pk);
+  assert.equal(derived, 0);
+  const [other] = await store.keysAt(entropy, 0, [1]);
+  await store.save({ ...w, pk: other.pk });
+  const wrong = keys(vault);
+  await assert.rejects(wrong.signDigest((await wrong.current()).key, (keccak256("0x01") + "0011223344556677") as Hex), /Signing key changed/);
 });
 
 test("a key at its signing limit still signs a rotation, several times over, and nothing else", async () => {

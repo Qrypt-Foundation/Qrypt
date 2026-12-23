@@ -96,7 +96,7 @@ try {
     assert.equal(await showPhrase(p), phrase, "Settings shows the phrase the wallet was created with");
     await go(p, "Rotate key");
     await click(p, "Rotate to the next key");
-    await p.getByText("Review key change").waitFor();
+    await p.getByText("Review key rotation").waitFor();
     const before = await keyOf(address);
     r = await signAndSettle(p, address);
     const after = await keyOf(address);

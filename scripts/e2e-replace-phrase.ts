@@ -75,7 +75,7 @@ try {
   const next = await readPhrase(p);
   assert.notEqual(next, oldPhrase);
   await confirmPhrase(p, next, true);
-  await p.getByText("Review recovery phrase change").waitFor({ timeout: 120_000 });
+  await p.getByText("Review recovery phrase replacement").waitFor({ timeout: 120_000 });
   const target = await addressOfPhrase(next);
   await p.getByText(target, { exact: true }).waitFor();
   await p.getByText("These tokens stay in this account").waitFor();
