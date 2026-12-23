@@ -2,9 +2,9 @@ import type { PushRecord } from "../src/lib/push-format.js"
 import { update } from "./_store.js"
 
 /**
- * Every push subscription, in one document. The push watcher reads it every minute through the CDN cache, where only the
- * first read after a change is billed. Listing one file per subscription every minute would use the Hobby plan's monthly
- * operations in a day and a half.
+ * Every push subscription, in one document. The push watcher reads it every 15 minutes through the CDN cache
+ * (scripts/push-watcher.ts says why no oftener). One file per subscription would need a listing each time, which counts
+ * against the 2,000 writes and listings the Hobby plan includes a month.
  */
 export const PUSH_PATH = "push/subscriptions.json"
 export interface Subscriptions {
