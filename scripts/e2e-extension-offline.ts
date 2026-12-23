@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { profile } from "../app/src/lib/hegota/profile.ts";
+import { deployment } from "../packages/protocol/src/deployment.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { extensionUrl, launchWithExtension } from "./lib/extension-browser.ts";
 import { answer, button, create, lower, opened, restoreIn } from "./lib/offline-wallet.ts";
@@ -56,6 +57,35 @@ try {
   assert.equal(lower((await ask(dapp, "eth_accounts"))[0]), address);
   assert.deepEqual(Object.keys((await sites()) ?? {}), [DAPP]);
   console.log("ok   connected sites are kept per network; an earlier network's site is not connected");
+
+  // What the approval window says about a Permit2 message, and that rejecting it signs nothing (W10).
+  const field = (type: string, name: string) => ({ name, type });
+  const permit = {
+    types: {
+      PermitSingle: [field("PermitDetails", "details"), field("address", "spender"), field("uint256", "sigDeadline")],
+      PermitDetails: [field("address", "token"), field("uint160", "amount"), field("uint48", "expiration"), field("uint48", "nonce")],
+    },
+    primaryType: "PermitSingle",
+    domain: { name: "Qrypt rewards", chainId: Number(network.chainId), verifyingContract: deployment.uniswap.permit2 },
+    message: {
+      details: { token: deployment.usdc, amount: String(2n ** 160n - 1n), expiration: 1_900_000_000, nonce: 0 },
+      spender: "0x000000000000000000000000000000000000bEEF",
+      sigDeadline: 1_900_000_000,
+    },
+  };
+  const signing = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
+  const refused = dapp.evaluate(
+    ([a, data]) => (window as unknown as { qrypt: { request(a: object): Promise<string> } }).qrypt.request({ method: "eth_signTypedData_v4", params: [a, data] }).catch((e: Error) => e.message),
+    [address, JSON.stringify(permit)],
+  );
+  const approve = await signing;
+  await approve.setViewportSize({ width: 420, height: 680 });
+  await approve.getByText(/spend any amount of test USDC from this account, until/).waitFor();
+  await approve.getByText("Check before you sign").waitFor();
+  await approve.screenshot({ path: join(SHOTS, "approve-permit.png"), fullPage: true });
+  await button(approve, "Reject").click();
+  assert.equal(await refused, "User rejected the request.");
+  console.log("ok   a Permit2 message is explained, with a warning, before it can be signed");
 
   await button(popup, "Lock wallet").click();
   await popup.locator("#unlock-password").waitFor();
