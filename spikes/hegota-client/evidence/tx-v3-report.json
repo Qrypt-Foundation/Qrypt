@@ -122,7 +122,7 @@
     },
     {
       "name": "station",
-      "why": "Top-up of the maximum fee from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.",
+      "why": "Top-up of what the account lacks from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the top-up and its cost in USDC.",
       "statuses": [
         1,
         1,
@@ -140,11 +140,35 @@
         29912,
         15012
       ],
-      "repay": "83160"
+      "repay": "86910"
+    },
+    {
+      "name": "station-rotation",
+      "why": "The same for a rotation: [lean B, lean D, self_verify (3), repay, rotate(D)].",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+      "gasUsed": 695776,
+      "maxGas": "793696",
+      "maxFee": "39684800000000",
+      "prefixExecution": "57200",
+      "frameExecutionGas": [
+        23600,
+        23600,
+        4441,
+        29912,
+        22108
+      ],
+      "repay": "39645"
     },
     {
       "name": "self",
-      "why": "[lean B, self_verify (3), ETH payment]: the account pays gas and value in ETH.",
+      "why": "[lean D, self_verify (3), ETH payment]: the account pays gas and value in ETH.",
       "statuses": [
         1,
         1,
@@ -163,7 +187,7 @@
     },
     {
       "name": "sponsored-sweep",
-      "why": "[lean B, secp, only_verify, pay, repay, USDC (batch), tEUR (batch), ETH]: everything Qrypt knows to the new account, atomically.",
+      "why": "[lean D, secp, only_verify, pay, repay, USDC (batch), tEUR (batch), ETH]: everything Qrypt knows to the new account, atomically.",
       "statuses": [
         1,
         1,
@@ -177,7 +201,7 @@
       "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
       "gasUsed": 758656,
       "maxGas": "863424",
-      "maxFee": "43171200000000",
+      "maxFee": "43174200000000",
       "prefixExecution": "41700",
       "frameExecutionGas": [
         23600,
@@ -189,7 +213,7 @@
         29912,
         3000
       ],
-      "repay": "129514"
+      "repay": "129523"
     }
   ]
 }

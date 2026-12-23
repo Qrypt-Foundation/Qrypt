@@ -58,9 +58,9 @@ function devApi(): Plugin {
 /** The figures the landing page quotes, read at build time from what the reference client measured. A missing one fails the build. */
 function measured() {
   const report = JSON.parse(readFileSync(resolve(ROOT, "spikes/hegota-client/evidence/tx-v3-report.json"), "utf8"))
-  const shape = (...names: string[]) => {
-    const found = names.map((name) => report.shapes.find((s: { name: string }) => s.name === name)).find(Boolean)
-    if (!found) throw Error(`tx-v3-report.json has no ${names.join(" or ")} shape for the landing page`)
+  const shape = (name: string) => {
+    const found = report.shapes.find((s: { name: string }) => s.name === name)
+    if (!found) throw Error(`tx-v3-report.json has no ${name} shape for the landing page`)
     return found
   }
   const payment = shape("station")
@@ -68,7 +68,7 @@ function measured() {
     paymentGas: Number(payment.gasUsed),
     prefixGas: Number(payment.prefixExecution),
     repayUsdc: Number(payment.repay) / 1e6,
-    rotationGas: Number(shape("station-rotation", "sponsored-rotation").gasUsed),
+    rotationGas: Number(shape("station-rotation").gasUsed),
   }
 }
 

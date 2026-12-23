@@ -1,5 +1,5 @@
 // Qrypt's own devnet-1 transactions in the reference client: packages/protocol builds them (buildV3, buildSweepV3,
-// deployCalldataV3), packages/lean signs them, the sponsor policy (checkSponsoredV3) judges them against the reference
+// deployCalldataV3), packages/lean signs them, the sponsor policies (checkStationV3, checkSponsoredV3) judge them against the reference
 // chain's own reads, and frames_v3.py executes them in execution-specs tests-hegota-devnet@v1.0.0, unpatched. Offline,
 // public test keys only. Writes spikes/hegota-client/evidence/tx-v3-report.json.
 import assert from "node:assert/strict";
@@ -22,7 +22,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { LeanSphincs } from "../../../packages/lean/hegota/protocol.ts";
 import { encodeHegota, fillSecpProof, hegotaHashes, intrinsicGas, maxGas, sigHash, type HegotaTx } from "../../../packages/protocol/src/hegota.ts";
 import { signHegota } from "../../../packages/protocol/src/hegota-sign.ts";
-import { checkSponsoredV3 } from "../../../packages/protocol/src/hegota-account/sponsor.ts";
+import { SPONSOR_MAX_FEE_WEI, checkSponsoredV3, checkStationV3 } from "../../../packages/protocol/src/hegota-account/sponsor.ts";
 import {
   buildSweepV3,
   buildV3,
@@ -45,6 +45,7 @@ import {
   deployCalldataV3,
   identityV3,
 } from "../../../packages/protocol/src/hegota-account/v3.ts";
+import { terms as api } from "../../../app/api/_sponsor.ts";
 import mockUsdc from "../fixtures/mock-usdc.json" with { type: "json" };
 import { here, python } from "../env.ts";
 
@@ -63,8 +64,8 @@ const ROUTER: Address = "0x0000000000000000000000000000000000000a0a";
 const RECIPIENT: Address = "0x000000000000000000000000000000000000beef";
 
 const seed = (b: number) => new Uint8Array(32).fill(b);
-console.log("deriving three leanSPHINCS keys...");
-const [A, B, C] = [0x11, 0x22, 0x33].map((b) => new LeanSphincs(seed(b)));
+console.log("deriving four leanSPHINCS keys...");
+const [A, B, C, D] = [0x11, 0x22, 0x33, 0x44].map((b) => new LeanSphincs(seed(b)));
 const pk = (k: LeanSphincs) => toHex(k.publicKey);
 const account = identityV3(pk(A)).address;
 const newAccount = identityV3(pk(C)).address;
@@ -132,9 +133,10 @@ async function type2(from: typeof operator, to: Address, data: Hex, value: bigin
 const terms = { sponsor: sponsor.address.toLowerCase() as Address, usdc: TOKEN, usdcPerEth: RATE };
 const pays = {
   sponsor: { kind: "sponsor", ...terms } as PaymentV3,
-  station: { kind: "station", ...terms, balance: 0n, topUpFeeWei: 0n } as PaymentV3,
   self: { kind: "self" } as PaymentV3,
 };
+/** Paid through the gas station at the account's balance now, with the fee the API charges for its own transfer. */
+const station = async (): Promise<PaymentV3> => ({ kind: "station", ...terms, balance: await eth(account), topUpFeeWei: api().topUpFeeWei });
 const params = async (signer: LeanSphincs, payment: PaymentV3, calls: CallV3[], extra: Partial<BuildV3Params> = {}): Promise<BuildV3Params> => ({
   chainId: CHAIN_ID,
   account,
@@ -282,23 +284,41 @@ assert.equal(await tokenBalance(TOKEN, account), 100n * USDC, "100 test USDC min
 }
 
 // ---- Gas station: top-up, then a self-paid transaction that repays in USDC -----------------------------------------------------
-{
-  const sponsorUsdc = await tokenBalance(TOKEN, sponsor.address);
-  const { tx, repay } = buildV3(await params(B, pays.station, [erc20TransferCall(TOKEN, RECIPIENT, 1n * USDC)]));
-  await type2(sponsor, account, "0x", tx.maxFee, 60_000n);
-  const before = { eth: await eth(account), sponsorUsdc };
-  const { out } = await run("station", "Top-up of the maximum fee from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the sponsor in USDC.", tx, [B], repay);
-  assert.deepEqual(statuses(out), [1, 1, 1, 1]);
+/** What /api/station does and the wallet then sends: check the signed transaction, top the account up by what it lacks, submit it. */
+async function throughStation(name: string, why: string, tx: HegotaTx, signers: LeanSphincs[], repay: bigint, topUp: bigint) {
+  const signed = signers.reduce(signHegota, tx);
+  const now = await state(account);
+  const ok = checkStationV3(signed, {
+    ...terms, chainId: CHAIN_ID, maxFeeWei: SPONSOR_MAX_FEE_WEI, maxTipWei: 10n ** 9n, topUpFeeWei: api().topUpFeeWei,
+    code: now.code, signer: (await call(account, SIGNER_CALLDATA)).returnData, nonce: BigInt(now.nonce), balance: BigInt(now.balance), usdcBalance: await tokenBalance(TOKEN, account),
+  });
+  assert.deepEqual([ok.topUp, ok.repay], [topUp, repay], `${name}: the wallet and the station agree on the top-up and the repay`);
+  assert.ok(topUp > 0n, `${name}: the account is short`);
+  await type2(sponsor, account, "0x", topUp, 60_000n);
+  const before = { eth: await eth(account), sponsorUsdc: await tokenBalance(TOKEN, sponsor.address) };
+  const { out } = await run(name, why, tx, signers, repay);
+  assert.ok(statuses(out)!.every((s) => s === 1), `${name}: every frame succeeded`);
   assert.equal(lower(out.payer!), account);
   const spent = before.eth - (await eth(account));
-  assert.ok(spent > 0n && spent <= tx.maxFee, "the account paid its own gas");
+  assert.ok(spent > 0n && spent <= tx.maxFee, `${name}: the account paid its own gas`);
   assert.equal(await tokenBalance(TOKEN, sponsor.address), before.sponsorUsdc + repay);
+  return out;
+}
+{
+  const { tx, repay, topUp } = buildV3(await params(B, await station(), [erc20TransferCall(TOKEN, RECIPIENT, 1n * USDC)]));
+  await throughStation("station", "Top-up of what the account lacks from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the top-up and its cost in USDC.", tx, [B], repay, topUp);
+}
+{
+  const rotation = rotationCallsV3(pk(D));
+  const { tx, repay, topUp } = buildV3(await params(B, await station(), rotation.calls, { extraProofs: rotation.extraProofs }));
+  await throughStation("station-rotation", "The same for a rotation: [lean B, lean D, self_verify (3), repay, rotate(D)].", tx, [B, D], repay, topUp);
+  assert.deepEqual(await signerOf(), { verifier: LEANSPHINCS_VERIFIER, key: pk(D) });
 }
 
 // ---- Self-paid ---------------------------------------------------------------------------------------------------------------
 {
-  const { tx } = buildV3(await params(B, pays.self, [paymentCall(RECIPIENT, 777n)]));
-  const { out } = await run("self", "[lean B, self_verify (3), ETH payment]: the account pays gas and value in ETH.", tx, [B]);
+  const { tx } = buildV3(await params(D, pays.self, [paymentCall(RECIPIENT, 777n)]));
+  const { out } = await run("self", "[lean D, self_verify (3), ETH payment]: the account pays gas and value in ETH.", tx, [D]);
   assert.deepEqual(statuses(out), [1, 1, 1]);
   assert.equal(lower(out.payer!), account);
 }
@@ -306,8 +326,8 @@ assert.equal(await tokenBalance(TOKEN, account), 100n * USDC, "100 test USDC min
 // ---- Replace recovery phrase: sweep to the new phrase's account ------------------------------------------------------------
 {
   const held = { eth: await eth(account), tokens: [{ token: TOKEN, amount: await tokenBalance(TOKEN, account) }, { token: TEUR, amount: await tokenBalance(TEUR, account) }] };
-  const { tx, repay, moved } = buildSweepV3({ chainId: CHAIN_ID, account, publicKey: pk(B), nonce: await nonceOf(account), fees: FEES, payment: pays.sponsor }, newAccount, held);
-  const { out, policy } = await run("sponsored-sweep", "[lean B, secp, only_verify, pay, repay, USDC (batch), tEUR (batch), ETH]: everything Qrypt knows to the new account, atomically.", tx, [B], repay);
+  const { tx, repay, moved } = buildSweepV3({ chainId: CHAIN_ID, account, publicKey: pk(D), nonce: await nonceOf(account), fees: FEES, payment: pays.sponsor }, newAccount, held);
+  const { out, policy } = await run("sponsored-sweep", "[lean D, secp, only_verify, pay, repay, USDC (batch), tEUR (batch), ETH]: everything Qrypt knows to the new account, atomically.", tx, [D], repay);
   assert.equal(policy, undefined, policy?.message ?? "");
   assert.deepEqual(statuses(out), [1, 1, 1, 1, 1, 1, 1, 1]);
   assert.equal(await eth(account), 0n, "no ETH left");
