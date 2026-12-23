@@ -34,6 +34,7 @@ import {
   signAndSettle,
   step,
   summary,
+  unlock,
   until,
   watch,
 } from "./lib/hegota-wallet-e2e.ts";
@@ -107,11 +108,12 @@ try {
     shot: await shot(p, "r2-swept"),
   });
 
-  // The new phrase is Account 2 in the same wallet, unlocked with the same password.
+  // The new phrase is Account 2 in the same wallet. It stays locked until it is opened, with the same password.
   await p.getByText("New phrase saved as Account 2").waitFor();
   await p.getByRole("link", { name: "Open Account 2" }).click();
+  await unlock(p);
   assert.equal(getAddress((await button(p, "Copy wallet address").getAttribute("title", { timeout: 180_000 }))!), target);
-  step("Account 2 is the new phrase's account, opened without another password", { shot: await shot(p, "r3-account-2") });
+  step("Account 2 is the new phrase's account, opened with the same password", { shot: await shot(p, "r3-account-2") });
 
   // The old account still opens from the old phrase. It is empty, so onboarding grants it test USDC again, which pays for
   // the securing rotation to a fresh key without any manual funding.

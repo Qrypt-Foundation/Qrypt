@@ -9,10 +9,12 @@ import {
   isAddressEqual,
   isHex,
   parseAbi,
+  size,
   type Hex,
   type TypedDataDefinition,
 } from "viem"
 import type { QryptRequest } from "./protocol"
+import { describeTypedData } from "./typed-data"
 import type { View } from "../wallet/driver"
 import { feeLine } from "../hegota/payment"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
@@ -20,7 +22,7 @@ import { hegota } from "../../../../packages/protocol/src/hegota-network"
 const calls = parseAbi(["function transfer(address,uint256)", "function mint(address,uint256)"])
 
 /** What the approval page shows and does. `approve` returns the JSON-RPC result. */
-export type Reviewed = { title: string; text: string; approve: () => Promise<unknown> }
+export type Reviewed = { title: string; text: string; warning?: string; approve: () => Promise<unknown> }
 
 const printable = (text: string) =>
   [...text].every((c) => {
@@ -28,25 +30,33 @@ const printable = (text: string) =>
     return !(n < 9 || n === 11 || n === 12 || (n >= 14 && n < 32) || n === 0xfffd)
   })
 
-/** Shows UTF-8 text as text and anything else as the raw hex it is. */
-function readable(raw: string) {
-  if (!isHex(raw)) return raw
+/** Shows UTF-8 text as text and anything else as the raw hex it is, with a warning. */
+function readable(raw: string): { text: string; warning?: string } {
+  if (!isHex(raw)) return { text: raw }
+  // 32 bytes is the size of a hash, which can stand for anything, whatever its bytes happen to spell.
+  if (size(raw) === 32)
+    return {
+      text: raw,
+      warning: "This is 32 bytes of data, the size of a hash. Qrypt cannot show what it means, and it could stand for a payment or a permission. Sign it only if you trust this site completely.",
+    }
   try {
     const text = hexToString(raw)
-    return printable(text) ? text : raw
+    if (printable(text)) return { text }
   } catch {
-    return raw
+    /* Not text. */
   }
+  return { text: raw, warning: "This is data, not text. Qrypt cannot show what it means. Sign it only if you trust this site completely." }
 }
 
 /**
  * Signing a message costs one transaction: the account records its approval of the hash onchain, and the app checks it
  * with ERC-1271. If the account already approved this exact hash, there is nothing to send.
  */
-async function reviewDigest(view: View, digest: Hex, lines: string[]): Promise<Reviewed> {
+async function reviewDigest(view: View, digest: Hex, lines: string[], warning?: string): Promise<Reviewed> {
   const approval = await view.approval(digest)
   return {
     title: "Sign message",
+    warning,
     text: [
       ...lines,
       ...(approval
@@ -70,7 +80,8 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
     check(second)
     if (typeof first !== "string") throw Error("Invalid message.")
     const digest = hashMessage(isHex(first) ? { raw: first } : first)
-    return reviewDigest(view, digest, ["Sign this message", readable(first)])
+    const { text, warning } = readable(first)
+    return reviewDigest(view, digest, ["Sign this message", text], warning)
   }
   if (req.method === "eth_signTypedData_v4") {
     check(first)
@@ -80,15 +91,9 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
     } catch {
       throw Error("Invalid typed data.")
     }
-    const domain = typed?.domain as { name?: string; chainId?: number | string | bigint } | undefined
     if (!typed || typeof typed.primaryType !== "string" || !typed.types || !typed.message) throw Error("Invalid typed data.")
-    if (domain?.chainId != null && BigInt(domain.chainId) !== hegota.chainId)
-      throw Error("This message is for another network.")
-    const digest = hashTypedData(typed)
-    return reviewDigest(view, digest, [
-      "Sign " + typed.primaryType + " for " + (domain?.name ?? "an unnamed app"),
-      JSON.stringify(typed.message, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2),
-    ])
+    const { lines, warning } = describeTypedData(typed, address)
+    return reviewDigest(view, hashTypedData(typed), lines, warning)
   }
   if (req.method !== "eth_sendTransaction") throw Error("Unsupported wallet request.")
   const tx = first as { from: string; to: string; chainId?: string; data?: string; input?: string; value?: string }

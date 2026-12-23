@@ -168,6 +168,14 @@ export async function unlock(page: Page) {
   await click(page, "Unlock with password");
 }
 
+/** Shows the open wallet's 24 words, which takes the device password again, and reads them. */
+export async function showPhrase(page: Page) {
+  await click(page, "Show my recovery phrase");
+  await page.locator("#unlock-password").fill(PASSWORD);
+  await click(page, "Show with password");
+  return readPhrase(page);
+}
+
 export const balanceOf = async (token: Address, who: Address) =>
   BigInt(await read("eth_call", { to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [who] }) }, "latest"));
 export const ethOf = async (who: Address) => BigInt(await read("eth_getBalance", who, "latest"));

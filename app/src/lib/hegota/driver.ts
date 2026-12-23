@@ -40,13 +40,14 @@ import {
   txHash,
   type HegotaTx,
 } from "../../../../packages/protocol/src/hegota"
-import type {
-  WalletDriver,
-  Activity,
-  FeePayer,
-  Replacement,
-  Review,
-  View,
+import {
+  AccountMoved,
+  type WalletDriver,
+  type Activity,
+  type FeePayer,
+  type Replacement,
+  type Review,
+  type View,
 } from "../wallet/driver"
 import type { Currency } from "../wallet/intents"
 import { random, type PasskeyKey, type VaultApi } from "../vault/core"
@@ -55,9 +56,10 @@ import { recoveryMessage, type RecoveryRecord } from "../recovery-format"
 import { API_BASE } from "../site"
 import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
-import { keys, exclusive, phraseId, profile, SCAN_LIMIT, type Key, type Wallet } from "./keys"
+import { keys, exclusive, phraseId, profile, KEY_LIMIT, type Key, type Wallet } from "./keys"
 import { phraseToEntropy } from "./phrase"
-import { readMeta, writeMeta } from "./slots"
+import { readMeta, removeSlot, writeMeta } from "./slots"
+import { forgetSites } from "../connect/sites"
 import { read, RpcRejection } from "./rpc"
 import { amount, sponsor, token, uniswap, usdc } from "./assets"
 import {
@@ -87,6 +89,11 @@ import {
 } from "./chain"
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/**
+ * A few wei per gas that make this page's transactions its own. Two devices that restore at once would otherwise sign the
+ * same bytes, and both would take the one receipt for theirs.
+ */
+const OWN_WEI = BigInt(toHex(random(4))) % 1_048_576n
 const mintCall = (asset: Address, to: Address, value: bigint): CallV3 => ({
   to: asset,
   value: 0n,
@@ -123,6 +130,8 @@ type Attempt = Activity & {
   /** A rotation's new key, so the wallet adopts only rotations this device made. */
   next?: Hex
 }
+/** An attempt that never changed the account and never will. */
+const over = (a: Attempt) => ["rejected", "dropped", "failed"].includes(a.status)
 const journal = (address: Address) =>
   profile + ".activity." + getAddress(address)
 function history(address: Address): Attempt[] {
@@ -382,6 +391,18 @@ class Changed extends Error {}
 /** The account cannot cover the network fee in its own test ETH. */
 class FeeShort extends Error {}
 
+/**
+ * Refuses to sign for an account another device has taken over. Some nodes keep a transaction signed by an old key without
+ * ever including it, and it then blocks the valid one at the same nonce.
+ */
+function holds(key: Key, signer: Hex | null) {
+  if (signer === null || signer === key.pk) return
+  // This device's own rotation, which the next refresh picks up.
+  if (history(key.account).some((a) => a.next === signer && !over(a)))
+    throw Error("Your key has just changed. Try again in a moment.")
+  throw new AccountMoved("Another device moved this account to a new key. Nothing was signed.")
+}
+
 /** A key controls its account: the onchain key, or the counterfactual address while undeployed. */
 async function checkControl(key: Key) {
   const tip = await head()
@@ -403,6 +424,8 @@ export type Slots = {
 }
 /** Accounts of one phrase a restore looks for. A phrase seldom has more than a few. */
 const MAX_ACCOUNTS = 10
+/** Accounts in a row that do not exist onchain before the search stops. "Add account" never leaves even one behind. */
+const ACCOUNT_GAP = 3
 
 /** One securing rotation per account at a time, however many views ask for it. */
 const securingNow = new Map<Address, Promise<void>>()
@@ -471,7 +494,7 @@ function keepSettingUp(account: Address, pk: Hex, unfunded: boolean, active: boo
 export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
   const store = keys(vault)
   const remember = (slot: number, w: Wallet) =>
-    writeMeta(slot, { phrase: phraseId(w.entropy), path: w.path })
+    writeMeta(slot, { phrase: phraseId(w.entropy), path: w.path, address: w.address })
   const nextSlot = () => Math.max(ctx.slot, ...ctx.slots()) + 1
   /** Seals a phrase (this wallet's, or `entropy`'s) under the passkey and stores it for `account`, signed by its key. */
   async function putRecovery(
@@ -510,12 +533,14 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     const { records } = (res.ok ? await res.json() : { records: [] }) as { records: RecoveryRecord[] }
     const others = records.filter((r) => !isAddressEqual(r.account, joining))
     const open = (await store.current()).key
-    if (others.some((r) => isAddressEqual(r.account, open.account)))
+    const tip = await head()
+    if (others.some((r) => isAddressEqual(r.account, open.account))) {
+      holds(open, await signerOf(open.account, tip.number))
       return {
         account: open.account,
         auth: { pk: open.pk, signature: await store.signDigest(open, authMessage40(message)) },
       }
-    const tip = await head()
+    }
     for (const r of others) {
       let entropy: Hex
       try {
@@ -523,13 +548,11 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       } catch {
         continue
       }
-      const wallets = await store.wallets(entropy, MAX_ACCOUNTS)
+      const wallets = await store.wallets(entropy, 0, MAX_ACCOUNTS)
       const path = wallets.findIndex((w) => isAddressEqual(w.address, r.account))
       if (path < 0) continue
       const code = await read<Hex>("eth_getCode", r.account, tip.number)
-      const index = isAccountCode(code)
-        ? await store.locate(entropy, path, await signerOf(r.account, tip.number))
-        : 0
+      const index = isAccountCode(code) ? await keyIndex(wallets[path], tip.number) : 0
       if (index === null) continue
       return { account: r.account, auth: await store.signAs(entropy, path, index, authMessage40(message)) }
     }
@@ -542,55 +565,92 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       if (slot !== ctx.slot) await ctx.vaultAt(slot).adoptProtection(shared)
   }
 
+  /** The index of the key a deployed account holds now, or null when no key a restore can reach matches. */
+  async function keyIndex(w: Wallet, tag: Hex) {
+    const [current, nonce] = await Promise.all([
+      signerOf(w.address, tag),
+      read<Hex>("eth_getTransactionCount", w.address, tag),
+    ])
+    return store.locate(w.entropy, w.path, current, BigInt(nonce))
+  }
+  /** `first`, an account at its first key, as the chain has it: on the key it holds now, due to move to a fresh one. */
+  async function follow(first: Wallet, code: Hex, tag: Hex): Promise<Wallet> {
+    if (code === "0x") return first
+    if (!isAccountCode(code))
+      throw Error("Unexpected code at an account of this phrase.")
+    const index = await keyIndex(first, tag)
+    if (index === null)
+      throw Error(
+        "Account " + (first.path + 1) + " of this phrase uses a key that is not among its first " + KEY_LIMIT + ", so Qrypt cannot restore it. Your words are right."
+      )
+    // At the last key there is no fresh one left. The account still opens, so its funds can move to a new phrase.
+    return { ...first, index, securing: index + 1 < KEY_LIMIT }
+  }
+
+  /** The slots of this device that hold account `path` of a phrase. */
+  const slotsOf = (phrase: Hex, path?: number) =>
+    ctx.slots().filter((n) => {
+      const m = readMeta(n)
+      return m?.phrase === phrase && (path === undefined || m.path === path)
+    })
+
+  function siblings() {
+    const mine = readMeta(ctx.slot)
+    return mine ? slotsOf(mine.phrase) : [ctx.slot]
+  }
+
   /**
-   * Every account of a phrase that exists onchain, each with the index of the key it holds now. Account 1 always opens,
-   * and so does any account below the last deployed one, since its onboarding may have failed.
+   * Every account of a phrase that exists onchain. Account 1 always opens, and so does any account below the last one
+   * that is deployed or already on this device, since its onboarding may have failed.
    */
   async function discover(entropy: Hex) {
-    const candidates = await store.wallets(entropy, MAX_ACCOUNTS)
     const tip = await head()
-    const codes = await Promise.all(
-      candidates.map((w) => read<Hex>("eth_getCode", w.address, tip.number))
-    )
-    const last = Math.max(0, ...codes.flatMap((c, i) => (c === "0x" ? [] : [i])))
-    const found: Wallet[] = []
-    for (const [path, first] of candidates.slice(0, last + 1).entries()) {
-      const code = codes[path]
-      if (code === "0x") {
-        found.push(first)
-        continue
-      }
-      if (!isAccountCode(code))
-        throw Error("Unexpected code at an account of this phrase.")
-      const current = await signerOf(first.address, tip.number)
-      const index = await store.locate(entropy, path, current)
-      if (index === null)
-        throw Error(
-          "Account " + (path + 1) + " of this phrase holds a key that is not among its first " + SCAN_LIMIT + ". Check that these are the right words."
-        )
-      found.push({ ...first, index, securing: true })
+    const candidates: Wallet[] = []
+    const codes: Hex[] = []
+    let last = Math.max(0, ...slotsOf(phraseId(entropy)).map((n) => readMeta(n)!.path))
+    for (;;) {
+      const to = Math.min(MAX_ACCOUNTS, last + 1 + ACCOUNT_GAP)
+      if (candidates.length >= to) break
+      const more = await store.wallets(entropy, candidates.length, to)
+      candidates.push(...more)
+      codes.push(...(await Promise.all(more.map((w) => read<Hex>("eth_getCode", w.address, tip.number)))))
+      last = Math.max(last, codes.findLastIndex((c) => c !== "0x"))
     }
+    const found: Wallet[] = []
+    for (const [path, first] of candidates.slice(0, last + 1).entries())
+      found.push(await follow(first, codes[path], tip.number))
     return found
   }
 
-  /** Opens every account of the phrases: the first here, the rest in new slots under the same unlock. */
+  /**
+   * Opens every account of the phrases under one unlock. An account this device holds already takes its slot back, and
+   * spare copies of it go; the others get free slots. Nothing is written until every account has been found. Resolves to
+   * the first account's slot, the only one left unlocked.
+   */
   async function openPhrases(
     entropies: Hex[],
     protection: Parameters<VaultApi["create"]>[0]
   ) {
     const wallets: Wallet[] = []
     for (const entropy of entropies) wallets.push(...(await discover(entropy)))
-    const [first, ...rest] = wallets
-    await store.install(first, protection)
-    remember(ctx.slot, first)
-    if (rest.length) {
-      const shared = await store.share()
-      for (const w of rest) {
-        const slot = nextSlot()
-        await store.adopt(ctx.vaultAt(slot), shared, w)
-        remember(slot, w)
-      }
+    let free = Math.max(0, ...ctx.slots())
+    const [home, ...rest] = wallets.map((w) => {
+      const [held, ...spare] = slotsOf(phraseId(w.entropy), w.path)
+      return { w, slot: held ?? ++free, held: held !== undefined, spare }
+    })
+    await vault.lock()
+    await store.install(ctx.vaultAt(home.slot), home.w, protection, home.held)
+    remember(home.slot, home.w)
+    const shared = await ctx.vaultAt(home.slot).share()
+    for (const { w, slot, held } of rest) {
+      await store.adopt(ctx.vaultAt(slot), shared, w, held)
+      remember(slot, w)
     }
+    for (const n of [home, ...rest].flatMap((p) => p.spare)) {
+      await ctx.vaultAt(n).keyStore.clear()
+      removeSlot(n)
+    }
+    return home.slot
   }
 
   return {
@@ -598,8 +658,10 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     network: hegota,
     signature: "leanSPHINCS",
     async create(phrase, protection) {
-      const wallet = await store.wallet(toHex(phraseToEntropy(phrase)), 0)
-      const key = await store.install(wallet, protection)
+      const entropy = toHex(phraseToEntropy(phrase))
+      const wallet = await store.wallet(entropy, 0)
+      const [key] = await store.keysAt(entropy, 0, [0])
+      await store.install(vault, wallet, protection)
       remember(ctx.slot, wallet)
       // The wallet opens as soon as the vault exists; a failed onboarding shows there, with a retry.
       await setUp(key.account, key.pk).catch(() => undefined)
@@ -626,10 +688,34 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       if (!phrases.size)
         throw Error("This passkey cannot open its saved recovery.")
       // A passkey holds every phrase saved under it, so a replaced recovery phrase and the old one both come back.
-      await openPhrases([...phrases], { passkey })
+      return openPhrases([...phrases], { passkey })
     },
     async restore(phrase, protection) {
-      await openPhrases([toHex(phraseToEntropy(phrase))], protection)
+      return openPhrases([toHex(phraseToEntropy(phrase))], protection)
+    },
+    async reclaim() {
+      const { wallet } = await store.current()
+      // The rotation that lost may still be waiting for its outcome, and the next one must not join it.
+      await securingNow.get(wallet.address)?.catch(() => undefined)
+      const tip = await head()
+      const code = await read<Hex>("eth_getCode", wallet.address, tip.number)
+      await store.save(await follow(wallet, code, tip.number))
+    },
+    siblings,
+    async remove() {
+      const accounts: Address[] = []
+      await exclusive(async () => {
+        for (const n of siblings()) {
+          const meta = readMeta(n)
+          await ctx.vaultAt(n).keyStore.clear()
+          removeSlot(n)
+          if (!meta) continue
+          localStorage.removeItem(journal(meta.address))
+          accounts.push(meta.address)
+        }
+      })
+      await vault.lock()
+      await forgetSites(accounts)
     },
     async addAccount() {
       const { wallet } = await store.current()
@@ -641,11 +727,21 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const path = Math.max(wallet.path, ...taken) + 1
       if (path >= MAX_ACCOUNTS)
         throw Error("This phrase already has " + MAX_ACCOUNTS + " accounts.")
-      const next = await store.wallet(wallet.entropy, path)
+      const account = await store.wallet(wallet.entropy, path)
       const [first] = await store.keysAt(wallet.entropy, path, [0])
+      const tip = await head()
+      // A restore stops looking after a gap, so the accounts of a phrase come into being in order.
+      const { address: previous } = await store.wallet(wallet.entropy, path - 1)
+      if (!isAccountCode(await read<Hex>("eth_getCode", previous, tip.number)))
+        throw Error("Account " + path + " of this phrase is still being set up. Open it and finish that first.")
+      // It may exist already, on a key another device moved it to.
+      const next = await follow(account, await read<Hex>("eth_getCode", account.address, tip.number), tip.number)
       const slot = nextSlot()
-      await store.adopt(ctx.vaultAt(slot), await store.share(), next)
+      const shared = await store.share()
+      await store.adopt(ctx.vaultAt(slot), shared, next)
       remember(slot, next)
+      await vault.lock()
+      await ctx.vaultAt(slot).openShared(shared)
       void setUp(next.address, first.pk).catch(() => undefined)
       return slot
     },
@@ -654,24 +750,26 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       let key = current.key
       let securing = current.wallet.securing
       local(display(key.account, key.pk))
+      if (!readMeta(ctx.slot)) remember(ctx.slot, current.wallet)
       const tip = await head()
       const state = await accountState(key.account, tip)
       const attempt = await settle(key.account, state.block, state.nonce)
       if (state.signer) {
-        const followed = await store.reconcile(key, state.signer, (pk) =>
-          history(key.account).some(
-            (a) => a.kind === "rotate" && a.next === pk && a.status !== "rejected"
-          )
-        )
+        const followed = await store.reconcile(key, state.signer, (pk) => {
+          const tries = history(key.account).filter((a) => a.next === pk)
+          if (tries.some((a) => a.status === "included" || a.status === "unconfirmed")) return "yes"
+          return tries.every(over) ? "no" : "unknown"
+        })
         key = followed.key
         securing = followed.securing
       } else if (identityV3(key.pk).address !== key.account)
         throw Error("This key does not match the account.")
       const live = await sponsorTerms()
-      const authorize = async (message: string) => ({
-        pk: key.pk,
-        signature: await store.signDigest(key, authMessage40(message)),
-      })
+      const authorize = async (message: string) => {
+        const tag = (await head()).number
+        if (state.active) holds(key, await signerOf(key.account, tag))
+        return { pk: key.pk, signature: await store.signDigest(key, authMessage40(message)) }
+      }
       const usdcHeld = state.holdings.find((h) => isAddressEqual(h.address, usdc.address))?.balance
       const unfunded =
         state.active && state.nonce <= 1n && state.funds === 0n && usdcHeld === 0n
@@ -690,7 +788,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const priced = <T extends { tx: HegotaTx }>(at: (fees: Fees) => T) =>
         outbid(
           at,
-          { maxFeePerGas: state.base * 2n + TIP_WEI, priorityFeePerGas: TIP_WEI },
+          { maxFeePerGas: state.base * 2n + TIP_WEI + OWN_WEI, priorityFeePerGas: TIP_WEI },
           history(key.account).flatMap((a) =>
             a.nonce === String(state.nonce) && a.maxFee && a.price && a.tip
               ? [{ maxFee: BigInt(a.maxFee), maxFeePerGas: BigInt(a.price), priorityFeePerGas: BigInt(a.tip) }]
@@ -794,6 +892,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         const planned = plan(make, state)
         const fresh = async () => {
           const now = await accountState(key.account, await head())
+          holds(key, now.signer)
           if (
             opts.deadline !== undefined &&
             BigInt(Math.floor(Date.now() / 1000)) + 30n >= opts.deadline
@@ -803,7 +902,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           if (
             now.nonce !== state.nonce ||
             !now.active ||
-            now.signer !== state.signer ||
             now.base + planned.fees.priorityFeePerGas > planned.fees.maxFeePerGas
           )
             throw new Changed("Account or fees changed. Review again.")
@@ -1096,7 +1194,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           await shareProtection()
         },
         securing,
-        phrase: () => store.phrase(),
+        phrase: (unlock) => store.phrase(unlock),
+        rotateSoon: store.rotateSoon(key),
         async rotate() {
           if (!state.active)
             throw Error("Your account is still being set up. Try again in a moment.")
@@ -1143,19 +1242,21 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 }
               }
             }
-            // A closed tab can leave this very rotation on its way: wait for it rather than send another.
-            const underway = history(key.account).find(
-              (a) => a.status === "pending" && a.next === next.pk
-            )
+            // This very rotation may already be on its way: a closed tab left it, or a node took it without saying so. Another
+            // device may also have used its nonce. Only the chain can tell, so wait for it rather than send another.
+            const underway = () =>
+              history(key.account).find((a) => a.status === "pending" && a.next === next.pk)?.hash
             const send = async () => {
               for (let tries = 0; ; tries++)
                 try {
                   return await (await affordable()).approve()
                 } catch (e) {
+                  const sent = underway()
+                  if (sent) return sent
                   if (!(e instanceof Outbid) || tries === 2) throw e
                 }
             }
-            const done = await settled(key.account, underway?.hash ?? (await send()))
+            const done = await settled(key.account, underway() ?? (await send()))
             if (done.status !== "included")
               throw Error("Securing your wallet did not go through. Try again.")
             // An upstream behind the one that answered the receipt may still report the old key for a few blocks.
@@ -1164,7 +1265,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
               if (Date.now() > end) break
               await sleep(3000)
             }
-            await store.reconcile(key, next.pk, (pk) => pk === next.pk)
+            await store.reconcile(key, next.pk, () => "yes")
           })().finally(() => securingNow.delete(key.account))
           securingNow.set(key.account, job)
           return job

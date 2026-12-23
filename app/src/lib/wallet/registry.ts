@@ -63,7 +63,7 @@ export function openWallet(query: URLSearchParams) {
   const number = Number(query.get("account") ?? saved[0] ?? 1)
   const available = saved.length ? saved[saved.length - 1] + 1 : 1
   if (!Number.isSafeInteger(number) || number > 999999 || (!saved.includes(number) && number !== available)) return null
-  const vaultAt = (n: number) => accountVault(prefix + n)
+  const vaultAt = (n: number) => accountVault(prefix, n)
   const vault = vaultAt(number)
   return {
     number,

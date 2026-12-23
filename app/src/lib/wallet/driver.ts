@@ -1,5 +1,8 @@
 import type { Address, Hex } from "viem"
-import type { VaultApi } from "@/lib/vault/core"
+import type { Unlock, VaultApi } from "../vault/core"
+
+/** Another device moved the account to a key this device does not hold. Only a restore brings it back here. */
+export class AccountMoved extends Error {}
 
 // Presentation gets a bound approval operation. Raw seeds, transaction encodings,
 // nonce rules and signing digests stay behind the driver.
@@ -52,12 +55,14 @@ export type View = {
   mint(token: Address, value: bigint): Review
   /** Stores the phrase's entropy under this device's passkey, in Qrypt's recovery service. */
   saveRecovery(): Promise<void>
-  /** The 24 words. */
-  phrase(): Promise<string>
+  /** The 24 words, for an owner who gives the password or passkey again. */
+  phrase(unlock: Unlock): Promise<string>
   /** True after a restore until the account has moved to a fresh key index. Payments are refused meanwhile. */
   securing: boolean
   /** Rotates to the next key index and waits for it to land. */
   secure(): Promise<void>
+  /** The key is close to its signing limit, so the user should rotate it. */
+  rotateSoon: boolean
   /** Rotate key: the account keeps its address and moves to the next key of the same phrase. */
   rotate(): Promise<Review>
   /** Replace recovery phrase: stores the new phrase as another account, then reviews the sweep into it. */
@@ -81,11 +86,20 @@ export interface WalletDriver {
   signature: string
   /** Stores a new wallet from a recovery phrase the user has already verified, and opens it. */
   create(phrase: string, protection: Protection): Promise<void>
-  /** Restores every account of the phrases saved under a passkey. */
-  recover(): Promise<void>
-  /** Restores every account of a recovery phrase. */
-  restore(phrase: string, protection: Protection): Promise<void>
-  /** Account N+1 of the open wallet's phrase, in a new slot. Resolves to the slot's number. */
+  /**
+   * Restores every account of the phrases saved under a passkey. An account this device already holds takes its old slot
+   * back, so no dead one stays behind. Resolves to the slot to open, the only one left unlocked.
+   */
+  recover(): Promise<number>
+  /** The same for every account of a recovery phrase. */
+  restore(phrase: string, protection: Protection): Promise<number>
+  /** After `AccountMoved`: brings the open account back to this device from the phrase its vault still holds. */
+  reclaim?(): Promise<void>
+  /** The saved accounts that share the open one's recovery phrase, itself included. */
+  siblings?(): number[]
+  /** Deletes those accounts from this device, locked or not. Only their recovery phrase or passkey recovery returns them. */
+  remove?(): Promise<void>
+  /** Account N+1 of the open wallet's phrase, in a new slot, the only one left unlocked. Resolves to the slot's number. */
   addAccount?(): Promise<number>
   refresh(local: (account: Account) => void): Promise<View>
   /** Daisugi's encrypted backup file. Hegotá wallets restore from the recovery phrase instead. */

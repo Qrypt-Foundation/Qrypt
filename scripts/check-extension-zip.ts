@@ -30,7 +30,7 @@ try {
   assert(!/__QRYPT_/.test(text("background.js") + text("inpage.js") + text("manifest.json")), "an unfilled network token");
   console.log(`PASS extension ${manifest.version} is built from this source for ${networkLabel}`);
 
-  const { context, id } = await launchWithExtension(unpacked);
+  const { context, id } = await launchWithExtension([], unpacked);
   try {
     const page = await context.newPage();
     const errors: string[] = [];

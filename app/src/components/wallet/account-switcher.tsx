@@ -1,5 +1,5 @@
 import type { ReactElement } from "react"
-import { CheckIcon, FlaskConicalIcon, MaximizeIcon, PlusIcon } from "lucide-react"
+import { CheckIcon, FingerprintIcon, FlaskConicalIcon, KeyRoundIcon, MaximizeIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +24,7 @@ export function AccountAvatar({ n, className }: { n: number; className?: string 
   )
 }
 
-/** One menu for switching, adding and leaving accounts. Each placement supplies its own trigger. */
+/** One menu for switching, adding, restoring, removing and leaving accounts. Each placement supplies its own trigger. */
 export function AccountSwitcher({
   menu,
   trigger,
@@ -37,7 +37,7 @@ export function AccountSwitcher({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={trigger} />
-      <DropdownMenuContent align={align} className="min-w-60">
+      <DropdownMenuContent align={align} className="min-w-72">
         {menu.saved.length > 0 && (
           <DropdownMenuGroup>
             <DropdownMenuLabel>Accounts on this device</DropdownMenuLabel>
@@ -71,6 +71,29 @@ export function AccountSwitcher({
           </DropdownMenuGroup>
         )}
         {menu.saved.length > 0 && <DropdownMenuSeparator />}
+        {menu.recovery && (
+          <>
+            <DropdownMenuGroup>
+              <DropdownMenuItem onClick={() => menu.recovery!.open("phrase")}>
+                <KeyRoundIcon />
+                Restore with recovery phrase
+              </DropdownMenuItem>
+              {menu.recovery.passkey && (
+                <DropdownMenuItem onClick={() => menu.recovery!.open("passkey")}>
+                  <FingerprintIcon />
+                  Recover with passkey
+                </DropdownMenuItem>
+              )}
+              {menu.recovery.remove && (
+                <DropdownMenuItem variant="destructive" onClick={() => menu.recovery!.open("remove")}>
+                  <Trash2Icon />
+                  Remove this wallet from this device
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
         <DropdownMenuGroup>
           {menu.fullWalletHref && (
             <DropdownMenuItem render={<a href={menu.fullWalletHref} />}>

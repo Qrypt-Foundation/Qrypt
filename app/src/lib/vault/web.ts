@@ -21,6 +21,7 @@ const webBackend: VaultBackend = {
     area(a).removeItem(key)
     notify()
   },
+  keys: async (a, prefix) => Object.keys(area(a)).filter((key) => key.startsWith(prefix)),
   subscribe(listener) {
     listeners.add(listener)
     window.addEventListener("storage", listener)
@@ -43,6 +44,8 @@ const extensionBackend: VaultBackend = {
     a === "local" ? webBackend.read<T>(a, key) : ((await chrome.storage.session.get(key))[key] as T | undefined),
   write: (a, key, value) => (a === "local" ? webBackend.write(a, key, value) : chrome.storage.session.set({ [key]: value })),
   remove: (a, key) => (a === "local" ? webBackend.remove(a, key) : chrome.storage.session.remove(key)),
+  keys: async (a, prefix) =>
+    a === "local" ? webBackend.keys(a, prefix) : Object.keys(await chrome.storage.session.get(null)).filter((key) => key.startsWith(prefix)),
   subscribe(listener) {
     const stopLocal = webBackend.subscribe(listener)
     chrome.storage.onChanged.addListener(listener)
@@ -53,6 +56,7 @@ const extensionBackend: VaultBackend = {
   },
 }
 
-export function accountVault(namespace: string) {
-  return makeVault(location.protocol === "chrome-extension:" ? extensionBackend : webBackend, namespace)
+/** Account `n`'s vault under a wallet's storage prefix. All accounts of the prefix lock together. */
+export function accountVault(prefix: string, n: number) {
+  return makeVault(location.protocol === "chrome-extension:" ? extensionBackend : webBackend, prefix + n, prefix)
 }

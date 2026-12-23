@@ -1,0 +1,88 @@
+// The limits of a key and of an account's sequence of keys (findings W7 and W9), on the wallet's own key code with an
+// in-memory vault. No browser, so each key is derived on this thread and takes a few seconds.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { keccak256, toHex, type Hex } from "viem";
+import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
+
+const local = new Map<string, string>();
+Object.assign(globalThis, {
+  localStorage: {
+    getItem: (k: string) => local.get(k) ?? null,
+    setItem: (k: string, v: string) => void local.set(k, v),
+    removeItem: (k: string) => void local.delete(k),
+  },
+});
+Object.defineProperty(navigator, "locks", { value: { request: (_: string, fn: () => unknown) => fn() }, configurable: true });
+console.warn = () => undefined; // There is no Worker here, and the key code says so every time.
+const { keys, KEY_LIMIT } = await import("../app/src/lib/hegota/keys.ts");
+const { makeVault } = await import("../app/src/lib/vault/core.ts");
+const { profile } = await import("../app/src/lib/hegota/profile.ts");
+
+function memoryVault() {
+  const areas = { local: new Map<string, unknown>(), session: new Map<string, unknown>() };
+  return makeVault({
+    read: async <T,>(a: "local" | "session", k: string) => areas[a].get(k) as T | undefined,
+    write: async (a, k, v) => void areas[a].set(k, v),
+    remove: async (a, k) => void areas[a].delete(k),
+    keys: async (a, prefix) => [...areas[a].keys()].filter((k) => k.startsWith(prefix)),
+    subscribe: () => () => undefined,
+  });
+}
+const entropy = toHex(new Uint8Array(32).fill(7));
+async function at(index: number, securing = false) {
+  const vault = memoryVault();
+  const store = keys(vault);
+  const w = { ...(await store.wallet(entropy, 0)), index, securing };
+  await store.install(vault, w, { password: "a long enough password" });
+  return { store, key: (await store.current()).key };
+}
+
+test("a rotation never goes past the keys a restore looks through", async () => {
+  // The user's own rotation stops 32 keys short, and restores may use those.
+  assert.equal((await at(KEY_LIMIT - 34).then(({ store, key }) => store.next(key))).index, KEY_LIMIT - 33);
+  const near = await at(KEY_LIMIT - 33);
+  await assert.rejects(near.store.next(near.key), /Use Replace recovery phrase/);
+  const restored = await at(KEY_LIMIT - 33, true);
+  const next = await restored.store.next(restored.key);
+  assert.equal(next.index, KEY_LIMIT - 32);
+  const end = await at(KEY_LIMIT - 1, true);
+  await assert.rejects(end.store.next(end.key), /Use Replace recovery phrase/);
+});
+
+test("the scan finds a key within the account's history, and past it if it must", async () => {
+  const { store } = await at(0);
+  const [third] = await store.keysAt(entropy, 0, [3]);
+  assert.equal(await store.locate(entropy, 0, third.pk, 5n), 3);
+  assert.equal(await store.locate(entropy, 0, third.pk, 1n), 3, "a nonce that says too little only slows the scan");
+  const start = Date.now();
+  assert.equal(await store.locate(entropy, 0, (await store.current()).key.pk, 200n), 0);
+  assert(Date.now() - start < 1000, "an account still on its first key derives nothing");
+});
+
+test("a key at its signing limit still signs a rotation, several times over, and nothing else", async () => {
+  const { store, key } = await at(0);
+  const counter = profile + ".usage." + keccak256(key.pk);
+  const digest = keccak256("0x01") + "0011223344556677";
+  localStorage.setItem(counter, String(STANDARD_SIGNING_LIMIT - 32));
+  assert(store.rotateSoon(key));
+  await assert.rejects(store.signDigest(key, digest as Hex), /reached its signing limit\. Rotate your key/);
+  const { buildV3, rotationCallsV3 } = await import("../packages/protocol/src/hegota-account/index.ts");
+  const next = await store.next(key);
+  const { calls, extraProofs } = rotationCallsV3(next.pk);
+  const { tx } = buildV3({
+    chainId: 1n,
+    account: key.account,
+    publicKey: key.pk,
+    nonce: 1n,
+    calls,
+    extraProofs,
+    fees: { maxFeePerGas: 1n },
+    payment: { kind: "self" },
+  });
+  await assert.rejects(store.sign(key, tx), /reached its signing limit/);
+  await store.sign(key, tx, next);
+  assert.equal(Number(localStorage.getItem(counter)), STANDARD_SIGNING_LIMIT - 30, "each request counts, a repeat after a silent worker too");
+  localStorage.setItem(counter, String(STANDARD_SIGNING_LIMIT));
+  await assert.rejects(store.sign(key, tx, next), /every signature it safely can/);
+});

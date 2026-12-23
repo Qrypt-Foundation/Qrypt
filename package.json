@@ -25,6 +25,8 @@
     "test:hegota:account": "tsx --test packages/protocol/src/hegota-account/v3.test.ts",
     "test:profiles": "tsx scripts/check-profiles.ts",
     "test:phrase": "tsx --test scripts/check-phrase.ts",
+    "test:keys": "tsx --test scripts/check-keys.ts",
+    "test:typed-data": "tsx --test scripts/check-typed-data.ts",
     "test:lean:execution": "tsx scripts/verify-lean-execution.ts",
     "test:lean:receipts": "tsx scripts/verify-lean-receipts.ts",
     "test:lean:live": "tsx scripts/check-lean-live.ts",
@@ -50,6 +52,8 @@
     "test:station": "tsx scripts/e2e-station.ts",
     "test:payment": "tsx --test scripts/check-payment-mode.ts",
     "test:wallet:offline": "pnpm --filter app build && tsx scripts/e2e-wallet-offline.ts",
+    "test:lifecycle:offline": "pnpm --filter app build && tsx scripts/e2e-lifecycle-offline.ts",
+    "test:extension:offline": "pnpm --filter app build:extension && tsx scripts/e2e-extension-offline.ts",
     "check:api": "tsx scripts/check-api.ts",
     "check:deployed": "tsx scripts/check-deployed-api.ts"
   },

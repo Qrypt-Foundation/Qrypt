@@ -1,10 +1,13 @@
 import type { Hex } from "viem"
-import type { KeyStore } from "@/lib/keystore"
+import type { KeyStore } from "../keystore"
 
 /**
  * The encrypted key store shared by the website and the extension. A random data key encrypts the wallet key material; the
  * data key is wrapped once per way of unlocking: a password (PBKDF2) and/or a passkey (WebAuthn PRF through HKDF).
  * Unlocking puts the data key in the backend's session area, and it locks again after 15 idle minutes.
+ *
+ * Vaults of one wallet share a group prefix. Every session names the epoch it was opened in, and locking starts a new
+ * epoch in durable storage, which every tab reads: a session from an earlier epoch is over wherever it is kept.
  */
 
 export interface Sealed {
@@ -34,13 +37,19 @@ interface Vault {
 interface Session {
   dataKey: Hex
   lastActive: number
+  /** The group's epoch when it was opened. */
+  epoch?: Hex
 }
+/** What the owner shows to open a vault: the password, or the key a passkey derives. */
+export type Unlock = { password: string } | { passkey: CryptoKey }
 
 /** Where a vault lives: a durable area for the sealed vault, and a short-lived one for the unlocked data key. */
 export interface VaultBackend {
   read<T>(area: "local" | "session", key: string): Promise<T | undefined>
   write(area: "local" | "session", key: string, value: unknown): Promise<void>
   remove(area: "local" | "session", key: string): Promise<void>
+  /** The keys of an area that start with `prefix`. */
+  keys(area: "local" | "session", prefix: string): Promise<string[]>
   subscribe(listener: () => void): () => void
 }
 
@@ -83,17 +92,34 @@ export interface PasskeyKey {
   prfSalt: Hex
 }
 
-export function makeVault(backend: VaultBackend, namespace = "eyrie") {
+/** `group` is the storage prefix of every vault that locks together with this one. */
+export function makeVault(backend: VaultBackend, namespace = "eyrie", group = namespace + ".") {
   const VAULT = namespace + ".vault"
   const SESSION = namespace + ".session"
+  const EPOCH = group + "epoch"
   const readVault = () => backend.read<Vault>("local", VAULT)
   const writeVault = (v: Vault) => backend.write("local", VAULT, v)
+  const epoch = () => backend.read<Hex>("local", EPOCH)
+  /** Deletes the group's sessions from earlier epochs that this context can reach. */
+  async function dropEnded() {
+    const now = await epoch()
+    for (const key of await backend.keys("session", group)) {
+      if (!key.endsWith(".session")) continue
+      const s = await backend.read<Session>("session", key)
+      if (s && s.epoch !== now) await backend.remove("session", key)
+    }
+  }
   const readSession = async () => {
     const s = await backend.read<Session>("session", SESSION)
-    return s && Date.now() - s.lastActive < AUTO_LOCK_MS ? s : undefined
+    if (!s) return undefined
+    if (s.epoch !== (await epoch())) {
+      await dropEnded()
+      return undefined
+    }
+    return Date.now() - s.lastActive < AUTO_LOCK_MS ? s : undefined
   }
-  const startSession = (dataKey: Uint8Array) =>
-    backend.write("session", SESSION, { dataKey: toHex(dataKey), lastActive: Date.now() } satisfies Session)
+  const startSession = async (dataKey: Uint8Array) =>
+    backend.write("session", SESSION, { dataKey: toHex(dataKey), lastActive: Date.now(), epoch: await epoch() } satisfies Session)
   const unlocked = async () => {
     const s = await readSession()
     if (!s) throw new Error("Unlock the wallet first.")
@@ -115,17 +141,23 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
     await writeVault(next)
   }
 
-  async function unlockWithPassword(password: string) {
-    const w = (await readVault())?.dataKey.byPassword
-    if (!w) throw new Error("This wallet has no password; unlock it with your passkey.")
-    let dataKey: Uint8Array
-    try {
-      dataKey = await open(await passwordKey(password, fromHex(w.salt), w.iterations), w)
-    } catch {
-      throw new Error("Wrong password.")
+  async function dataKeyFrom(unlock: Unlock) {
+    const wraps = (await readVault())?.dataKey
+    if ("passkey" in unlock) {
+      if (!wraps?.byTouchId) throw new Error("No passkey is set up for this wallet.")
+      return open(unlock.passkey, wraps.byTouchId).catch(() => {
+        throw new Error("This passkey does not open this wallet.")
+      })
     }
-    await startSession(dataKey)
+    const w = wraps?.byPassword
+    if (!w) throw new Error("This wallet has no password; unlock it with your passkey.")
+    return passwordKey(unlock.password, fromHex(w.salt), w.iterations)
+      .then((kek) => open(kek, w))
+      .catch(() => {
+        throw new Error("Wrong password.")
+      })
   }
+  const unlock = async (u: Unlock) => startSession(await dataKeyFrom(u))
 
   const keyStore: KeyStore = {
     seed: () => openField("seed"),
@@ -167,12 +199,13 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
       return { dataKey: s.dataKey, wraps: vault.dataKey }
     },
 
-    /** Creates a vault under a shared protection and leaves it unlocked. */
+    /** Writes a vault under a shared protection and leaves it locked. */
     async createShared(shared: SharedProtection, initialSeed: Hex) {
-      const dataKey = fromHex(shared.dataKey)
-      await writeVault({ v: 1, seed: await seal(await aes(dataKey), fromHex(initialSeed)), dataKey: shared.wraps })
-      await startSession(dataKey)
+      await writeVault({ v: 1, seed: await seal(await aes(fromHex(shared.dataKey)), fromHex(initialSeed)), dataKey: shared.wraps })
     },
+
+    /** Unlocks this vault with a sibling's data key, for the one slot that is about to open. */
+    openShared: (shared: SharedProtection) => startSession(fromHex(shared.dataKey)),
 
     /**
      * Takes over `shared`'s unlock wraps if this vault holds the same data key, so a password or passkey change made in
@@ -197,15 +230,24 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
       await writeVault({ ...vault, seed: vault.pendingSeed, pendingSeed: undefined })
     },
 
-    unlockWithPassword,
+    unlock,
+    unlockWithPassword: (password: string) => unlock({ password }),
+    unlockWithPasskey: (passkey: CryptoKey) => unlock({ passkey }),
 
-    async unlockWithPasskey(kek: CryptoKey) {
-      const w = (await readVault())?.dataKey.byTouchId
-      if (!w) throw new Error("No passkey is set up for this wallet.")
-      await startSession(await open(kek, w))
+    /** The key material, for an owner who just proved it is them. Neither needs nor starts a session. */
+    async reveal(u: Unlock): Promise<Hex> {
+      const dataKey = await dataKeyFrom(u)
+      const seed = (await readVault())?.seed
+      if (!seed) throw new Error("This wallet holds no key.")
+      return toHex(await open(await aes(dataKey), seed))
     },
 
-    lock: () => backend.remove("session", SESSION),
+    /** Ends every session of the group: this one, its siblings' and the ones other tabs hold. */
+    async lock() {
+      await backend.remove("session", SESSION)
+      await backend.write("local", EPOCH, toHex(random(8)))
+      await dropEnded()
+    },
 
     /** Keeps an unlocked session alive while the user is active. */
     async touch() {
@@ -218,7 +260,7 @@ export function makeVault(backend: VaultBackend, namespace = "eyrie") {
       const vault = await readVault()
       if (vault?.dataKey.byPassword) {
         if (current === undefined) throw new Error("Enter the current password.")
-        await unlockWithPassword(current)
+        await unlock({ password: current })
       }
       const { s, vault: v } = await unlocked()
       await writeVault({ ...v, dataKey: { ...v.dataKey, byPassword: await wrapForPassword(fromHex(s.dataKey), next) } })

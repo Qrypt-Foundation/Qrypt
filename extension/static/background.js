@@ -9,7 +9,9 @@ const REJECTED = { code: 4001, message: "User rejected the request." }
 /** rid -> { resolve, windowId }. The request lives in session storage, so the approval window can fetch it by rid. */
 const waiting = new Map()
 
-const connectedSites = async () => (await chrome.storage.local.get("hegotaConnected")).hegotaConnected ?? {}
+/** origin -> account, one list per network (app/src/lib/connect/sites.ts), so a new network starts with no site connected. */
+const CONNECTED = "connected.__QRYPT_PROFILE__"
+const connectedSites = async () => (await chrome.storage.local.get(CONNECTED))[CONNECTED] ?? {}
 
 async function read(method, params) {
   const res = await fetch(RPC, {
@@ -29,7 +31,7 @@ async function approve(origin, method, params) {
   const reply = await new Promise((resolve) => waiting.set(rid, { resolve, windowId: win.id }))
   await chrome.storage.session.remove(`req:${rid}`)
   if (method === "eth_requestAccounts" && reply.result?.[0]) {
-    await chrome.storage.local.set({ hegotaConnected: { ...(await connectedSites()), [origin]: reply.result[0] } })
+    await chrome.storage.local.set({ [CONNECTED]: { ...(await connectedSites()), [origin]: reply.result[0] } })
   }
   return reply
 }

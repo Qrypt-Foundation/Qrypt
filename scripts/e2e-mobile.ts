@@ -19,6 +19,7 @@ import {
   deployed,
   evidence,
   readPhrase,
+  showPhrase,
   shot,
   signAndSettle,
   step,
@@ -81,8 +82,7 @@ try {
 
   // The phrase screen and the replace flow fit the phone, and the words read back as the ones the wallet was created with.
   await p.getByRole("button", { name: /Recovery phrase/ }).click();
-  await click(p, "Show my recovery phrase");
-  assert.equal(await readPhrase(p), phrase);
+  assert.equal(await showPhrase(p), phrase);
   assert(await fits(p), "the recovery phrase overflows the phone screen");
   await click(p, "Replace recovery phrase");
   await readPhrase(p);
