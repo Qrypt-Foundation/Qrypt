@@ -4,6 +4,7 @@ export * from "./v3.js";
 export * from "./tx-v3.js";
 export {
   SPONSOR_MAX_FEE_WEI,
+  SPONSOR_MAX_GAS,
   SPONSOR_MAX_TIP_WEI,
   StaleTransaction,
   checkSponsoredV3,

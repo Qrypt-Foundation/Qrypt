@@ -6,7 +6,7 @@ import { LeanSphincs, signDigest } from "../../../lean/hegota/protocol.js";
 import { maxGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { signHegota } from "../hegota-sign.js";
 import { authMessage40, authorizeAccount } from "./server.js";
-import { StaleTransaction, checkSponsoredV3, checkStationV3, type SponsorPolicyV3, type StationPolicyV3 } from "./sponsor.js";
+import { SPONSOR_MAX_GAS, StaleTransaction, checkSponsoredV3, checkStationV3, type SponsorPolicyV3, type StationPolicyV3 } from "./sponsor.js";
 import {
   GAS_V3,
   MAX_VERIFY_GAS,
@@ -303,6 +303,11 @@ describe("checkStationV3", () => {
     refusal({ ...foreign, sender: identityV3(toHex(B.publicKey)).address }, /current key/);
     refusal({ ...signed, sender: TO }, /does not verify/);
     refusal(signed, /not a Qrypt v3 account/, { code: "0x" });
+  });
+  it("rejects gas budgets no wallet needs, in both shapes", () => {
+    const padded = (payment: PaymentV3) => signHegota(buildV3(params({ calls: [{ to: TO, value: 0n, data: "0x", execution: SPONSOR_MAX_GAS, state: 0n }], payment })).tx, A);
+    refusal(padded(station(1000n)), /gas budgets/);
+    refuses(padded(sponsored), /gas budgets/);
   });
   it("rejects a stale nonce, and a balance that no longer covers what it sends, as stale", () => {
     refusal(signed, /stale nonce/, { nonce: 2n }, true);
