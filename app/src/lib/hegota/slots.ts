@@ -1,4 +1,5 @@
 import { isAddress, type Address, type Hex } from "viem"
+import { keep } from "../storage"
 import { profile } from "./keys"
 
 /** Every Qrypt Account is one vault slot under this prefix. A slot holds one account of one recovery phrase. */
@@ -23,7 +24,7 @@ export function readMeta(slot: number): SlotMeta | null {
   }
 }
 export const writeMeta = (slot: number, meta: SlotMeta) =>
-  localStorage.setItem(key(slot), JSON.stringify(meta))
+  keep(localStorage, key(slot), JSON.stringify(meta))
 /** Deletes everything this device keeps for a slot, the sealed vault included. */
 export function removeSlot(slot: number) {
   for (const k of Object.keys(localStorage))

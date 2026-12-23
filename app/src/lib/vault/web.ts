@@ -1,3 +1,4 @@
+import { keep } from "../storage"
 import { makeVault, type VaultBackend } from "./core"
 
 /**
@@ -14,7 +15,7 @@ const webBackend: VaultBackend = {
     return raw ? (JSON.parse(raw) as T) : undefined
   },
   write: async (a, key, value) => {
-    area(a).setItem(key, JSON.stringify(value))
+    keep(area(a), key, JSON.stringify(value))
     notify()
   },
   remove: async (a, key) => {
