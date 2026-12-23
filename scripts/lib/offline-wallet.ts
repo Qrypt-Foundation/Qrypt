@@ -17,7 +17,7 @@ import {
   identityV3,
 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
-import { decodeClaim, decodeHegota, fullHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
+import { decodeClaim, decodeHegota, txHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { CREATE2_DEPLOYER_ADDRESS, chainIdHex, network } from "../../packages/protocol/src/networks.ts";
 import { phraseDeriver, phraseToEntropy } from "../../app/src/lib/hegota/phrase.ts";
 import { confirmPhrase, readPhrase } from "./hegota-wallet-e2e.ts";
@@ -28,7 +28,6 @@ export const origin = "https://localhost";
 export const PASSWORD = "offline-device-password";
 export const USDC = deployment.usdc.toLowerCase() as Address;
 const SPONSOR = deployment.sponsor.toLowerCase() as Address;
-const TOP_UP = 10n ** 15n;
 export const lower = (a: string) => a.toLowerCase() as Address;
 const quantity = (n: bigint | number) => toHex(n);
 
@@ -93,7 +92,7 @@ export function mine(raw: Hex): Hex {
     }
   }
   chain.nonce.set(sender, tx.nonce + 1n);
-  const hash = fullHash(tx);
+  const hash = txHash(tx);
   chain.mined.set(hash, { tx, block: ++chain.head });
   chain.done.push(did.join(","));
   return hash;
@@ -128,7 +127,7 @@ function rpc(method: string, params: unknown[]): unknown {
     case "eth_sendRawTransaction":
       if (!chain.stalled) return mine(a as Hex);
       chain.held.push(a as Hex);
-      return fullHash(decodeHegota(a as Hex));
+      return txHash(decodeHegota(a as Hex));
     case "eth_getTransactionReceipt": {
       const m = chain.mined.get(who as Hex);
       if (!m) return null;
@@ -187,18 +186,15 @@ export async function answer(route: Route) {
       usdcPerEth: deployment.usdcPerEth,
       maxFeeWei: String(2n * 10n ** 14n),
       topUpFeeWei: String(2n * 10n ** 12n),
-      station: { enabled: true, topUpWei: String(TOP_UP), belowWei: String(2n * 10n ** 14n) },
     });
   if (path === "/api/station") {
-    // The signed transaction (FIX-BRIEF), or the account alone as PR #1 first sent it.
-    const tx = body.tx ? decodeHegota(body.tx) : null;
-    const account = lower(tx?.sender ?? body.account);
-    const value = tx?.frames.reduce((sum, f) => sum + f.value, 0n) ?? 0n;
-    const short = tx ? tx.maxFee + value - (chain.eth.get(account) ?? 0n) : TOP_UP;
+    const tx = decodeHegota(body.tx);
+    const account = lower(tx.sender);
+    const short = tx.maxFee + tx.frames.reduce((sum, f) => sum + f.value, 0n) - (chain.eth.get(account) ?? 0n);
     if (short > 0n) add(chain.eth, account, short);
     chain.head++;
     const hash = keccak256(toHex("top-up " + chain.head));
-    return json(route, { account, sent: true, hash, amount: String(short), topUp: { sent: short > 0n, hash, amount: String(short) } });
+    return json(route, { account, hash: txHash(tx), topUp: short > 0n ? { sent: true, hash, amount: String(short) } : { sent: false } });
   }
   if (path === "/api/recovery") {
     const id = body?.id ?? url.searchParams.get("id");

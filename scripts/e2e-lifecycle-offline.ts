@@ -302,12 +302,9 @@ const checks: Record<string, () => Promise<void>> = {
     assert.throws(() => mine(chain.held[1]), /nonce/);
     const [winner, loser] = chain.mined.has(mineA[0].hash as `0x${string}`) ? [a, b] : [b, a];
     assert.equal(await opened(winner), account);
-    // The loser waits two minutes for a late receipt. Its entry is aged so the check does not have to.
-    await loser.evaluate((k) => {
-      const [first, ...rest] = JSON.parse(localStorage.getItem(k)!);
-      localStorage.setItem(k, JSON.stringify([{ ...first, at: first.at - 150_000 }, ...rest]));
-    }, journal(account));
-    await moved(loser);
+    // The loser is sure only some blocks after the winner's transaction used the nonce, since a receipt can trail it.
+    const blocks = setInterval(() => chain.head++, 1_000);
+    await moved(loser).finally(() => clearInterval(blocks));
     assert.equal(await button(loser, "Copy wallet address").count(), 0);
     await button(loser, "Use it on this device again").click();
     assert.equal(await opened(loser), account);
