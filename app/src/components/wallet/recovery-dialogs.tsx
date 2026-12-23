@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { PhraseRestoreDialog } from "@/components/wallet/phrase-restore-dialog"
+import type { Address } from "viem"
 import type { WalletDriver } from "@/lib/wallet/driver"
 import type { RecoveryAction } from "@/lib/wallet/shell"
 
@@ -40,7 +41,7 @@ export function RecoveryDialogs({
   close: () => void
   /** The slot the restore left open. */
   onRestored: (slot: number) => void
-  onRemoved: () => void
+  onRemoved: (accounts: Address[]) => void
 }) {
   return (
     <>
@@ -58,11 +59,8 @@ export function RecoveryDialogs({
         <RemoveWalletDialog
           open={action === "remove"}
           close={close}
-          accounts={driver.siblings?.() ?? []}
-          onRemove={async () => {
-            await driver.remove!()
-            onRemoved()
-          }}
+          removal={action === "remove" ? driver.removal?.() : undefined}
+          onRemove={async (agreed) => onRemoved(await driver.remove!(agreed))}
         />
       )}
     </>
@@ -159,14 +157,14 @@ const list = (accounts: number[]) =>
 function RemoveWalletDialog({
   open,
   close,
-  accounts,
+  removal: { accounts, warnings } = { accounts: [], warnings: [] },
   onRemove,
 }: {
   open: boolean
   close: () => void
-  /** Every account of the open wallet's phrase, which go together. */
-  accounts: number[]
-  onRemove: () => Promise<void>
+  /** Every account of the open wallet's phrase, which go together, and what that leaves undone. */
+  removal?: { accounts: number[]; warnings: string[] }
+  onRemove: (agreed: string[]) => Promise<void>
 }) {
   const { working, error, dismiss, run } = useAction(close)
   return (
@@ -187,13 +185,16 @@ function RemoveWalletDialog({
           This deletes {list(accounts)} and the activity list from this device. The
           accounts and their funds stay on the network.
         </p>
+        {warnings.map((w) => (
+          <Failure key={w}>{w}</Failure>
+        ))}
         {error && <Failure>{error}</Failure>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={working}>Keep it</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={working}
-            onClick={() => void run(onRemove)}
+            onClick={() => void run(() => onRemove(warnings))}
           >
             {working && <Spinner data-icon="inline-start" />}
             I have my phrase, remove it

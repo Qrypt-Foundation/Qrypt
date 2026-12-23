@@ -19,7 +19,7 @@ export type Activity = {
   kind: Intent["kind"]
   /**
    * `delayed`: the wait ran out, but it can still land; sending again replaces it. `dropped`: final, since the account's
-   * nonce moved past it and it has no receipt by either hash.
+   * nonce moved past it without a receipt for it.
    */
   status: "pending" | "delayed" | "included" | "failed" | "unconfirmed" | "rejected" | "dropped"
   label: string
@@ -28,6 +28,16 @@ export type Activity = {
   to?: Address
   /** How the fee was paid. Missing on entries written before account v3. */
   via?: FeePayer
+  /**
+   * Who may hold the signed transaction: a node or the gas station does (`held`), or may, since an answer was lost
+   * (`maybe`). Unset, it has not gone out, and `why` says what the gas station answered.
+   */
+  seen?: "maybe" | "held"
+  why?: string
+  /** Of a `dropped` one: the transaction at the same nonce that a block holds. */
+  instead?: Activity
+  /** A sweep to an account whose recovery phrase has since been removed from this device. */
+  gone?: boolean
 }
 /**
  * `maximumFee`: the most of its own test ETH the account spends on the fee. `sponsorFee`: the test USDC it repays the
@@ -95,10 +105,13 @@ export interface WalletDriver {
   restore(phrase: string, protection: Protection): Promise<number>
   /** After `AccountMoved`: brings the open account back to this device from the phrase its vault still holds. */
   reclaim?(): Promise<void>
-  /** The saved accounts that share the open one's recovery phrase, itself included. */
-  siblings?(): number[]
-  /** Deletes those accounts from this device, locked or not. Only their recovery phrase or passkey recovery returns them. */
-  remove?(): Promise<void>
+  /** The saved accounts that share the open one's recovery phrase, itself included, and what removing them leaves undone. */
+  removal?(): { accounts: number[]; warnings: string[] }
+  /**
+   * Deletes those accounts from this device, locked or not, and resolves to their addresses. Only their recovery phrase or
+   * passkey recovery returns them. Refuses when a warning holds that the user has not `agreed` to.
+   */
+  remove?(agreed: string[]): Promise<Address[]>
   /** Account N+1 of the open wallet's phrase, in a new slot, the only one left unlocked. Resolves to the slot's number. */
   addAccount?(): Promise<number>
   refresh(local: (account: Account) => void): Promise<View>

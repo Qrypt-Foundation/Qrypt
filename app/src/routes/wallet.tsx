@@ -81,7 +81,7 @@ import { useKeepAlive, useVaultState } from "@/components/vault/use-vault"
 import { ReceiveDialog } from "@/components/wallet/receive-dialog"
 import { RestoreDialog } from "@/components/wallet/restore-dialog"
 import { passkeysAllowedHere } from "@/lib/passkey"
-import { disablePush } from "@/lib/push"
+import { renewPush, silencePush } from "@/lib/push"
 import { openWallet } from "@/lib/wallet/registry"
 import {
   AccountMoved,
@@ -92,7 +92,7 @@ import {
   type Review,
   type WalletDriver,
 } from "@/lib/wallet/driver"
-import { feeLine } from "@/lib/hegota/payment"
+import { feeLine, wantsFunds } from "@/lib/hegota/payment"
 import { short, shortFee } from "@/lib/format"
 
 const extension = location.protocol === "chrome-extension:"
@@ -110,13 +110,15 @@ const inspector = (hash?: string) =>
 const inspectorTarget = extension ? { target: "_blank", rel: "noreferrer" } : {}
 const kindLabel = (kind: Activity["kind"]) =>
   ({
-    rotate: "Key change",
-    sweep: "Phrase change",
+    rotate: "Rotate key",
+    sweep: "Replace recovery phrase",
     swap: "Swap",
     mint: "Test tokens",
     sign: "App signature",
     send: "Payment",
   })[kind]
+const statusLabel = (a: Activity) =>
+  a.status === "delayed" && !a.seen ? "not sent yet" : a.status
 /** A pay link (/pay?to=…) opens the wallet with the payment filled in. */
 const payRequest = () =>
   location.pathname.replace(/\/+$/, "") === "/pay"
@@ -213,9 +215,10 @@ function Wallet({
         // A first wallet opens in place. Anything else reloads, so no view of the replaced account is left.
         if (slot !== number || saved.includes(number)) visit(slot)
       }}
-      onRemoved={() => {
-        if (!extension && !slots().length) void disablePush().catch(() => undefined)
-        location.href = toolbar ? "popup.html" : home
+      onRemoved={(gone) => {
+        void silencePush(gone)
+          .catch(() => undefined)
+          .finally(() => (location.href = toolbar ? "popup.html" : home))
       }}
     />
   )
@@ -484,7 +487,7 @@ function Balance({
   const [replaced, setReplaced] = useState<number>()
   const [words, setWords] = useState<string>()
   const [revealing, setRevealing] = useState(false)
-  const [securingError, setSecuringError] = useState("")
+  const [securingError, setSecuringError] = useState<Error>()
   const [securingRun, setSecuringRun] = useState(0)
   const [tab, setTab] = useState<Section>(sectionFromHash)
   const [currency, setCurrency] = useState("")
@@ -556,12 +559,19 @@ function Balance({
   // A restored account moves to a fresh key before anything else. The wallet does it on its own, once per visit.
   const securing = view?.securing
   const securingKey = view?.account.address
+  // Notifications of this account that ended with those of a removed one start again.
+  const settledIn = !!view?.state.active && !securing
+  useEffect(() => {
+    if (settledIn && view && !extension)
+      void renewPush(view.account.address, view.authorize).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledIn, securingKey])
   useEffect(() => {
     if (!securing || !view) return
     let live = true
     view
       .secure()
-      .catch((e) => live && setSecuringError(message(e)))
+      .catch((e) => live && setSecuringError(e))
       .finally(() => live && void refresh())
     return () => {
       live = false
@@ -615,7 +625,7 @@ function Balance({
   }>(undefined)
   useEffect(() => {
     if (!view) return
-    const latest = view.attempt
+    const latest = view.attempt?.instead ?? view.attempt
     const before = seen.current
     seen.current = {
       address: view.account.address,
@@ -731,7 +741,7 @@ function Balance({
               onClick={() =>
                 void run(async () => {
                   await driver.reclaim!()
-                  setSecuringError("")
+                  setSecuringError(undefined)
                   await refresh()
                   setSecuringRun((n) => n + 1)
                 })
@@ -789,32 +799,39 @@ function Balance({
                 <TriangleAlert />
                 <AlertTitle>Could not secure your wallet</AlertTitle>
                 <AlertDescription className="break-words">
-                  {securingError}
+                  {message(securingError)}
                 </AlertDescription>
               </Alert>
-              <p className="text-sm text-muted-foreground">
-                An account may need a little test ETH or test USDC for the
-                network fee. Send some to this address, then try again.
-              </p>
-              <p
-                aria-label="Account address"
-                className="font-mono text-xs break-all"
-              >
-                {view.account.address}
-              </p>
-              <Button
-                variant="outline"
-                nativeButton={false}
-                render={
-                  <a href={network.faucet} target="_blank" rel="noreferrer" />
-                }
-              >
-                Open {network.label} faucet
-                <ExternalLink data-icon="inline-end" />
-              </Button>
+              {wantsFunds(securingError) && (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    A little test ETH at this address pays the network fee.
+                  </p>
+                  <p
+                    aria-label="Account address"
+                    className="font-mono text-xs break-all"
+                  >
+                    {view.account.address}
+                  </p>
+                  <Button
+                    variant="outline"
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={network.faucet}
+                        target="_blank"
+                        rel="noreferrer"
+                      />
+                    }
+                  >
+                    Open {network.label} faucet
+                    <ExternalLink data-icon="inline-end" />
+                  </Button>
+                </>
+              )}
               <Button
                 onClick={() => {
-                  setSecuringError("")
+                  setSecuringError(undefined)
                   // Read the balances again first: the account may have been funded since the view loaded.
                   void refresh().then(() => setSecuringRun((n) => n + 1))
                 }}
@@ -1040,7 +1057,7 @@ function Balance({
               rel="noreferrer"
               href={inspector(attempt.hash)}
             >
-              {kindLabel(attempt.kind)} · {attempt.status} ·{" "}
+              {kindLabel(attempt.kind)} · {statusLabel(attempt)} ·{" "}
               {short(attempt.hash)}
               <ExternalLink className="size-3" />
             </a>
@@ -1067,18 +1084,44 @@ function Balance({
                 next one waits for this one.
               </p>
             )}
-            {attempt.status === "delayed" && (
-              <p>
-                No block has included it yet, but it may still arrive. You can
-                send it again: only one of the two can go through.
-              </p>
-            )}
-            {attempt.status === "dropped" && (
-              <p>
-                Another transaction took its place, so it can no longer go
-                through.
-              </p>
-            )}
+            {attempt.status === "delayed" &&
+              (attempt.gone ? (
+                <p>
+                  This may still move everything to a wallet you removed from
+                  this device. Only its 24 words open it, so keep them. The next
+                  transaction you send from here takes its place.
+                </p>
+              ) : attempt.seen ? (
+                <p>
+                  No block has included it yet, but it may still arrive. You can
+                  send it again: only one of the two can go through.
+                </p>
+              ) : (
+                <p>{attempt.why}</p>
+              ))}
+            {attempt.status === "dropped" &&
+              (attempt.instead ? (
+                <p>
+                  Only one of the two could go through, and the earlier one did:{" "}
+                  <a
+                    className="underline"
+                    href={inspector(attempt.instead.hash)}
+                    {...inspectorTarget}
+                  >
+                    {kindLabel(attempt.instead.kind)}, {attempt.instead.label}
+                    {attempt.instead.to
+                      ? " to " + short(attempt.instead.to)
+                      : ""}
+                    , {attempt.instead.status}
+                  </a>
+                  . This one cost nothing.
+                </p>
+              ) : (
+                <p>
+                  The account has moved past it, and no block shows it so far.
+                  Check your balance before you send it again.
+                </p>
+              ))}
             {attempt.status === "failed" && (
               <p>
                 It did not go through. The network fee may still have been
@@ -1089,7 +1132,7 @@ function Balance({
         </Card>
       )}
       {error && (
-        <p role="alert" className="break-all text-destructive">
+        <p role="alert" className="break-words text-destructive">
           {error}
         </p>
       )}
@@ -1110,7 +1153,7 @@ function Balance({
               className="mt-3 block border-t pt-3"
             >
               {kindLabel(item.kind)} · {item.label}{" "}
-              {item.to && "→ " + short(item.to)} · {item.status}
+              {item.to && "→ " + short(item.to)} · {statusLabel(item)}
               <div className="text-xs text-muted-foreground">
                 {short(item.hash)} {item.block && "· Block " + item.block}{" "}
                 {item.fee && "· Fee " + shortFee(item.fee)}
@@ -1568,10 +1611,10 @@ function ReviewCard({ review }: { review: Review }) {
   const title = {
     send: "Review payment",
     swap: "Review swap",
-    rotate: "Review key change",
+    rotate: "Review key rotation",
     mint: "Review test tokens",
     sign: "Review app signature",
-    sweep: "Review recovery phrase change",
+    sweep: "Review recovery phrase replacement",
   }[intent.kind]
   return (
     <div className="flex min-w-0 flex-col gap-3">

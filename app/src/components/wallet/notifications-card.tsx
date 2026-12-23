@@ -18,9 +18,9 @@ import {
 } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
 import {
-  disablePush,
   enablePush,
   pushAvailability,
+  silencePush,
   type PushAvailability,
 } from "@/lib/push"
 import type { Auth } from "@/lib/wallet/driver"
@@ -39,19 +39,19 @@ export function NotificationsCard({
   const [guideOpen, setGuideOpen] = useState(false)
 
   useEffect(() => {
-    void pushAvailability().then(setState)
-  }, [])
+    void pushAvailability(account).then(setState)
+  }, [account])
 
   const toggle = async (on: boolean) => {
     setWorking(true)
     setError(null)
     try {
       if (on) await enablePush(account, authorize)
-      else await disablePush()
+      else await silencePush([account])
     } catch (e) {
       setError((e as Error).message)
     } finally {
-      setState(await pushAvailability())
+      setState(await pushAvailability(account))
       setWorking(false)
     }
   }

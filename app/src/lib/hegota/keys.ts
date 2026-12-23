@@ -17,6 +17,7 @@ import {
   type Unlock,
   type VaultApi,
 } from "../vault/core"
+import { keep } from "../storage"
 import { AccountMoved } from "../wallet/driver"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
@@ -26,7 +27,7 @@ import { entropyToPhrase, phraseDeriver } from "./phrase"
 import { profile } from "./profile"
 
 export { profile }
-/** Phrase record: binding ‖ entropy ‖ account' ‖ index ‖ securing ‖ address. The binding pins the chain and genesis. */
+/** Phrase record: binding ‖ entropy ‖ account' ‖ index ‖ securing ‖ address ‖ public key. The binding pins the chain and genesis. */
 const bindingV3 = keccak256(
   toHex([profile, hegota.chainId, hegota.genesis].join("/"))
 )
@@ -48,8 +49,8 @@ const ROTATE_SOON = 1000
  */
 export const KEY_LIMIT = 256
 const RESTORE_RESERVE = 32
-/** Keys derived at once. More than this slows every one of them down. */
-const PARALLEL = Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
+/** Keys derived at once: a phone has few fast cores, and a restore that knows where to look needs only a handful. */
+const PARALLEL = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
 
 /** Runs `fn` over `items` in order, `PARALLEL` at a time, until all are done or one returns true. */
 async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
@@ -149,6 +150,8 @@ export type Wallet = {
   securing: boolean
   /** The account's address, from its index 0 key. A rotation never changes it. */
   address: Address
+  /** The public key at `index`. Sealed with the rest, so opening the wallet derives nothing. */
+  pk: Hex
 }
 
 const u32 = (n: number) => toHex(n, { size: 4 })
@@ -160,10 +163,11 @@ export const encodeWallet = (w: Wallet) =>
     u32(w.index),
     w.securing ? "0x01" : "0x00",
     w.address,
+    w.pk,
   ])
 
 function parse(record: Hex | null): Wallet {
-  if (record && size(record) === 93 && slice(record, 0, 32) === bindingV3) {
+  if (record && size(record) === 133 && slice(record, 0, 32) === bindingV3) {
     const securing = slice(record, 72, 73)
     if (securing !== "0x00" && securing !== "0x01")
       throw Error("Unlock the correct Hegotá wallet first.")
@@ -172,7 +176,8 @@ function parse(record: Hex | null): Wallet {
       path: Number(slice(record, 64, 68)),
       index: Number(slice(record, 68, 72)),
       securing: securing === "0x01",
-      address: lower(slice(record, 73)),
+      address: lower(slice(record, 73, 93)),
+      pk: slice(record, 93),
     }
   }
   throw Error("Unlock the correct Hegotá wallet first.")
@@ -248,12 +253,14 @@ export function keys(vault: VaultApi) {
       throw Error("This key has made every signature it safely can on this device.")
     if (!rotating && n >= SIGNING_LIMIT - ROTATION_RESERVE)
       throw Error("This key has reached its signing limit. Rotate your key to keep using this account.")
-    localStorage.setItem(counter(pk), String(n + 1))
+    keep(localStorage, counter(pk), String(n + 1))
   }
 
   async function read() {
     const wallet = parse(await vault.keyStore.seed())
     const seed = await seedOf(wallet.entropy, wallet.path, wallet.index)
+    // Trusted as far as the vault is, and checked against the seed before any signature leaves.
+    cache.set(keccak256(seed), wallet.pk)
     const key = await describe(seed, wallet.address, wallet.path, wallet.index)
     return { wallet, seed, key }
   }
@@ -274,21 +281,10 @@ export function keys(vault: VaultApi) {
     return next
   }
 
-  /** The wallet record for an account of a phrase, with the address its index 0 key gives. */
-  async function wallet(
-    entropy: Hex,
-    path: number,
-    index = 0,
-    securing = false
-  ): Promise<Wallet> {
-    const [first] = await keysAt(entropy, path, [0])
-    return {
-      entropy,
-      path,
-      index,
-      securing,
-      address: lower(identityV3(first.pk).address),
-    }
+  /** The wallet record for an account of a phrase at its first key, which gives the address. */
+  async function wallet(entropy: Hex, path: number): Promise<Wallet> {
+    const [{ pk, account: address }] = await keysAt(entropy, path, [0])
+    return { entropy, path, index: 0, securing: false, address, pk }
   }
 
   /** Writes a wallet's record into a slot. `replace` allows a slot that holds the same account already. */
@@ -310,10 +306,11 @@ export function keys(vault: VaultApi) {
     adopt: (target: VaultApi, shared: SharedProtection, w: Wallet, replace = false) =>
       write(target, replace, () => target.createShared(shared, encodeWallet(w))),
     /**
-     * The index of the key the account holds on-chain (`signer()`'s raw key), or null past KEY_LIMIT. Each rotation is a
-     * transaction, so the account's `nonce` bounds the index and those come first. Index 0 is known from the address.
+     * The index of the key the account holds on-chain (`signer()`'s raw key), or null past KEY_LIMIT. `rotations` is how
+     * often the chain says the account has rotated, at least, which is where the key is unless something else rotated it.
+     * After that, each rotation is a transaction, so the account's `nonce` bounds the index.
      */
-    async locate(entropy: Hex, path: number, onchain: Hex, nonce: bigint) {
+    async locate(entropy: Hex, path: number, onchain: Hex, nonce: bigint, rotations = 0) {
       const d = await phraseDeriver(fromHex(entropy))
       const found = new AbortController()
       let index: number | null = null
@@ -331,9 +328,9 @@ export function keys(vault: VaultApi) {
         })
       const likely = nonce < BigInt(KEY_LIMIT) ? Number(nonce) : KEY_LIMIT
       try {
-        await look(0, 1)
-        if (index === null) await look(1, likely)
-        if (index === null) await look(Math.max(1, likely), KEY_LIMIT)
+        const from = Math.min(rotations, KEY_LIMIT)
+        for (const [a, b] of [[from, from + 1], [0, 1], [from + 1, likely], [1, from], [Math.max(from + 1, likely), KEY_LIMIT]])
+          if (index === null) await look(a, Math.min(b, KEY_LIMIT))
         return index
       } finally {
         found.abort()
@@ -377,10 +374,10 @@ export function keys(vault: VaultApi) {
      */
     async signAs(entropy: Hex, path: number, index: number, digest: Hex) {
       const seed = await seedOf(entropy, path, index)
-      const { pk } = await derive(seed)
-      const { signature } = await derive(seed, { digest }, { request: () => count(pk.toLowerCase() as Hex) })
+      const pk = await publicKey(seed)
+      const { signature } = await derive(seed, { digest }, { request: () => count(pk) })
       if (!signature) throw Error("Signing key changed.")
-      return { pk: pk.toLowerCase() as Hex, signature }
+      return { pk, signature }
     },
     async openRecovery(kek: CryptoKey, sealed: Sealed) {
       const entropy = toHex(await open(kek, sealed))
@@ -394,7 +391,9 @@ export function keys(vault: VaultApi) {
       const nextKey = next && (await nextOf(r))
       if (next && nextKey?.pk !== next.pk)
         throw Error("Wallet changed. Refresh and review again.")
-      let signed = (await derive(r.seed, { tx }, { request: () => count(key.pk, !!next) })).tx
+      const own = await derive(r.seed, { tx }, { request: () => count(key.pk, !!next) })
+      if (own.pk.toLowerCase() !== key.pk) throw Error("Signing key changed.")
+      let signed = own.tx
       if (next && nextKey) {
         const nextSeed = await seedOf(
           r.wallet.entropy,
@@ -442,7 +441,7 @@ export function keys(vault: VaultApi) {
           throw Error("Checking which device moved this account to its new key. This can take two minutes.")
         if (own === "yes") {
           await vault.keyStore.save(
-            encodeWallet({ ...r.wallet, index: next.index, securing: false })
+            encodeWallet({ ...r.wallet, index: next.index, pk: next.pk, securing: false })
           )
           return { key: next, securing: false }
         }

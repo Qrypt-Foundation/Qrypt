@@ -48,12 +48,22 @@ export function feeLine({ maximumFee, sponsorFee }: Fee) {
 }
 
 const OWN_ETH = "add test ETH to this account and pay the network fee with it"
-export const SPONSOR_OFF = "Qrypt is not covering network fees right now. To send now, " + OWN_ETH + "."
+export const TO_SEND_NOW = " To send now, " + OWN_ETH + "."
+export const SPONSOR_OFF = "Qrypt is not covering network fees right now." + TO_SEND_NOW
+/** An attempt the station never took and nobody holds. */
+export const STATION_SILENT =
+  "The gas station is not answering, so this has not gone out. Qrypt keeps it signed and offers it again while this wallet is open."
+/** The station funds a replacement only up to one and a half times today's price (app/api/_sponsor.ts). */
+export const TOO_DEAR =
+  "Earlier versions of this transaction are still waiting on the network, and the gas station does not pay more to replace them again. Wait until one goes through." + TO_SEND_NOW
+/** Marks an error that test ETH in the account would solve, so a screen can say where to get it. */
+export const needsFunds = <E extends Error>(e: E) => Object.assign(e, { funds: true })
+export const wantsFunds = (e: unknown) => e instanceof Error && "funds" in e
 /** What the user reads when the sponsor or the gas station refuses, always with a way on. */
 export function refusal(code?: string, sentence?: string) {
   if (code === "sponsor-off") return SPONSOR_OFF
   // A limit is written by the service for the user to read. Any other error is an internal reason.
-  if (code && sentence) return sentence + " To send now, " + OWN_ETH + "."
+  if (code && sentence) return sentence + TO_SEND_NOW
   return sentence
     ? "The gas sponsor declined (" + sentence + "). Nothing was sent. Review it again."
     : "The gas sponsor is unavailable. Nothing was sent. Try again."
