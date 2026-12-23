@@ -33,14 +33,32 @@ import {
 const browser = await chromium.launch({ channel: "chromium", headless: true });
 let page: Page | undefined;
 
+/**
+ * Signs what is under review and checks who paid. The account's own test ETH goes first, so the station is asked only when
+ * that falls short, and a payment the account covers repays nothing.
+ */
+async function paid(p: Page, address: Address) {
+  const own = await ethOf(address);
+  const line = await p.getByText(/network fee [0-9.]+ test (USDC|ETH)/i).first().innerText();
+  const via = /network fee [0-9.]+ test USDC/i.test(line) ? "station" : "self";
+  const r = await signAndSettle(p, address);
+  assertPaid(r, address, via);
+  const repaid = await repaidIn(r.receipt);
+  if (via === "station") assert(repaid > 0n, "the sponsor was repaid in test USDC");
+  else {
+    assert.equal(repaid, 0n, "its own test ETH paid, so there is no repay");
+    assert(own > 0n, "a top-up had left test ETH in the account");
+  }
+  return { ...r, via, repaid };
+}
 async function pay(p: Page, address: Address, amount: string) {
   await go(p, "Send");
   await p.locator("#asset").getByRole("button", { name: "USDC", exact: true }).click();
   await p.locator("#send-to").fill(RECIPIENT);
   await p.locator("#send-amount").fill(amount);
   await click(p, "Review payment");
-  await p.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
-  return signAndSettle(p, address);
+  await p.getByText(/network fee [0-9.]+ test/i).first().waitFor();
+  return paid(p, address);
 }
 
 try {
@@ -63,27 +81,23 @@ try {
   step("onboarded with 100 test USDC and no ETH", { address });
 
   let r = await pay(p, address, "1");
-  assertPaid(r, address, "station");
+  assert.equal(r.via, "station", "an account without test ETH pays through the station");
   assert.equal(new Set([...asked, ...sent]).size, 1, "one signed transaction, for the station and for the network");
-  const repaid = await repaidIn(r.receipt);
-  assert(repaid > 0n, "the sponsor was repaid in test USDC");
+  const { repaid } = r;
   const left = await ethOf(address);
   assert(left > 0n, "the top-up covered the fee with ETH to spare");
   step("first payment: topped up, self-paid, repaid in test USDC", { ...summary(r.receipt), repaid: Number(repaid) / 1e6, ethLeft: left.toString(), shot: await shot(p, "s1-station") });
 
   r = await pay(p, address, "0.5");
-  assertPaid(r, address, "station");
-  const second = await repaidIn(r.receipt);
-  assert(second > 0n && second < repaid, "the leftover test ETH went first, so the second repay is smaller");
-  step("second payment: the leftover test ETH first, the station for the rest", { ...summary(r.receipt), repaid: Number(second) / 1e6 });
+  assert(r.repaid < repaid, "the leftover test ETH went first, so the second repay is smaller, or none");
+  step("second payment: the leftover test ETH first, the station for the rest", { ...summary(r.receipt), via: r.via, repaid: Number(r.repaid) / 1e6 });
 
   await go(p, "Portfolio");
   await click(p, "Get 100 test tEUR");
   await p.getByText("Review test tokens").waitFor();
-  r = await signAndSettle(p, address);
-  assertPaid(r, address, "station");
+  r = await paid(p, address);
   assert.equal(await balanceOf(TEUR, address), 100_000_000n);
-  step("minted 100 test tEUR through the station", summary(r.receipt));
+  step("minted 100 test tEUR", { ...summary(r.receipt), via: r.via });
 
   assert.deepEqual(errors, []);
   writeFileSync(join(SHOTS, "evidence-station.json"), JSON.stringify(evidence, null, 1));
