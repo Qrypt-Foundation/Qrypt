@@ -13,7 +13,6 @@ import { formatUnits, parseEther, type Address } from "viem";
 import {
   RECIPIENT,
   SHOTS,
-  SPONSOR,
   TEUR,
   USDC,
   WALLET,
@@ -35,6 +34,7 @@ import {
   summary,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const browser = await chromium.launch({ channel: "chromium", headless: true });
@@ -67,10 +67,9 @@ try {
     step("onboarded: deployed, 100 test USDC, zero ETH", { shot: await shot(p, "01-onboarded") });
 
     // 2. USDC payment from a zero-ETH account, topped up by the gas station.
-    const sponsorBefore = await balanceOf(USDC, SPONSOR);
     let r = await pay(p, address, { amount: "1", asset: "USDC" });
     assertPaid(r, address, "station");
-    assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "sponsor repaid in USDC");
+    assert((await repaidIn(r.receipt)) > 0n, "sponsor repaid in USDC");
     step("1 test USDC payment from a zero-ETH account, through the gas station", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-station-payment") });
 
     // 3. Mint test tEUR.
@@ -87,10 +86,9 @@ try {
     step("funded 0.01 test ETH from the devnet deployer", { tx: funded.transactionHash, block: Number(funded.blockNumber) });
     await p.reload();
     await button(p, "Copy wallet address").waitFor();
-    const repaid = await balanceOf(USDC, SPONSOR);
     r = await pay(p, address, { amount: "0.001", asset: "ETH" });
     assertPaid(r, address, "self");
-    assert.equal(await balanceOf(USDC, SPONSOR), repaid, "no repay");
+    assert.equal(await repaidIn(r.receipt), 0n, "no repay");
     step("0.001 test ETH payment, fee in the account's own test ETH", { ...summary(r.receipt), fee: r.attempt.fee });
 
     // 5. Rotation: read the phrase back, then move to the next key index. No backup step.

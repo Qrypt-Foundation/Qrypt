@@ -11,7 +11,6 @@ import type { Address, Hex } from "viem";
 import {
   RECIPIENT,
   SHOTS,
-  SPONSOR,
   TEUR,
   USDC,
   assertPaid,
@@ -28,6 +27,7 @@ import {
   summary,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const browser = await chromium.launch({ channel: "chromium", headless: true });
@@ -62,20 +62,18 @@ try {
   assert.equal(await ethOf(address), 0n);
   step("onboarded with 100 test USDC and no ETH", { address });
 
-  const sponsorBefore = await balanceOf(USDC, SPONSOR);
   let r = await pay(p, address, "1");
   assertPaid(r, address, "station");
   assert.equal(new Set([...asked, ...sent]).size, 1, "one signed transaction, for the station and for the network");
-  const repaid = (await balanceOf(USDC, SPONSOR)) - sponsorBefore;
+  const repaid = await repaidIn(r.receipt);
   assert(repaid > 0n, "the sponsor was repaid in test USDC");
   const left = await ethOf(address);
   assert(left > 0n, "the top-up covered the fee with ETH to spare");
   step("first payment: topped up, self-paid, repaid in test USDC", { ...summary(r.receipt), repaid: Number(repaid) / 1e6, ethLeft: left.toString(), shot: await shot(p, "s1-station") });
 
-  const between = await balanceOf(USDC, SPONSOR);
   r = await pay(p, address, "0.5");
   assertPaid(r, address, "station");
-  const second = (await balanceOf(USDC, SPONSOR)) - between;
+  const second = await repaidIn(r.receipt);
   assert(second > 0n && second < repaid, "the leftover test ETH went first, so the second repay is smaller");
   step("second payment: the leftover test ETH first, the station for the rest", { ...summary(r.receipt), repaid: Number(second) / 1e6 });
 

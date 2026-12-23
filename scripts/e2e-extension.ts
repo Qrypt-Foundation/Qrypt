@@ -16,7 +16,6 @@ import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
 import {
   SHOTS,
-  SPONSOR,
   USDC,
   balanceOf,
   button,
@@ -32,6 +31,7 @@ import {
   unlock,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const DAPP = process.env.QRYPT_DAPP ?? "http://localhost:5181";
@@ -89,7 +89,6 @@ try {
   await popup.locator("#send-amount").fill("1");
   await click(popup, "Review payment");
   await popup.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
-  const sponsorBefore = await balanceOf(USDC, SPONSOR);
   await click(popup, "Sign and send");
   const sent = await until("the popup payment to settle", async () => {
     const [latest] = await journal(tab, address);
@@ -98,7 +97,7 @@ try {
   assert.equal(sent.status, "included", JSON.stringify(sent));
   const payment = await waitReceipt(sent.hash);
   assert.equal(payment.payer?.toLowerCase(), address.toLowerCase(), "the account paid its own gas with the station's test ETH");
-  assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "the sponsor was repaid in test USDC");
+  assert((await repaidIn(payment)) > 0n, "the sponsor was repaid in test USDC");
   step("popup sent 1 test USDC, topped up by the gas station and repaid in test USDC", { ...summary(payment), fee: sent.fee, shot: await shot(popup, "x3-popup-sent") });
   await popup.close();
 

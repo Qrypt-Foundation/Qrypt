@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Page, Response } from "playwright";
-import { erc20Abi, encodeFunctionData, getAddress, toHex, type Address, type Hex } from "viem";
+import { erc20Abi, encodeFunctionData, getAddress, pad, toEventSelector, toHex, type Address, type Hex } from "viem";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
 import { RUNTIME_V3, SIGNER_CALLDATA, decodeSigner, identityV3 } from "../../packages/protocol/src/hegota-account/index.ts";
 import { LeanSphincs } from "../../packages/lean/hegota/protocol.ts";
@@ -176,6 +176,15 @@ export async function showPhrase(page: Page) {
   return readPhrase(page);
 }
 
+/** Test USDC this very transaction repaid the sponsor, whatever other suites do at the same time. */
+export async function repaidIn(r: Receipt): Promise<bigint> {
+  const logs = await read<{ transactionHash: Hex; data: Hex }[]>("eth_getLogs", {
+    blockHash: r.blockHash,
+    address: USDC,
+    topics: [toEventSelector("Transfer(address,address,uint256)"), null, pad(SPONSOR, { size: 32 })],
+  });
+  return logs.filter((l) => l.transactionHash === r.transactionHash).reduce((sum, l) => sum + BigInt(l.data), 0n);
+}
 export const balanceOf = async (token: Address, who: Address) =>
   BigInt(await read("eth_call", { to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [who] }) }, "latest"));
 export const ethOf = async (who: Address) => BigInt(await read("eth_getBalance", who, "latest"));

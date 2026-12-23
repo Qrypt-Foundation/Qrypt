@@ -11,7 +11,6 @@ import { deployment } from "../packages/protocol/src/deployment.ts";
 import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
-  SPONSOR,
   TEUR,
   USDC,
   assertPaid,
@@ -27,6 +26,7 @@ import {
   summary,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const quoter = deployment.uniswap.quoter.toLowerCase();
@@ -88,14 +88,13 @@ try {
     return route.fulfill({ json });
   });
   const usdc1 = await balanceOf(USDC, address);
-  const sponsor1 = await balanceOf(USDC, SPONSOR);
   await quote(p, "5");
   const bad = await signAndSettle(p, address, "failed");
   await p.unroute("**/api/hegota");
   const last = bad.receipt.frameReceipts!.at(-1)!;
   assert(last.outcome ? last.outcome === "failed" : Number(last.status) === 0, "the swap frame failed");
   assert.equal(await allowance(address), 0n, "the Permit2 approval rolled back");
-  const repaid = (await balanceOf(USDC, SPONSOR)) - sponsor1;
+  const repaid = await repaidIn(bad.receipt);
   assert(repaid > 0n, "the repay outside the batch landed");
   assert.equal(usdc1 - (await balanceOf(USDC, address)), repaid, "the account lost only the fee");
   await p.getByText(/Swap · failed/).first().waitFor();

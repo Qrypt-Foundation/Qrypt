@@ -12,7 +12,6 @@ import { call, forgeBytecode, place } from "./lib/hegota-deploy.ts";
 import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
-  SPONSOR,
   TEUR,
   USDC,
   WALLET,
@@ -37,6 +36,7 @@ import {
   unlock,
   until,
   watch,
+  repaidIn,
 } from "./lib/hegota-wallet-e2e.ts";
 
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"]);
@@ -86,7 +86,6 @@ try {
   // Nothing is stored or onboarded before approval: the new account does not exist yet.
   assert.equal(await read("eth_getCode", target, "latest"), "0x", "no onboarding before approval");
   const before = { eur: await balanceOf(TEUR, old), usdc: await balanceOf(USDC, old), eth: await ethOf(old) };
-  const sponsorBefore = await balanceOf(USDC, SPONSOR);
   const { attempt, receipt } = await signAndSettle(p, old);
   // The new account was deployed before the sweep, with 100 test USDC of its own.
   assert.notEqual(await read("eth_getCode", target, toHex(Number(receipt.blockNumber) - 1)), "0x", "deployed before anything moved");
@@ -96,7 +95,7 @@ try {
   assert.equal(await balanceOf(TEUR, target), before.eur, "all tEUR moved");
   assert.equal(await balanceOf(TEUR, old), 0n);
   assert.equal(await balanceOf(USDC, old), 0n);
-  assert.equal(await balanceOf(USDC, SPONSOR), sponsorBefore, "its own test ETH paid the fee, so there is no repay");
+  assert.equal(await repaidIn(receipt), 0n, "its own test ETH paid the fee, so there is no repay");
   assert.equal(await balanceOf(USDC, target), GRANT + before.usdc, "all USDC moved");
   const moved = await ethOf(target);
   assert(moved > 0n && moved < before.eth, "the new account holds the old account's ETH less the maximum fee");
