@@ -2,7 +2,7 @@
 // in-memory vault. No browser, so each key is derived on this thread and takes a few seconds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keccak256, toHex, type Hex } from "viem";
+import { keccak256, slice, toHex, type Hex } from "viem";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
 
 const local = new Map<string, string>();
@@ -21,19 +21,22 @@ const { keys, KEY_LIMIT } = await import("../app/src/lib/hegota/keys.ts");
 const { makeVault } = await import("../app/src/lib/vault/core.ts");
 const { profile } = await import("../app/src/lib/hegota/profile.ts");
 
-function memoryVault() {
+/** `room` says whether the browser still takes a write to its local storage. */
+function memoryVault(room = () => true) {
   const areas = { local: new Map<string, unknown>(), session: new Map<string, unknown>() };
   return makeVault({
     read: async <T,>(a: "local" | "session", k: string) => areas[a].get(k) as T | undefined,
-    write: async (a, k, v) => void areas[a].set(k, v),
+    write: async (a, k, v) => {
+      if (a === "local" && !room()) throw Error("no room left");
+      areas[a].set(k, v);
+    },
     remove: async (a, k) => void areas[a].delete(k),
     keys: async (a, prefix) => [...areas[a].keys()].filter((k) => k.startsWith(prefix)),
     subscribe: () => () => undefined,
   });
 }
 const entropy = toHex(new Uint8Array(32).fill(7));
-async function at(index: number, securing = false) {
-  const vault = memoryVault();
+async function at(index: number, securing = false, vault = memoryVault()) {
   const store = keys(vault);
   const [{ pk }] = await store.keysAt(entropy, 0, [index]);
   const w = { ...(await store.wallet(entropy, 0)), index, pk, securing };
@@ -115,4 +118,25 @@ test("a key at its signing limit still signs a rotation, several times over, and
   assert.equal(Number(localStorage.getItem(counter)), STANDARD_SIGNING_LIMIT - 30, "each request counts, a repeat after a silent worker too");
   localStorage.setItem(counter, String(STANDARD_SIGNING_LIMIT));
   await assert.rejects(store.sign(key, tx, next), /every signature it safely can/);
+});
+
+test("the record of an earlier test build says how to get the wallet back (L4)", async () => {
+  const vault = memoryVault();
+  await at(0, false, vault);
+  await vault.keyStore.save(slice((await vault.keyStore.seed())!, 0, 93));
+  await assert.rejects(keys(vault).current(), /earlier test build of Qrypt made this wallet\. Restore it with your 24-word recovery phrase/);
+});
+
+test("with no room to note a session's end, none starts, and Lock still ends the one before (L5)", async () => {
+  let room = true;
+  const vault = memoryVault(() => room);
+  await at(0, false, vault);
+  room = false;
+  await vault.lock();
+  assert.equal(await vault.state(), "locked");
+  await assert.rejects(vault.unlockWithPassword("a long enough password"), /no room left/);
+  assert.equal(await vault.state(), "locked");
+  room = true;
+  await vault.unlockWithPassword("a long enough password");
+  assert.equal(await vault.state(), "unlocked");
 });

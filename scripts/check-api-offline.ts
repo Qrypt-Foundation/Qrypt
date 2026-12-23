@@ -806,7 +806,7 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
     const id = toHex(randomBytes(32));
     return [await guess(id, 0), await guess(id, 1), await guess(id, 2), await guess(id, 3)];
   });
-  check(same.simple === 1 && same.result.every((r) => r.status === 404), "N1: an unknown recovery id asked for four times is read once");
+  check(same.simple === 2 && same.result.every((r) => r.status === 404), "N1: an unknown recovery id asked for four times is read once, after the list of known ones");
   const swarm = await costOf(async () => {
     const statuses = [];
     for (let i = 0; i < 400; i++) statuses.push((await guess(toHex(randomBytes(32)), i)).status);
@@ -818,7 +818,28 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   recovery.forgetRecords();
   const mine = await costOf(() => guess(id, 1_000));
   check(mine.result.status === 200 && mine.simple === 2 && (await guess(toHex(randomBytes(32)), 1_001)).status === 429, "F2: once guesses have used up their reads, an id with a record still opens, for one read and the index");
+  const own = toHex(randomBytes(32));
+  await save(own, alice);
+  const alike = await guess((own.slice(0, 58) + "00000000") as Hex, 1_002);
+  const again = [];
+  for (let i = 0; i < 10; i++) {
+    recovery.forgetRecords();
+    again.push((await guess(own, 1_010 + i)).status);
+  }
+  check(alike.status === 429 && again.join() === [...Array(8).fill(200), 429, 429].join() && (await guess(id, 1_030)).status === 200, "F2: a record of their own gives nobody more: ids that look like it are guesses, and it opens eight times a day");
+  const carol = key();
+  node.auto = false;
+  const joining = join(carol.pk, "198.18.0.9");
+  await new Promise((x) => setTimeout(x, 400));
+  const first = await save(toHex(randomBytes(32)), carol);
+  check(first.status === 200, `F2: nor do guesses stop a new wallet's first save while its account is being set up (${told(first)})`);
+  node.mine();
+  await joining;
+  node.auto = true;
   const keyless = key();
+  const early9 = [];
+  for (let i = 0; i < 9; i++) early9.push((await save(toHex(randomBytes(32)), keyless)).status);
+  check(early9.every((s) => s === 409), "N1: a key without an account gets the rest of the day's ten reads for such saves");
   const cheap = await costOf(() => save(toHex(randomBytes(32)), keyless));
   check(cheap.result.status === 429 && cheap.simple === 0, "N1: a key without an account cannot make the store read once the budget is gone");
 
@@ -837,6 +858,33 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   blob.blobs.set(held[0].replace(id.slice(2), lostId.slice(2)), held[1]);
   wait(5_001);
   check((await guess(lostId, 2_001)).status === 200, "L1: a save by another instance shows here five seconds after an empty answer");
+
+  // The list of known ids: what a failing store does to it, and what it costs.
+  limits.forgetCounts();
+  const listed = () => (JSON.parse(blob.blobs.get("recovery/index.json")!.body) as { ids: string[] }).ids.length;
+  const before = listed();
+  const fresher = toHex(randomBytes(32));
+  blob.beforePut = () => {
+    blob.beforePut = () => {
+      throw Error("the write did not arrive");
+    };
+  };
+  const unlisted = await save(fresher, alice);
+  const missed = listed();
+  await save(fresher, alice);
+  check(unlisted.status === 200 && missed === before && listed() === before + 1, "a save whose id missed the list puts it there the next time");
+  const junk = await costOf(async () => {
+    for (let i = 0; i < 4; i++) await save(toHex(randomBytes(32)), alice);
+  });
+  check(junk.advanced === 4 && listed() === before + 1, "an account adds two ids to the list a day, so junk saves cost one write each");
+  limits.forgetCounts();
+  recovery.forgetRecords();
+  blob.blocked = true;
+  const down = await guess(fresher, 3_000);
+  blob.blocked = false;
+  for (let i = 1; i < 25; i++) await guess(toHex(randomBytes(32)), 3_000 + i);
+  wait(60_001);
+  check(down.status === 502 && (await guess(fresher, 3_100)).status === 200, "a list the store did not serve is read again after a minute");
 }
 
 // ---- What it costs the store --------------------------------------------------------------------------------------------

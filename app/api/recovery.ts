@@ -1,7 +1,7 @@
-import { isAddress, isHex, size, type Address, type Hex } from "viem"
+import { isAddress, isHex, keccak256, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
-import { bursting, BURST_MESSAGE, clientIp, grantOf, LOOKUPS_MESSAGE, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
+import { bursting, BURST_MESSAGE, clientIp, grantOf, listedPerAccount, LOOKUPS_MESSAGE, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
 import { keepsRecords, peek, update } from "./_store.js"
 
 export const config = { maxDuration: 30 }
@@ -81,34 +81,41 @@ function remember(id: Hex, records: RecoveryRecord[]) {
 }
 
 /**
- * The ids that have records, shortened, so that strangers guessing ids cannot use up the reads of people who have one. Read
- * at most every four hours. It may miss a new id, which then counts as a guess, and holds nothing but hashes of hashes.
+ * The ids that have records, so that strangers guessing ids cannot use up the reads of people who have one. The store's list
+ * is read at most every two hours. It may miss a new id, which then counts as a guess. It holds a hash of each id, because
+ * whoever asks chooses the id and could make one that begins like another.
  */
 const INDEX = "recovery/index.json"
-const INDEX_MS = 4 * 60 * 60 * 1000
-const short = (id: Hex) => id.slice(2, 18).toLowerCase()
-let index = { ids: new Set<string>(), at: 0 }
+const INDEX_MS = 2 * 60 * 60 * 1000
+const named = (id: Hex) => keccak256(id).slice(2, 26)
+/** The ids this instance knows to have records, and whether the store's list has them too. */
+let index = { ids: new Map<string, boolean>(), next: 0 }
 /** Forgets what this instance has read, as a new one would. For tests. */
 export function forgetRecords() {
   known.clear()
-  index = { ids: new Set(), at: 0 }
+  index = { ids: new Map(), next: 0 }
 }
 async function exists(id: Hex): Promise<boolean> {
-  if (index.ids.has(short(id))) return true
-  if (Date.now() - index.at < INDEX_MS) return false
-  index.at = Date.now()
-  const stored = await peek<{ ids: string[] }>(INDEX).catch(() => null)
-  stored?.ids.forEach((i) => index.ids.add(i))
-  return index.ids.has(short(id))
+  if (index.ids.has(named(id))) return true
+  if (Date.now() < index.next) return false
+  index.next = Date.now() + INDEX_MS
+  try {
+    const stored = await peek<{ ids: string[] }>(INDEX)
+    stored?.ids.forEach((i) => index.ids.set(i, true))
+  } catch {
+    index.next = Date.now() + 60_000
+  }
+  return index.ids.has(named(id))
 }
-/** Best effort: an id the index lacks still works, as a guess. */
+/** Best effort: an id the list lacks still works, as a guess, and its next save tries again. */
 async function list(id: Hex): Promise<void> {
-  if (index.ids.has(short(id))) return
-  index.ids.add(short(id))
-  await update<{ ids: string[] }, void>(INDEX, (doc) => {
+  const name = named(id)
+  if (index.ids.get(name)) return
+  const listed = update<{ ids: string[] }, true>(INDEX, (doc) => {
     const ids = doc?.ids ?? []
-    return { next: ids.includes(short(id)) ? undefined : { ids: [...ids, short(id)] }, result: undefined }
-  }).catch(() => undefined)
+    return { next: ids.includes(name) ? undefined : { ids: [...ids, name] }, result: true }
+  })
+  index.ids.set(name, await listed.catch(() => false))
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -120,9 +127,9 @@ export async function GET(request: Request): Promise<Response> {
   try {
     records = remembered(id)
     if (!records) {
-      if (!takeLookup(clientIp(request), await exists(id))) return json({ error: LOOKUPS_MESSAGE }, 429)
+      if (!takeLookup((await exists(id)) ? "known" : "guess", clientIp(request), id)) return json({ error: LOOKUPS_MESSAGE }, 429)
       records = remember(id, (await peek<Records>(path(id)))?.records ?? [])
-      if (records.length) index.ids.add(short(id))
+      if (records.length && !index.ids.has(named(id))) index.ids.set(named(id), false)
     }
   } catch {
     return json({ error: "could not reach the store" }, 502)
@@ -148,8 +155,8 @@ export async function PUT(request: Request): Promise<Response> {
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
 
   const save = async (): Promise<Response> => {
-    // A key without an account costs nothing, so its reads come out of the lookups' budget.
-    if (!authorized.deployed && !takeLookup(clientIp(request), await exists(id))) return json({ error: LOOKUPS_MESSAGE }, 429)
+    // A key without an account costs nothing, so its reads have a budget.
+    if (!authorized.deployed && !takeLookup("setup", clientIp(request), id)) return json({ error: LOOKUPS_MESSAGE }, 429)
     const recorded = ((await peek<Records>(path(id)))?.records ?? []).map((r) => r.account)
     let cosigner: Address | null = null
     let established = authorized.deployed
@@ -175,7 +182,7 @@ export async function PUT(request: Request): Promise<Response> {
       return { next, result }
     })
     remember(id, stored)
-    if (saved.ok) await list(id)
+    if (saved.ok && !index.ids.get(named(id)) && listedPerAccount.take(record.account.toLowerCase())) await list(id)
     return saved.ok ? json({ ok: true }) : json({ error: saved.error }, saved.status)
   }
   try {

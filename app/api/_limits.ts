@@ -83,16 +83,20 @@ export const recordsPerAccount = counter(today, () => 10)
 /**
  * Recovery lookups this instance may read from the store per UTC day. Anyone may ask, and the Hobby plan blocks the whole
  * store for 30 days after 10,000 reads in a month, so losing lookups until midnight is better than losing every record for a
- * month. Ids known to have a record have reads of their own, so guesses cannot use those up. Together at most 60 a day, which
- * is 1,860 a month for an instance that never restarts.
+ * month. Each kind has reads of its own, so strangers who guess cannot use up those of people with a record, or of a wallet
+ * that saves its first one while its account is being set up. Together 60 a day.
  */
-const lookups = { guess: counter(today, () => 20), known: counter(today, () => 40) }
+const lookups = { known: counter(today, () => 30), guess: counter(today, () => 20), setup: counter(today, () => 10) }
+/** One id's part of them, so that one record of their own does not let anyone use up the known ones. */
+const lookupsPerId = counter(today, () => 8)
 /** One network's part of them. A restore takes one or two. */
 const lookupsPerIp = counter(today, () => 15)
-export function takeLookup(ip: string, known: boolean): boolean {
-  const budget = known ? lookups.known : lookups.guess
-  return !budget.full("all") && lookupsPerIp.take(ip) && budget.take("all")
+export function takeLookup(kind: keyof typeof lookups, ip: string, id: string): boolean {
+  if (lookups[kind].full("all") || lookupsPerIp.full(ip) || !lookupsPerId.take(id)) return false
+  return lookupsPerIp.take(ip) && lookups[kind].take("all")
 }
+/** Passkeys one account may add to the list of known ones per UTC day. A person has one or two. */
+export const listedPerAccount = counter(today, () => 2)
 export const LOOKUPS_MESSAGE = "Passkey recovery has reached its limit for today. Restore with your 24-word recovery phrase, or try again tomorrow."
 
 // ---- In the store: onboarding, which costs real ETH and is rare ----------------------------------------------------------

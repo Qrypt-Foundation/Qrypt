@@ -508,6 +508,7 @@ function Balance({
     (req: PaymentRequest, holdings: View["holdings"]) => {
       setCurrency("")
       setError("")
+      setDoubt(undefined)
       const symbol = (req.asset ?? (req.amount ? "USDC" : "ETH")).toLowerCase()
       if (symbol !== "eth") {
         const token = holdings.find(
