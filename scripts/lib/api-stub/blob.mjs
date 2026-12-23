@@ -9,7 +9,7 @@ let version = 0;
  * For the tests: the stored blobs, operation counts (`put` and `list` are billed as advanced operations, an uncached `get` as
  * a simple one), whether the store is blocked, and a hook that runs once before the next write, as another instance would.
  */
-export const stub = (globalThis.__blobStub = { blobs, ops: { put: 0, list: 0, del: 0, get: 0 }, blocked: false, beforePut: null });
+export const stub = (globalThis.__blobStub = { blobs, ops: { put: 0, list: 0, del: 0, get: 0 }, blocked: false, writeMs: 0, beforePut: null });
 const use = (op) => {
   stub.ops[op]++;
   if (stub.blocked) throw new BlobError("Vercel Blob: This store has been suspended.");
@@ -20,6 +20,7 @@ export async function put(path, body, options) {
   const other = stub.beforePut;
   stub.beforePut = null;
   if (other) await other();
+  if (stub.writeMs) await new Promise((r) => setTimeout(r, stub.writeMs * (0.75 + Math.random() / 2)));
   const old = blobs.get(path);
   if (options.ifMatch !== undefined && old?.etag !== options.ifMatch) throw new BlobPreconditionFailedError("Vercel Blob: Precondition failed: ETag mismatch.");
   if (old && !options.allowOverwrite) throw new BlobError("Vercel Blob: This blob already exists.");

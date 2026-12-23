@@ -27,6 +27,8 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     usdc: new Map<string, bigint>(),
     eth: new Map<string, bigint>(),
     baseFee: 7n,
+    /** How long every answer takes. */
+    latencyMs: 0,
     /** Mine each transaction as it arrives. Off, `mine()` does. */
     auto: true,
     /** Accepted by the node and not mined, and everything it ever accepted. */
@@ -122,6 +124,7 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     let body = "";
     for await (const chunk of req) body += chunk;
     const { id, method, params } = JSON.parse(body) as { id: number; method: string; params?: unknown[] };
+    if (s.latencyMs) await new Promise((r) => setTimeout(r, s.latencyMs));
     try {
       const result = await handle(method, params ?? []);
       res.setHeader("content-type", "application/json").end(JSON.stringify({ jsonrpc: "2.0", id, result }));
