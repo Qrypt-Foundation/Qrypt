@@ -31,7 +31,6 @@ export interface NetworkRecord extends Omit<StoredNetwork, "chainId" | "genesisH
 }
 
 export const stored: Record<NetworkName, StoredNetwork> = raw.networks as Record<NetworkName, StoredNetwork>;
-export const networkNames = Object.keys(stored) as NetworkName[];
 export const activeNetworkName: NetworkName = raw.active as NetworkName;
 
 export function resolveNetwork(name: NetworkName): NetworkRecord {

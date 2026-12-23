@@ -1,5 +1,5 @@
 // Hegotá devnet-1 Qrypt account v3: the raw 40-byte leanSPHINCS key in storage, rotation, Safe-style approved hashes.
-// Rules: EIP-8141 master d2bd6d42 plus EIPs #12932 (160-bit leanSPHINCS: 40-byte key, 40-byte message).
+// Rules: EIP-8141 at 19ca3abf, the commit devnet-1 pins (160-bit leanSPHINCS: 40-byte key, 40-byte message).
 // Browser-safe: viem only. No RPC, keys, signing or broadcast. The frame transaction builder arrives with the
 // devnet-1 codec in packages/protocol/src/hegota.ts.
 import {

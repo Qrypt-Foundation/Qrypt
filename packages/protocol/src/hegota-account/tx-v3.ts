@@ -1,5 +1,5 @@
 // Frame transactions for Qrypt account v3 on Hegotá devnet-1, in the public mempool's recognized shapes
-// (EIP-8141 master d2bd6d42, "Public Mempool-recognized Validation Prefixes"). Browser-safe: viem and the offline
+// (EIP-8141 at 19ca3abf, the commit devnet-1 pins). Browser-safe: viem and the offline
 // codec only. No RPC, keys, signing or broadcast.
 import { encodeFunctionData, erc20Abi, isAddress, isHex, size, toHex, type Address, type Hex } from "viem";
 import {

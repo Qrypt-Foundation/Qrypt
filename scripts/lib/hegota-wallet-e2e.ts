@@ -238,4 +238,3 @@ export async function fundEth(to: Address, value: bigint) {
   return r;
 }
 
-export const readFileBuffer = (path: string) => readFileSync(path);

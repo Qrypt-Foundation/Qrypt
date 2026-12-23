@@ -61,7 +61,8 @@ In `devnet1/tx-v3.ts`, Qrypt builds and signs everything: `buildV3` and `buildSw
 | sponsored-atomic-revert | Approve (ATOMIC_BATCH) then a reverting tEUR transfer: `[1,1,1,1,1,1,0]`, the allowance is 0, the repay persists. |
 | sponsored-rotation | Two lean proofs, `rotate(B)`: all 1, `SignerRotated`, `signer()` is B. |
 | old-key-after-rotation | Key A after it: `checkSponsoredV3` refuses it and the reference client rejects it. |
-| station | Sponsor tops the account up with the maximum fee, then `[lean, self_verify, repay, USDC]`: payer is the account, the repay moves. |
+| station | `checkStationV3` agrees with the wallet on the top-up and the repay, the sponsor sends the top-up, then `[lean, self_verify, repay, USDC]`: payer is the account, the repay moves. The repay includes the API's own `topUpFeeWei`. |
+| station-rotation | The same for `rotate(D)`, with two lean proofs. `signer()` is D. The account still held ETH from the payment before, so it repays less. |
 | self | `[lean, self_verify, ETH]`: payer is the account. |
 | sponsored-sweep | USDC, tEUR and ETH to the new account in one batch: the old account ends with none of them. |
 

@@ -15,7 +15,5 @@ export {
 } from "./sponsor.js";
 export { feeGas, maxGas } from "../hegota.js";
 
-/** The caller of every non-SENDER frame. */
-export const FRAME_ENTRY_POINT = "0x00000000000000000000000000000000000000aa";
 /** Arachnid's deterministic deployer runtime, for a check that `CREATE2_DEPLOYER` exists before onboarding. */
 export { CREATE2_DEPLOYER_RUNTIME } from "../create2.js";

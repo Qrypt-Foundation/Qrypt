@@ -1,6 +1,6 @@
 # Hegotá devnet-1 Qrypt account
 
-Experimental, and nobody has reviewed it. This folder holds Qrypt's account on Hegotá devnet-1 (account v3), its frame transactions in the shapes the public mempool recognizes, the gas sponsor's policy and the signature check behind Qrypt's own APIs. Rules: EIP-8141 master `d2bd6d42` plus EIPs #12932 (160-bit leanSPHINCS), with the codec in [`../hegota.ts`](../hegota.ts). The reference client runs every shape below; see [spikes/hegota-client](../../../../spikes/hegota-client/README.md#devnet-1-account-v3).
+Experimental, and nobody has reviewed it. This folder holds Qrypt's account on Hegotá devnet-1 (account v3), its frame transactions in the shapes the public mempool recognizes, the gas sponsor's policy and the signature check behind Qrypt's own APIs. Rules: EIP-8141 at `19ca3abf`, as the execution-specs release `tests-hegota-devnet@v1.0.0` runs it, with the codec in [`../hegota.ts`](../hegota.ts). The reference client runs every shape below; see [spikes/hegota-client](../../../../spikes/hegota-client/README.md#devnet-1-account-v3).
 
 | File | Holds |
 | --- | --- |
@@ -8,7 +8,7 @@ Experimental, and nobody has reviewed it. This folder holds Qrypt's account on H
 | [`tx-v3.ts`](tx-v3.ts) | [Transactions](#transactions): `buildV3`, the call helpers, rotation and the sweep |
 | [`sponsor.ts`](sponsor.ts) | [Sponsorship](#sponsorship): `checkStationV3` and `checkSponsoredV3`, what the sponsor checks before it commits ETH |
 | [`server.ts`](server.ts) | [Authorization](#authorization-for-qrypts-apis): the recovery and push auth check |
-| [`index.ts`](index.ts) | Re-exports the above, plus `FRAME_ENTRY_POINT` and `CREATE2_DEPLOYER_RUNTIME` |
+| [`index.ts`](index.ts) | Re-exports the above, plus `CREATE2_DEPLOYER_RUNTIME` |
 
 Devnet-1 has only v3. The v1 and v2 accounts of devnet-0 and their builders are gone (ADR 0001); their evidence stays in `spikes/hegota-client/evidence`.
 
@@ -167,10 +167,11 @@ From `pnpm test:hegota:client:devnet1` ([`tx-v3-report.json`](../../../../spikes
 | Sponsored atomic batch, last call reverts | 1 1 1 1 1 1 0 | 376,656 | 670,416 | 41,700 |
 | Sponsored rotation | 1 1 1 1 1 1 1 | 707,216 | 805,136 | 65,300 |
 | Station (self-paid, USDC repay) | 1 1 1 1 | 358,560 | 554,400 | 33,600 |
+| Station rotation | 1 1 1 1 1 | 695,776 | 793,696 | 57,200 |
 | Self-paid ETH payment | 1 1 1 | 347,552 | 531,152 | 33,600 |
 | Sponsored sweep (USDC, tEUR, ETH) | 1 1 1 1 1 1 1 1 | 758,656 | 863,424 | 41,700 |
 
-Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a sponsored payment escrows `maxGas` × price, about 0.000032 ETH, and repays about 0.097 test USDC.
+Measured frame gas: lean proof 23,600, secp proof 3,100, account VERIFY 4,441, sponsor `pay` 3,000, USDC repay 29,912 (first sponsor balance), USDC transfer 15,012, `rotate` 22,108. In the atomic batch the approval keeps its status 1 while the batch unrolls it, as the spec says; the allowance reads 0 afterwards and the repay stays paid. At the wallet's price (0.05 gwei) a USDC payment through the station escrows `maxGas` × price, about 0.000028 ETH. From an account with no ETH it repays 0.087 test USDC, the API's `topUpFeeWei` included. The next one repays less, because the unused part of the fee stayed in the account.
 
 ## Sponsorship
 
