@@ -1,6 +1,6 @@
 // Replace recovery phrase, live on the Hegotá network in networks.json through the real UI: a wallet holding test USDC, tEUR, test ETH and a
-// token Qrypt does not list. It gets a new 24-word phrase, which becomes a new account in the same wallet, and one
-// sponsored atomic transaction moves test ETH, test USDC and tEUR to it. The unknown token is listed as left behind and
+// token Qrypt does not list. It gets a new 24-word phrase, which becomes a new account in the same wallet. Qrypt deploys that
+// account first, then one atomic transaction moves test ETH, test USDC and tEUR to it. The unknown token is listed as left behind and
 // stays in the old account, which still opens from the old phrase (restored in a fresh browser, funded for its fee).
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5181, and `forge build --root contracts`.
 import assert from "node:assert/strict";
@@ -13,11 +13,10 @@ import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
-  STATION,
-  feePayer,
   TEUR,
   USDC,
   WALLET,
+  assertPaid,
   addressOfPhrase,
   balanceOf,
   button,
@@ -88,28 +87,20 @@ try {
   const before = { eur: await balanceOf(TEUR, old), usdc: await balanceOf(USDC, old), eth: await ethOf(old) };
   const sponsorBefore = await balanceOf(USDC, SPONSOR);
   const { attempt, receipt } = await signAndSettle(p, old);
-  // After the sweep the wallet onboards the new account: a deploy and 100 test USDC on top of what moved.
-  await deployed(target);
+  // The new account was deployed before the sweep, with 100 test USDC of its own.
+  assert.notEqual(await read("eth_getCode", target, toHex(Number(receipt.blockNumber) - 1)), "0x", "deployed before anything moved");
   const GRANT = 100_000_000n;
-  await until("the new account's test USDC grant", async () => (await balanceOf(USDC, target)) >= GRANT);
-  const newBefore = { usdc: GRANT };
   assert(receipt.frameReceipts?.every((f) => (f.outcome ? f.outcome === "succeeded" : Number(f.status) === 1)), "every frame succeeded");
-  assert.equal(receipt.payer?.toLowerCase(), feePayer(old), "sponsored");
+  assertPaid({ attempt, receipt }, old, "self");
   assert.equal(await balanceOf(TEUR, target), before.eur, "all tEUR moved");
   assert.equal(await balanceOf(TEUR, old), 0n);
-  assert.equal(await balanceOf(USDC, old), 0n, "all USDC moved or repaid");
-  const repaid = (await balanceOf(USDC, SPONSOR)) - sponsorBefore;
-  assert.equal(before.usdc - repaid, (await balanceOf(USDC, target)) - newBefore.usdc, "USDC moved minus the sponsor repay");
-  if (STATION) {
-    // Through the gas station the account pays its own fee in test ETH, so the sweep keeps the maximum fee back.
-    const moved = await ethOf(target);
-    assert(moved > 0n && moved <= before.eth, "the new account holds the old account's ETH less the fee");
-  } else {
-    assert.equal(await ethOf(old), 0n, "all test ETH moved");
-    assert.equal(await ethOf(target), before.eth, "the new account holds the old account's ETH");
-  }
+  assert.equal(await balanceOf(USDC, old), 0n);
+  assert.equal(await balanceOf(USDC, SPONSOR), sponsorBefore, "its own test ETH paid the fee, so there is no repay");
+  assert.equal(await balanceOf(USDC, target), GRANT + before.usdc, "all USDC moved");
+  const moved = await ethOf(target);
+  assert(moved > 0n && moved < before.eth, "the new account holds the old account's ETH less the maximum fee");
   assert.equal(await balanceOf(unknown, old), 7_000_000n, "the unlisted token stayed");
-  step("one sponsored atomic transaction moved test ETH, USDC and tEUR; the unlisted token stayed", {
+  step("one atomic transaction moved test ETH, USDC and tEUR; the unlisted token stayed", {
     ...summary(receipt),
     frames: receipt.frameReceipts?.length,
     fee: attempt.fee,

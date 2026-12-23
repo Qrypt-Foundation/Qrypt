@@ -10,11 +10,10 @@ import { parsePaymentRequest } from "../app/src/lib/payment-request.ts";
 import {
   RECIPIENT,
   SHOTS,
-  feePayer,
   USDC,
   WALLET,
+  assertPaid,
   balanceOf,
-  button,
   click,
   create,
   deployed,
@@ -70,7 +69,7 @@ try {
   await click(p, "Review payment");
   await p.getByText(/Network fee [0-9.]+ test USDC/).waitFor();
   const r = await signAndSettle(p, address);
-  assert.equal(r.receipt.payer?.toLowerCase(), feePayer(address));
+  assertPaid(r, address, "station");
   step("paid the pay link, fee in test USDC from a zero-ETH account", { ...summary(r.receipt), fee: r.attempt.fee });
 
   await p.getByRole("navigation", { name: "Wallet", exact: true }).getByRole("button", { name: "Settings", exact: true }).click();

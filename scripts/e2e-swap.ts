@@ -12,9 +12,9 @@ import { read } from "./lib/hegota-live.ts";
 import {
   SHOTS,
   SPONSOR,
-  feePayer,
   TEUR,
   USDC,
+  assertPaid,
   balanceOf,
   click,
   create,
@@ -69,7 +69,7 @@ try {
   const ok = await signAndSettle(p, address);
   const gained = (await balanceOf(TEUR, address)) - eur0;
   assert(gained > 4_000_000n, "received tEUR");
-  assert.equal(ok.receipt.payer?.toLowerCase(), feePayer(address));
+  assertPaid(ok, address, "station");
   assert.equal(await allowance(address), 0n);
   step("swapped 5 test USDC for test tEUR in one atomic batch, fee in USDC", {
     ...summary(ok.receipt),

@@ -16,11 +16,8 @@ export const tokens: Currency[] = [
     decimals: t.decimals,
   })),
 ]
-export const sponsorTerms = {
-  sponsor: getAddress(deployment.sponsor),
-  usdc: usdc.address,
-  usdcPerEth: BigInt(deployment.usdcPerEth),
-}
+/** The only address the wallet repays, whatever the service says. */
+export const sponsor = getAddress(deployment.sponsor)
 export const uniswap = deployment.uniswap as UniswapDeployment
 /** EIP-7708: every ETH movement logs `Transfer(from, to, value)` from this address. */
 export const ETH_LOGGER: Address = "0xfffffffffffffffffffffffffffffffffffffffe"

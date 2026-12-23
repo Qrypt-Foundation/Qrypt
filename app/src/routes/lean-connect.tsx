@@ -131,6 +131,7 @@ function Approval({
   const state = useVaultState(driver.vault)
   const [review, setReview] = useState<Reviewed & { address: string }>()
   const [error, setError] = useState("")
+  const [securing, setSecuring] = useState(false)
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
@@ -138,6 +139,7 @@ function Approval({
       const view = await driver.refresh(() => {})
       // A restored account moves to a fresh key before it signs anything.
       if (!view.securing) return view
+      setSecuring(true)
       await view.secure()
       return driver.refresh(() => {})
     }
@@ -182,7 +184,9 @@ function Approval({
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Spinner />
-        Checking account…
+        {securing
+          ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
+          : "Checking account…"}
       </div>
     )
   return (

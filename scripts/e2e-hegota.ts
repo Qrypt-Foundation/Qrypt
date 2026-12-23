@@ -1,9 +1,9 @@
 // The Hegotá wallet, live on the Hegotá network in networks.json, through the real UI on a desktop viewport:
 // create (24 words shown, three typed back, a wrong word refused) -> onboard (a deployed v3 account, test USDC, no ETH)
-// -> sponsored USDC payment -> mint -> fund ETH -> ETH payment, still sponsored -> the phrase read back from Settings ->
-// Rotate key to the next index -> sponsored payment with the new key -> dapp signMessage (ERC-1271) -> spend the USDC
-// down, so the next payment pays its own fee in test ETH. Restoring from the phrase in a fresh browser is in e2e-web.ts.
-// The gas-station path is e2e-station.ts.
+// -> USDC payment through the gas station -> mint -> fund ETH -> ETH payment, its fee now in the account's own test ETH ->
+// the phrase read back from Settings -> Rotate key to the next index -> payment with the new key -> dapp signMessage
+// (ERC-1271) -> send the whole test USDC balance, which leaves none for a repay and needs none. Restoring from the phrase
+// in a fresh browser is in e2e-web.ts, more of the gas station in e2e-station.ts.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180.
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
@@ -17,6 +17,7 @@ import {
   TEUR,
   USDC,
   WALLET,
+  assertPaid,
   balanceOf,
   button,
   click,
@@ -65,13 +66,12 @@ try {
     await p.getByText("100.00").first().waitFor({ timeout: 30_000 });
     step("onboarded: deployed, 100 test USDC, zero ETH", { shot: await shot(p, "01-onboarded") });
 
-    // 2. Sponsored USDC payment from a zero-ETH account.
+    // 2. USDC payment from a zero-ETH account, topped up by the gas station.
     const sponsorBefore = await balanceOf(USDC, SPONSOR);
     let r = await pay(p, address, { amount: "1", asset: "USDC" });
-    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
-    assert.equal(r.attempt.via, "sponsor");
+    assertPaid(r, address, "station");
     assert((await balanceOf(USDC, SPONSOR)) > sponsorBefore, "sponsor repaid in USDC");
-    step("sponsored 1 test USDC payment from a zero-ETH account", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-sponsored-payment") });
+    step("1 test USDC payment from a zero-ETH account, through the gas station", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-station-payment") });
 
     // 3. Mint test tEUR.
     await go(p, "Portfolio");
@@ -80,16 +80,18 @@ try {
     const eurBefore = await balanceOf(TEUR, address);
     r = await signAndSettle(p, address);
     assert.equal((await balanceOf(TEUR, address)) - eurBefore, 100_000_000n);
-    step("minted 100 test tEUR (sponsored)", summary(r.receipt));
+    step("minted 100 test tEUR", summary(r.receipt));
 
-    // 4. Fund test ETH, then an ETH payment. The fee is still the sponsor's, repaid in test USDC.
+    // 4. Fund test ETH, then an ETH payment. The account's own test ETH goes first, so the sponsor is not asked.
     const funded = await fundEth(address, parseEther("0.01"));
     step("funded 0.01 test ETH from the devnet deployer", { tx: funded.transactionHash, block: Number(funded.blockNumber) });
     await p.reload();
     await button(p, "Copy wallet address").waitFor();
+    const repaid = await balanceOf(USDC, SPONSOR);
     r = await pay(p, address, { amount: "0.001", asset: "ETH" });
-    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase(), "sponsored by default");
-    step("0.001 test ETH payment, fee sponsored", { ...summary(r.receipt), fee: r.attempt.fee });
+    assertPaid(r, address, "self");
+    assert.equal(await balanceOf(USDC, SPONSOR), repaid, "no repay");
+    step("0.001 test ETH payment, fee in the account's own test ETH", { ...summary(r.receipt), fee: r.attempt.fee });
 
     // 5. Rotation: read the phrase back, then move to the next key index. No backup step.
     await go(p, "Recovery phrase");
@@ -110,7 +112,7 @@ try {
       return (await p.getByText("This key no longer controls").count()) === 0;
     });
     r = await pay(p, address, { amount: "0.5", asset: "USDC" });
-    assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
+    assertPaid(r, address, "self");
     step("paid 0.5 test USDC with the new key", summary(r.receipt));
 
     // 6. A dapp asks for personal_sign; the account approves the hash onchain and the dapp's ERC-1271 check passes.
@@ -136,16 +138,12 @@ try {
     await p.goto(WALLET + "/app");
     await button(p, "Copy wallet address").waitFor();
 
-    // 7. Spend the test USDC down below one repay: the next payment pays its own fee in test ETH.
+    // 7. The whole test USDC balance: with the fee in test ETH, none of it has to stay behind.
     const left = await balanceOf(USDC, address);
-    r = await pay(p, address, { amount: formatUnits(left - 150_000n, 6), asset: "USDC" });
-    assert((await balanceOf(USDC, address)) < 100_000n, "under 0.1 test USDC left");
-    await p.goto(WALLET + "/app");
-    await button(p, "Copy wallet address").waitFor();
-    r = await pay(p, address, { amount: "0.0001", asset: "ETH" });
-    assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "self-paid");
-    assert.equal(r.attempt.via, "self");
-    step("with too little test USDC for the repay, the account paid its own fee in test ETH", { ...summary(r.receipt), fee: r.attempt.fee });
+    r = await pay(p, address, { amount: formatUnits(left, 6), asset: "USDC" });
+    assertPaid(r, address, "self");
+    assert.equal(await balanceOf(USDC, address), 0n);
+    step("sent the whole test USDC balance, fee in test ETH", { ...summary(r.receipt), fee: r.attempt.fee });
     await go(p, "Activity");
     step("activity after the main run", { shot: await shot(p, "07-activity") });
   }

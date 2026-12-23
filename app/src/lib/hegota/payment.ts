@@ -1,68 +1,108 @@
-// Which form of sponsorship a send uses (devnet-1 plan, decision 11). Pure, so Node tests run it as is.
+// How a network fee is paid, and what an unsettled transaction can still do. Pure, so Node tests run it as is.
+import { formatEther, formatUnits } from "viem"
 
-export type Sponsorship = "sponsor" | "station"
-
-/**
- * What `GET /api/sponsor` answers: the most the sponsor co-signs per transaction, and the gas station, which serves only
- * when `enabled`. `mode` lets the service send every wallet to the station at once.
- */
+/** How the service sponsors: the gas station, the sponsor's `pay` frame, or not at all. The server decides. */
+export type SponsorMode = "station" | "pay" | "off"
+/** `GET /api/sponsor`. */
 export type SponsorTerms = {
-  mode?: Sponsorship
-  maxFeeWei?: bigint
-  station: { enabled: boolean; topUpWei: bigint; belowWei: bigint }
+  mode: SponsorMode
+  sponsor: string
+  usdc: string
+  /** USDC base units per 1 ETH. */
+  usdcPerEth: bigint
+  /** The most one sponsored transaction may escrow. */
+  maxFeeWei: bigint
+  /** What the sponsor's own transfer costs, which the account repays too. */
+  topUpFeeWei: bigint
 }
 
-/** The gas station's defaults in app/api/_limits.ts, for when the terms cannot be read: off. */
-export const DEFAULT_STATION = { enabled: false, topUpWei: 10n ** 15n, belowWei: 2n * 10n ** 14n }
-
-export function parseTerms(body: unknown): SponsorTerms {
-  const b = (body ?? {}) as {
-    mode?: unknown
-    maxFeeWei?: unknown
-    station?: { enabled?: unknown; topUpWei?: unknown; belowWei?: unknown }
-  }
-  const wei = (v: unknown, fallback: bigint) =>
-    typeof v === "string" && /^\d{1,30}$/.test(v) ? BigInt(v) : fallback
-  const maxFeeWei = wei(b.maxFeeWei, -1n)
-  return {
-    mode: b.mode === "station" || b.mode === "sponsor" ? b.mode : undefined,
-    ...(maxFeeWei >= 0n && { maxFeeWei }),
-    station: {
-      enabled: b.station?.enabled === true,
-      topUpWei: wei(b.station?.topUpWei, DEFAULT_STATION.topUpWei),
-      belowWei: wei(b.station?.belowWei, DEFAULT_STATION.belowWei),
-    },
-  }
+/** The terms, or null when the answer is not the service's: then the account can only pay in its own test ETH. */
+export function parseTerms(body: unknown): SponsorTerms | null {
+  const b = (body ?? {}) as Record<string, unknown>
+  const wei = (v: unknown) => (typeof v === "string" && /^\d{1,30}$/.test(v) ? BigInt(v) : null)
+  const address = (v: unknown) => (typeof v === "string" && /^0x[0-9a-f]{40}$/i.test(v) ? v : null)
+  const mode = (["station", "pay", "off"] as const).find((m) => m === b.mode)
+  const sponsor = address(b.sponsor)
+  const usdc = address(b.usdc)
+  const usdcPerEth = wei(b.usdcPerEth)
+  const maxFeeWei = wei(b.maxFeeWei)
+  const topUpFeeWei = wei(b.topUpFeeWei)
+  if (!mode || !sponsor || !usdc || !usdcPerEth || maxFeeWei === null || topUpFeeWei === null) return null
+  return { mode, sponsor, usdc, usdcPerEth, maxFeeWei, topUpFeeWei }
 }
 
-/** How long a refused sponsor frame keeps this device on the gas station before it tries the sponsor again. */
-export const STATION_STICKY_MS = 60 * 60 * 1000
+/** What the fee costs the account: `maximumFee` of its own test ETH at most, and `sponsorFee` of test USDC exactly. */
+export type Fee = { maximumFee: bigint; sponsorFee?: bigint }
 
+/** The fee line of every review. */
+export function feeLine({ maximumFee, sponsorFee }: Fee) {
+  const eth = formatEther(maximumFee) + " test ETH"
+  if (sponsorFee === undefined) return "Maximum network fee " + eth + "."
+  return (
+    "Network fee " +
+    formatUnits(sponsorFee, 6) +
+    " test USDC, repaid to Qrypt's gas sponsor" +
+    (maximumFee ? ", and up to " + eth + " from this account" : "") +
+    ". It is charged even if the rest fails."
+  )
+}
+
+const OWN_ETH = "add test ETH to this account and pay the network fee with it"
+export const SPONSOR_OFF = "Qrypt is not covering network fees right now. To send now, " + OWN_ETH + "."
+/** What the user reads when the sponsor or the gas station refuses, always with a way on. */
+export function refusal(code?: string, sentence?: string) {
+  if (code === "sponsor-off") return SPONSOR_OFF
+  // A limit is written by the service for the user to read. Any other error is an internal reason.
+  if (code && sentence) return sentence + " To send now, " + OWN_ETH + "."
+  return sentence
+    ? "The gas sponsor declined (" + sentence + "). Nothing was sent. Review it again."
+    : "The gas sponsor is unavailable. Nothing was sent. Try again."
+}
+
+export type Fees = { maxFeePerGas: bigint; priorityFeePerGas: bigint }
+type Offer = Fees & { maxFee: bigint }
+/** Just over the 10% more a pool asks of a replacement. The gas station funds up to 1.5 times today's price: four steps. */
+const tenth = (x: bigint) => x + x / 10n + 1n
 /**
- * The sponsor's `pay` frame unless something says the public mempool will not take it: a build or device flag
- * (`forced`, for tests), or, while the service runs its gas station, its terms or a refusal this device saw within the
- * last hour.
+ * Builds with `at`, at a price that replaces every transaction already tried at the same nonce, since a node may still hold
+ * one. Both the fee and the tip have to rise, and pools compare whole maximum fees, so a smaller transaction than the one
+ * it replaces pays more per gas.
  */
-export function chooseSponsorship(o: {
-  forced?: boolean
-  terms?: SponsorTerms
-  refusedAt?: number | null
-  now: number
-}): Sponsorship {
-  if (o.forced) return "station"
-  if (!o.terms?.station.enabled) return "sponsor"
-  if (o.terms.mode === "station") return "station"
-  if (o.refusedAt != null && o.now - o.refusedAt < STATION_STICKY_MS) return "station"
-  return "sponsor"
+export function outbid<T extends { tx: { maxFee: bigint } }>(at: (fees: Fees) => T, now: Fees, tried: Offer[]) {
+  const over = (own: bigint, earlier: bigint[]) => [own, ...earlier.map(tenth)].reduce((a, b) => (a > b ? a : b))
+  const fees = {
+    maxFeePerGas: over(now.maxFeePerGas, tried.map((t) => t.maxFeePerGas)),
+    priorityFeePerGas: over(now.priorityFeePerGas, tried.map((t) => t.priorityFeePerGas)),
+  }
+  const built = at(fees)
+  const least = over(0n, tried.map((t) => t.maxFee))
+  if (built.tx.maxFee >= least) return { ...built, fees }
+  const more = { ...fees, maxFeePerGas: (fees.maxFeePerGas * least) / built.tx.maxFee + 1n }
+  return { ...at(more), fees: more }
 }
 
+/** Blocks a transaction waits before the wallet stops asking the user to wait: about five minutes of 12-second slots. */
+export const LATE_BLOCKS = 25
+/** Blocks between the nonce moving past a transaction and calling it dropped, since a receipt can trail the nonce. */
+export const FINAL_BLOCKS = 5
+export type Unsettled = {
+  status: "pending" | "delayed"
+  nonce?: string
+  /** The chain's head when it was sent, and when the wallet first saw the account's nonce past it. */
+  sent?: number
+  passed?: number
+}
 /**
- * True when the RPC refused a sponsored transaction for its shape rather than for its nonce or price, which is how a
- * mempool that admits no `pay` frame answers. Only then does the wallet retry through the gas station.
+ * Where a transaction stands while neither of its hashes has a receipt, counted in blocks so a stalled chain does not age
+ * it. It stays valid until the account's nonce moves past it: `delayed` may still land, only `dropped` never can.
  */
-export const refusesSponsorFrame = (reason: string) =>
-  !/nonce|already known|underpriced|replacement/i.test(reason)
-
-/** ETH a top-up adds to an account holding `funds`: the station only sends to accounts below `belowWei`. */
-export const topUpFor = (funds: bigint, station: SponsorTerms["station"]) =>
-  funds < station.belowWei ? station.topUpWei : 0n
+export function standing(
+  a: Unsettled,
+  now: { block: number; nonce: bigint }
+): { status: "pending" | "delayed" | "dropped"; passed?: number } {
+  if (a.nonce !== undefined && now.nonce > BigInt(a.nonce)) {
+    const passed = a.passed ?? now.block
+    return { status: now.block - passed >= FINAL_BLOCKS ? "dropped" : a.status, passed }
+  }
+  return { status: now.block - (a.sent ?? 0) >= LATE_BLOCKS ? "delayed" : a.status, passed: undefined }
+}

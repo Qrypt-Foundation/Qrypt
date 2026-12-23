@@ -81,6 +81,7 @@ import type {
   Review,
   WalletDriver,
 } from "@/lib/wallet/driver"
+import { feeLine } from "@/lib/hegota/payment"
 import { short, shortFee } from "@/lib/format"
 
 const extension = location.protocol === "chrome-extension:"
@@ -719,6 +720,8 @@ function Balance({
   const decimals = selected?.decimals ?? 18
   const swapping = tab === "swap"
   const pending = attempt?.status === "pending"
+  /** A phrase replacement that needs the user to go on. */
+  const stopped = !!view.move && !view.move.sent
   const locked = busy || !!networkError || pending
   const active = state.active
   const usdcHolding = holdings.find((t) => t.symbol === "USDC")
@@ -915,11 +918,23 @@ function Balance({
             {attempt.status === "unconfirmed" && (
               <p>Not confirmed yet. Check the explorer before trying again.</p>
             )}
-            {pending && <p>Waiting for the network. Do not send it again.</p>}
+            {pending && (
+              <p>
+                Waiting for a block to include it. Do not send it again. The
+                network takes one transaction at a time from an account, so the
+                next one waits for this one.
+              </p>
+            )}
+            {attempt.status === "delayed" && (
+              <p>
+                No block has included it yet, but it may still arrive. You can
+                send it again: only one of the two can go through.
+              </p>
+            )}
             {attempt.status === "dropped" && (
               <p>
-                It never reached a block, so the wallet stopped waiting. Check
-                your balance, then send it again if you still need to.
+                Another transaction took its place, so it can no longer go
+                through.
               </p>
             )}
             {attempt.status === "failed" && (
@@ -1187,7 +1202,7 @@ function Balance({
                   Show my recovery phrase
                 </Button>
               )}
-              {replaced && (
+              {replaced && !stopped && (
                 <Alert>
                   <ShieldCheck />
                   <AlertTitle>New phrase saved as Account {replaced.slot}</AlertTitle>
@@ -1203,6 +1218,36 @@ function Balance({
                     </a>
                   </AlertDescription>
                 </Alert>
+              )}
+              {view.move && (stopped || !replaced) && (
+                <Alert>
+                  <TriangleAlert />
+                  <AlertTitle>
+                    Your move to Account {view.move.slot} is not finished
+                  </AlertTitle>
+                  <AlertDescription>
+                    {view.move.sent
+                      ? "Your assets are on their way. This closes once the change is included."
+                      : "Your new phrase is saved as Account " +
+                        view.move.slot +
+                        ". Your assets are still in this account."}
+                  </AlertDescription>
+                </Alert>
+              )}
+              {stopped && (
+                <Button
+                  disabled={locked || !active}
+                  onClick={() =>
+                    void run(async () => {
+                      const next = await view.move!.resume()
+                      setReplaced(undefined)
+                      setReplacement(next)
+                      setReview(next.review)
+                    })
+                  }
+                >
+                  Continue the move
+                </Button>
               )}
               <Button
                 variant="outline"
@@ -1413,6 +1458,7 @@ function ReviewCard({ review }: { review: Review }) {
           </ul>
           <p className="font-mono text-xs break-all">{intent.to}</p>
           <p className="text-xs text-muted-foreground">
+            Qrypt creates the new account first. Nothing moves before it exists.
             This account keeps working from your old recovery phrase. Keep the
             old words until you have checked that the new account has
             everything.
@@ -1425,7 +1471,9 @@ function ReviewCard({ review }: { review: Review }) {
                 <ul className="flex flex-col gap-1">
                   {intent.left.map((t) => (
                     <li key={t.address} className="break-all">
-                      {formatUnits(t.balance, t.decimals)} {t.symbol}{" "}
+                      {t.balance === null
+                        ? "Balance could not be read:"
+                        : formatUnits(t.balance, t.decimals) + " " + t.symbol}{" "}
                       <span className="font-mono text-xs">{t.address}</span>
                     </li>
                   ))}
@@ -1453,13 +1501,7 @@ function ReviewCard({ review }: { review: Review }) {
         </p>
       )}
       <p className="text-sm text-muted-foreground">
-        {review.sponsorFee !== undefined
-          ? "Network fee " +
-            formatUnits(review.sponsorFee, 6) +
-            " test USDC, repaid to Qrypt's gas sponsor. It is charged even if the rest fails."
-          : "Maximum network fee " +
-            formatEther(review.maximumFee) +
-            " test ETH."}
+        {feeLine(review)}
       </p>
     </div>
   )

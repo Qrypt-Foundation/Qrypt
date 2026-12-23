@@ -1,7 +1,6 @@
 import {
   decodeFunctionData,
   encodeFunctionData,
-  formatEther,
   formatUnits,
   hashMessage,
   hashTypedData,
@@ -14,22 +13,14 @@ import {
   type TypedDataDefinition,
 } from "viem"
 import type { QryptRequest } from "./protocol"
-import type { Review, View } from "../wallet/driver"
+import type { View } from "../wallet/driver"
+import { feeLine } from "../hegota/payment"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 
 const calls = parseAbi(["function transfer(address,uint256)", "function mint(address,uint256)"])
 
 /** What the approval page shows and does. `approve` returns the JSON-RPC result. */
 export type Reviewed = { title: string; text: string; approve: () => Promise<unknown> }
-
-/** The network fee line shared by every request that sends a transaction. */
-export function feeText(review: Pick<Review, "sponsorFee" | "maximumFee">) {
-  return review.sponsorFee !== undefined
-    ? "Network fee " +
-        formatUnits(review.sponsorFee, 6) +
-        " test USDC, repaid to Qrypt's gas sponsor. It is charged even if the rest fails."
-    : "Maximum network fee " + formatEther(review.maximumFee) + " test ETH"
-}
 
 const printable = (text: string) =>
   [...text].every((c) => {
@@ -59,7 +50,7 @@ async function reviewDigest(view: View, digest: Hex, lines: string[]): Promise<R
     text: [
       ...lines,
       ...(approval
-        ? ["Signing records your approval onchain in one transaction, so the app can check it.", feeText(approval)]
+        ? ["Signing records your approval onchain in one transaction, so the app can check it.", feeLine(approval)]
         : ["This account already approved this exact message onchain. Nothing is sent and there is no fee."]),
     ].join("\n\n"),
     approve: () => view.signMessage(digest),
@@ -107,7 +98,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
   if (tx.data && tx.input && tx.input !== tx.data) throw Error("Ambiguous calldata.")
   const data = tx.data ?? tx.input ?? "0x"
   const value = BigInt(tx.value ?? 0)
-  // The driver has the sponsor pay the fee, repaid in test USDC, and falls back to test ETH when the USDC runs short.
+  // The driver pays the fee in the account's test ETH, or has the sponsor cover what is missing, repaid in test USDC.
   const prepare = () => {
     if (data === "0x") return view.payment(tx.to as `0x${string}`, value)
     if (!isHex(data) || value !== 0n) throw Error("Only ETH payments and supported token calls are enabled.")
@@ -125,7 +116,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
   const text = [
     intent.kind === "mint" ? "Mint test tokens to this account" : "Send to " + intent.to,
     formatUnits(intent.value, intent.token?.decimals ?? 18) + " " + (intent.token ? (intent.token.symbol === "USDC" ? "test USDC" : intent.token.symbol) : "test ETH"),
-    feeText(review),
+    feeLine(review),
   ]
     .filter(Boolean)
     .join("\n")
