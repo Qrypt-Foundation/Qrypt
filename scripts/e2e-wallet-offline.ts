@@ -1,4 +1,4 @@
-// The built wallet against an in-memory Hegotá chain and in-memory Qrypt services (scripts/lib/offline-wallet.ts): no
+// The built wallet against an in-memory Hegotá chain and in-memory Qrypt services (scripts/lib/offline-chain.ts): no
 // network, no keys, no dev server. Each scenario is a new chain and browser profile, and runs what a live network cannot be
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match.
 // Needs `pnpm --filter app build` first.
@@ -9,7 +9,7 @@ import { LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegot
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
-import { Chain, Device, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, pkOf, valueOf } from "./lib/offline-wallet.ts";
+import { Chain, Device, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, pkOf, valueOf } from "./lib/offline-chain.ts";
 
 type World = { chain: Chain; services: Services; d: Device };
 const scenarios: [string, (w: World) => Promise<void>][] = [];

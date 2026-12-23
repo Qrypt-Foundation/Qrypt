@@ -656,6 +656,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       local(display(key.account, key.pk))
       const tip = await head()
       const state = await accountState(key.account, tip)
+      const attempt = await settle(key.account, state.block, state.nonce)
       if (state.signer) {
         const followed = await store.reconcile(key, state.signer, (pk) =>
           history(key.account).some(
@@ -684,7 +685,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             retry: () => setUp(key.account, key.pk),
           }
 
-      const attempt = await settle(key.account, state.block, state.nonce)
       void nudge(key.account, state.funds, state.nonce)
       // The nonce is the chain's, so sending again while an earlier transaction is delayed reuses its nonce and replaces it.
       const priced = <T extends { tx: HegotaTx }>(at: (fees: Fees) => T) =>
