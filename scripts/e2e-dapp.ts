@@ -8,7 +8,7 @@ import { chromium, type Page } from "playwright";
 import { encodeFunctionData, getAddress, hashTypedData, parseAbi, type Hex } from "viem";
 import { chainIdHex, network } from "../packages/protocol/src/networks.ts";
 import { read, waitReceipt } from "./lib/hegota-live.ts";
-import { SHOTS, SPONSOR, USDC, WALLET, balanceOf, click, create, deployed, evidence, shot, step, summary, until, watch } from "./lib/hegota-wallet-e2e.ts";
+import { SHOTS, SPONSOR, USDC, WALLET, balanceOf, click, create, faucetTakes, evidence, shot, step, summary, until, watch } from "./lib/hegota-wallet-e2e.ts";
 
 const TIP_JAR = getAddress("0x000000000000000000000000000000000000dEaD");
 const browser = await chromium.launch({ channel: "chromium", headless: true });
@@ -18,7 +18,7 @@ try {
   const errors = watch(context);
   const p = (page = await context.newPage());
   const { address } = await create(p);
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
 
   await p.goto(WALLET + "/dapp");

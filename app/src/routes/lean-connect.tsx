@@ -18,9 +18,9 @@ import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { CONNECT, reviewLean, type Reviewed } from "@/lib/connect/lean"
+import { CONNECT, checkAccount, reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
-import { AccountMoved } from "@/lib/wallet/driver"
+import { AccountMoved, FeeChanged, type View } from "@/lib/wallet/driver"
 import { networkLabel } from "../../../packages/protocol/src/networks"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
@@ -131,28 +131,46 @@ function Approval({
     () => openWallet(new URLSearchParams({ account: String(number) }))!.driver
   )
   const state = useVaultState(driver.vault)
-  const [address, setAddress] = useState("")
-  const [review, setReview] = useState<Reviewed>()
-  /** Connect was pressed before the account was checked. */
+  const [review, setReview] = useState<Reviewed & { address: string }>()
+  /** The address of a request to connect that can be read before the account is checked. It leaves only after the check. */
+  const [early, setEarly] = useState<string>()
+  /** Connect was pressed before the check was done. */
   const [held, setHeld] = useState(false)
   const [error, setError] = useState<Error>()
   const [securing, setSecuring] = useState(false)
+  const [restore, setRestore] = useState<View["restore"]>(null)
+  /** Counts up once a restore was finished here, to look at the account again. */
+  const [round, setRound] = useState(0)
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
     const open = async () => {
-      const view = await driver.refresh((account) => {
-        if (active) setAddress(account.address)
+      const view = await driver.refresh((account, unfinished) => {
+        // The check of an unfinished restore can end in a question about a fee, so nothing invites a click before it.
+        if (active && request.method === "eth_requestAccounts")
+          setEarly(unfinished ? undefined : account.address)
       })
+      if (!active) return null
+      setReview(undefined)
+      checkAccount(request, view)
       // A restored account moves to a fresh key before it signs anything.
-      if (!view.securing) return view
+      if (!view.securing) {
+        const signs = request.method !== "eth_requestAccounts"
+        setRestore(signs ? view.restore : null)
+        return signs && view.restore ? null : view
+      }
       setSecuring(true)
+      setHeld(false)
       await view.secure()
       return driver.refresh(() => {})
     }
     open()
-      .then((view) => reviewLean(request, view))
-      .then((next) => {
+      .then(async (view) => {
+        if (!view) return
+        const next = {
+          ...(await reviewLean(request, view)),
+          address: view.account.address,
+        }
         if (active) setReview(next)
       })
       .catch((e) => {
@@ -162,7 +180,7 @@ function Approval({
       active = false
       setHeld(false)
     }
-  }, [state, driver, request])
+  }, [state, driver, request, round])
   useEffect(() => {
     if (held && review && !busy && state === "unlocked") submit(review.approve)
   }, [held, review, busy, state, submit])
@@ -172,7 +190,7 @@ function Approval({
     </Button>
   )
   // A restore takes longer than this window should stay open, so it runs in the wallet itself.
-  const restore = (
+  const restoreInWallet = (
     <Button
       variant="ghost"
       nativeButton={false}
@@ -196,7 +214,7 @@ function Approval({
   if (state === "locked")
     return (
       <>
-        <UnlockScreen vault={driver.vault} alternative={restore} />
+        <UnlockScreen vault={driver.vault} alternative={restoreInWallet} />
         {decline}
       </>
     )
@@ -204,30 +222,72 @@ function Approval({
     return (
       <>
         <Alert variant="destructive">
-          <AlertTitle>This request can't be approved</AlertTitle>
+          <AlertTitle>
+            {error instanceof FeeChanged ? "The fee has changed" : "This request can't be approved"}
+          </AlertTitle>
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
-        {error instanceof AccountMoved && restore}
+        {error instanceof AccountMoved && restoreInWallet}
+        {error instanceof FeeChanged && (
+          <Button
+            onClick={() => {
+              error.accept()
+              setError(undefined)
+              setRound((n) => n + 1)
+            }}
+          >
+            Accept this fee
+          </Button>
+        )}
         {decline}
       </>
     )
-  const checking = (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Spinner />
-      {securing
-        ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
-        : "Checking account…"}
-    </div>
-  )
-  // Only a request to connect can be read before the account is checked. Its address still waits for the check.
-  const shown: Omit<Reviewed, "approve"> | undefined =
-    review ??
-    (address && request.method === "eth_requestAccounts" ? CONNECT : undefined)
-  if (state !== "unlocked" || !shown) return checking
+  if (restore)
+    return (
+      <>
+        <Alert>
+          <AlertTitle>Finish restoring this wallet</AlertTitle>
+          <AlertDescription>
+            Another device may still have this account's key, so it moves to a
+            fresh one before it signs for an app. Qrypt creates the account on
+            the network first.
+            {" " + (restore.problem ?? "The move costs this. " + restore.fee)}
+          </AlertDescription>
+        </Alert>
+        <div className="grid grid-cols-2 gap-2">
+          {decline}
+          <Button
+            disabled={restore.problem !== undefined}
+            onClick={() => {
+              if (restore.problem !== undefined) return
+              setRestore(null)
+              setSecuring(true)
+              restore.finish().then(
+                () => setRound((n) => n + 1),
+                (e) => setError(e as Error)
+              )
+            }}
+          >
+            Finish restoring
+          </Button>
+        </div>
+      </>
+    )
+  const shown: Omit<Reviewed & { address: string }, "approve"> | undefined =
+    review ?? (early && !securing ? { ...CONNECT, address: early } : undefined)
+  if (state !== "unlocked" || !shown)
+    return (
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Spinner />
+        {securing
+          ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
+          : "Checking account…"}
+      </div>
+    )
   return (
     <>
       <p className="font-mono text-xs break-all text-muted-foreground">
-        {address}
+        {shown.address}
       </p>
       <pre className="max-h-72 overflow-auto font-sans text-sm wrap-break-word whitespace-pre-wrap">
         {shown.text}
@@ -241,7 +301,6 @@ function Approval({
           </AlertDescription>
         </Alert>
       )}
-      {!review && securing && checking}
       <div className="grid grid-cols-2 gap-2">
         {decline}
         <Button

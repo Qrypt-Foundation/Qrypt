@@ -35,6 +35,8 @@ export const client = createPublicClient({
 
 /** Whether `account` has code yet. */
 export const hasCode = async (account: Address) => ((await client.getCode({ address: account })) ?? "0x") !== "0x"
+/** Costs a transaction to bring about, unlike a key: the account exists, or holds test USDC before its first payment. */
+export const stands = async (account: Address, deployed: boolean) => deployed || (await usdcOf(account)) > 0n
 export const usdcOf = (account: Address) => client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] })
 
 export interface Call {

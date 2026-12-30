@@ -144,7 +144,7 @@ export class Chain {
       if (f.data === "0x") continue;
       if (to === sender) {
         const { functionName, args } = decodeFunctionData({ abi: ACCOUNT_V3_ABI, data: f.data });
-        if (functionName === "rotate") this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
+        if (functionName === "rotate" && !this.failing) this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
         calls.push(functionName);
         continue;
       }
@@ -284,12 +284,14 @@ export class Services {
       const pk = lower(body!.pk as string) as Hex;
       const account = lower(identityV3(pk).address);
       const deployed = this.chain.code.has(account);
-      if (deployed && this.chain.held(USDC, account) >= 1_000_000n) return { status: 200, body: { account, created: false } };
+      const missing = body!.deploy !== false && !deployed;
+      const poor = this.chain.held(USDC, account) < 1_000_000n;
+      if (!missing && !poor) return { status: 200, body: { account, created: false } };
       if (this.onboardRefuses?.(account)) return refuse({ error: "Too many new wallets from this network today.", code: "onboard-limit", status: 429 });
-      if (deployed) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
-      else this.chain.deploy(pk);
+      if (missing) this.chain.deploy(pk, 0n);
+      if (poor) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
       this.chain.head++;
-      return { status: 200, body: { account, created: !deployed } };
+      return { status: 200, body: { account, created: missing } };
     }
     if (path === "/api/sponsor" && method === "GET") {
       const t = terms();
@@ -473,10 +475,16 @@ export class Device {
   }
 }
 /** A public key of a phrase, derived here the way the wallet does. */
+const pks = new Map<string, Hex>();
+/** Takes seconds, and this process also answers the wallet's requests: ask for a key before the wallet is waiting. */
 export async function pkOf(phrase: string, path: number, index: number) {
+  const name = [phrase, path, index].join();
+  const known = pks.get(name);
+  if (known) return known;
   const d = await phraseDeriver(phraseToEntropy(phrase));
   const pk = toHex(new LeanSphincs(Uint8Array.from(Buffer.from(d.at(path, index).slice(2), "hex"))).publicKey);
   d.wipe();
+  pks.set(name, lower(pk) as Hex);
   return lower(pk) as Hex;
 }
 export const launch = () => chromium.launch({ channel: "chromium", headless: true });

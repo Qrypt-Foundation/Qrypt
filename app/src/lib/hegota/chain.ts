@@ -106,7 +106,7 @@ export async function isApproved(
   return out.slice(0, 10) === ERC1271_MAGIC
 }
 
-/** One v3 account at one block. Onboarding deploys it; a deployed account must run exactly the v3 runtime. */
+/** One v3 account at one block. It has no code until its first payment; a deployed account must run exactly the v3 runtime. */
 export async function accountState(address: Address, tip: Block) {
   const tag = tip.number
   // Asked for before it is known to have a key, so that everything travels in one request.
@@ -123,7 +123,8 @@ export async function accountState(address: Address, tip: Block) {
     throw Error("Unexpected code at this account. Signing disabled.")
   return {
     active,
-    nonce: BigInt(nonce),
+    // Deployment leaves the nonce at 1, and the first transaction is built before it.
+    nonce: active ? BigInt(nonce) : 1n,
     funds: BigInt(funds),
     signer: active ? await signerOf(address, tag, signer) : null,
     holdings: assets,

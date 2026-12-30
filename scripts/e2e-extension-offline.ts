@@ -56,11 +56,16 @@ try {
   const dapp = await context.newPage();
   await dapp.goto(DAPP);
   assert.deepEqual(await ask(dapp, "eth_accounts"), []);
-  const approval = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
-  let release = () => {};
-  held = new Promise((resolve) => (release = resolve));
-  const connecting = ask(dapp, "eth_requestAccounts");
-  const connect = await approval;
+  /** The approval window for a request to connect. The chain does not answer it before `release`. */
+  const connectHeld = async () => {
+    let resolve = () => {};
+    held = new Promise((r) => (resolve = r));
+    const release = () => (resolve(), (held = undefined));
+    const approval = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
+    const answer = ask(dapp, "eth_requestAccounts").catch((e: Error) => e.message);
+    return { p: await approval, answer, release };
+  };
+  const { p: connect, answer: connecting, release } = await connectHeld();
   await button(connect, "Connect").click();
   await connect.getByText(DAPP).waitFor();
   await connect.getByText(new RegExp(address, "i")).waitFor();
@@ -68,7 +73,6 @@ try {
   await connect.waitForTimeout(500);
   assert.deepEqual(await ask(dapp, "eth_accounts"), [], "nothing leaves before the account is checked");
   release();
-  held = undefined;
   assert.equal(lower((await connecting)[0]), address);
   assert.equal(lower((await ask(dapp, "eth_accounts"))[0]), address);
   assert.deepEqual(Object.keys((await sites()) ?? {}), [DAPP]);
@@ -120,6 +124,45 @@ try {
   await restoreIn(page, phrase, "another-device-password");
   assert.equal(await opened(page), address);
   console.log("ok   restored from the popup's unlock screen, in a tab, into the same slot");
+
+  // The restore is not finished: another device may hold this key. Before the check nothing can be pressed, and connecting
+  // is no yes to the move or its fee.
+  const early = async () => {
+    const asked = await connectHeld();
+    await asked.p.getByText("Checking account").waitFor();
+    await asked.p.waitForTimeout(500);
+    assert.equal(await asked.p.getByRole("button").count(), 0);
+    asked.release();
+    return asked;
+  };
+  const agreed = () => page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.includes(".agreed.")));
+  const offered = chain.offered.length;
+  assert(!chain.code.has(address));
+  const unfinished = await early();
+  await button(unfinished.p, "Connect").click();
+  assert.equal(lower((await unfinished.answer)[0]), address);
+  assert.deepEqual([chain.code.has(address), chain.offered.length, await agreed()], [false, offered, []]);
+  await worker.evaluate((k) => chrome.storage.local.set({ [k]: {} }), CONNECTED);
+  await page.goto(extensionUrl(id, "wallet.html") + "?account=1#send");
+  await page.getByText(/Network fee 0\.\d+ test USDC/).waitFor();
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a) => (chain.fund(address, 10n ** 18n), deploy(...a));
+  await button(page, "Finish restoring").click();
+  await page.getByText("has changed, and nothing was charged").waitFor();
+  const [yes, key] = [await agreed(), chain.keys.get(address)];
+  const asking = await early();
+  await button(asking.p, "Accept this fee").waitFor();
+  await asking.p.waitForTimeout(500);
+  assert.equal(await button(asking.p, "Connect").count(), 0);
+  await button(asking.p, "Reject").click();
+  assert.match(String(await asking.answer), /User rejected the request\./);
+  assert.deepEqual([chain.offered.length, chain.keys.get(address), await agreed(), await sites()], [offered, key, yes, {}]);
+  console.log("ok   connecting never finishes a restore, and a changed fee keeps its own yes");
+  chain.deploy = deploy;
+  await button(page, "Accept this fee").click();
+  for (const end = Date.now() + 60_000; chain.keys.get(address) === key; await page.waitForTimeout(200)) assert(Date.now() < end, "the move to a fresh key");
+  await page.goto(extensionUrl(id, "wallet.html"));
+  assert.equal(await opened(page, 60_000), address);
 
   const again = await context.newPage();
   await again.setViewportSize({ width: 360, height: 600 });
