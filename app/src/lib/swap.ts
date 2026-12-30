@@ -78,14 +78,16 @@ export async function quote(client: PublicClient, u: UniswapDeployment, route: R
           functionName: "quoteExactInput",
           args: [{ exactCurrency: route.currencyIn, path: pathKeys(route.currencyIn, route.hops), exactAmount: amountIn }],
         })
+  // Asked for before the quote answers, so that everything travels together.
+  const mids = Promise.all(route.hops.map((h) => midPrice(client, u, h)))
+  mids.catch(() => undefined)
   let amountOut: bigint
   try {
     amountOut = (await simulate()).result[0]
   } catch {
     throw new Error("No quote: the pool doesn't have enough liquidity for this amount.")
   }
-  const mids = await Promise.all(route.hops.map((h) => midPrice(client, u, h)))
-  const mid = mids.reduce((a, b) => a * b, 1)
+  const mid = (await mids).reduce((a, b) => a * b, 1)
   const feeRate = 1 - route.hops.reduce((acc, h) => acc * (1 - h.key.fee / 1_000_000), 1)
   const amountAtMid = BigInt(Math.floor(Number(amountIn) * mid))
   const afterFees = Number(amountAtMid) * (1 - feeRate)
