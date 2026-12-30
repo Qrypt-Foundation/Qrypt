@@ -57,7 +57,7 @@ import { recoveryMessage, type RecoveryRecord } from "../recovery-format"
 import { API_BASE } from "../site"
 import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
-import { keys, exclusive, phraseId, profile, KEY_LIMIT, type Key, type Wallet } from "./keys"
+import { keys, exclusive, phraseId, pool, profile, KEY_LIMIT, type Key, type Wallet } from "./keys"
 import { phraseToEntropy } from "./phrase"
 import { readMeta, removeSlot, writeMeta } from "./slots"
 import { forgetSites } from "../connect/sites"
@@ -653,11 +653,11 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
   }
 
   /** `first`, an account at its first key, as the chain has it: on the key it holds now, due to move to a fresh one. */
-  async function follow(first: Wallet, code: Hex, tag: Hex): Promise<Wallet> {
+  async function follow(first: Wallet, code: Hex, tag: Hex, signer?: Promise<Hex>): Promise<Wallet> {
     if (code === "0x") return first
     if (!isAccountCode(code))
       throw Error("Unexpected code at an account of this phrase.")
-    const pk = await signerOf(first.address, tag)
+    const pk = await (signer ?? signerOf(first.address, tag))
     const index = await store.locate(first.entropy, first.path, pk)
     if (index === null)
       throw Error(
@@ -705,9 +705,22 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       codes.push(...(await Promise.all(more.map((w) => read<Hex>("eth_getCode", w.address, tip.number)))))
       last = Math.max(last, codes.findLastIndex((c) => c !== "0x"))
     }
+    const all = candidates.slice(0, last + 1)
+    // Asked for here, so that every account's key travels in one request.
+    const signers = all.map((w, path) => (isAccountCode(codes[path]) ? signerOf(w.address, tip.number) : undefined))
+    for (const s of signers) s?.catch(() => undefined)
     const found: Wallet[] = []
-    for (const [path, first] of candidates.slice(0, last + 1).entries())
-      found.push(await follow(first, codes[path], tip.number))
+    const failed: unknown[] = []
+    await pool([...all.entries()], async ([path, first]) => {
+      try {
+        found[path] = await follow(first, codes[path], tip.number, signers[path])
+      } catch (e) {
+        failed[path] = e
+        return true
+      }
+    })
+    // The accounts before a failed one were started earlier and have ended too, so the first problem is the one shown.
+    for (const e of failed) if (e) throw e
     return found
   }
 

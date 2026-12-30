@@ -3,10 +3,11 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
-import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
 import { decodeHegota, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
-import { LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
+import { LEANSPHINCS_VERIFIER, SIGNER_CALLDATA, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
+import { profile } from "../app/src/lib/hegota/profile.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
@@ -1022,6 +1023,29 @@ scenario("restore at key index 200 (W7)", async (w) => {
   await d.address();
   assert.equal(workers, 0);
   ok("and a page load derives nothing (R9)");
+});
+
+scenario("restore several accounts, some at keys no restore can reach", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const accounts: Address[] = [];
+  for (const path of [0, 1, 2]) accounts.push(chain.deploy(await pkOf(phrase, path, 0)));
+  const lost = pad("0x05", { size: 40 });
+  chain.keys.set(accounts[1], lost);
+  chain.keys.set(accounts[2], lost);
+  await d.restore(phrase);
+  await d.see("Account 2 of this phrase uses a key that is not among its first 256");
+  assert.equal(await d.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length), 0);
+  ok("the first account with a problem is the one named, and nothing is stored");
+  chain.keys.set(accounts[1], await pkOf(phrase, 1, 1));
+  chain.keys.set(accounts[2], await pkOf(phrase, 2, 0));
+  const read: number[] = [];
+  d.page.on("request", (r) => void read.push((r.postData() ?? "").split(SIGNER_CALLDATA).length - 1));
+  await d.restore(phrase);
+  await d.page.waitForFunction(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length === 3);
+  assert.equal(read.find(Boolean), 3, "every account's key is read in one request");
+  assert.deepEqual(await d.page.evaluate((prefix) => [1, 2, 3].map((n) => JSON.parse(localStorage.getItem(prefix + n + ".meta")!).address.toLowerCase()), `qrypt.wallet.${profile}.`), accounts);
+  ok("then each account has its own place, in order");
 });
 
 scenario("securing while the station is down (R10)", async (w) => {

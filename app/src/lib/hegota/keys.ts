@@ -53,7 +53,7 @@ const RESTORE_RESERVE = 32
 const PARALLEL = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
 
 /** Runs `fn` over `items` in order, `PARALLEL` at a time, until all are done or one returns true. */
-async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
+export async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
   let next = 0
   let stop = false
   await Promise.all(
