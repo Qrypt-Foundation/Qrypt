@@ -105,8 +105,9 @@ A key and a signature take about 714,000 Keccak-f permutations. viem's need 3.5 
 ## Constraints
 
 - The signer gives no constant-time guarantee and does not count signatures. The caller must count every signing request, including repeats and failures, and stay under the profile limit. Import the limit from `STANDARD_SIGNING_LIMIT` or `PROFILES` rather than repeating the number.
+- Measured in Chromium's Web Worker on a busy Apple M4 (31 December 2026, median of 7, alternating): a key, a signature and its checks take 289 ms, against 5,528 ms without WebAssembly. An idle M4 needs about 2.9 s without it.
 - The tests run the `automated` profile (b = 20) over a smaller tree only. Its key generation builds 2^20 top leaves, about 1,024 times the work of `standard`, so it is impractical in a browser.
-- `scheme.ts`, `signer.ts`, `wasm.ts`, `protocol.ts` and `shake.ts` use no Node built-ins, no `fetch` and no top-level `await`. Their import graph is `viem` plus relative files, and it contains no transaction code. A bundler can therefore load `protocol.ts` into a Web Worker. `fixture.ts`, `test.ts` and `browser-check.ts` are Node only.
+- `scheme.ts`, `signer.ts`, `wasm.ts`, `protocol.ts` and `shake.ts` use no Node built-ins, no `fetch` and no top-level `await`. Their import graph is `viem` plus relative files, and it contains no transaction code. A bundler can therefore load `protocol.ts` into a Web Worker. `keccak.gen.ts`, `fixture.ts`, `browser-check.ts` and the tests are Node only.
 - `shake.ts` is a one-shot sponge. It is not constant time, does not stream, and does not wipe its state.
 - `LeanSphincs` keeps two copies of the seed, and the secrets derived from it, in memory for the object's lifetime, with no way to wipe them. A worker that uses it should be short-lived. The one WebAssembly memory page is zeroed after every key generation and signature, also after an error. The hash outputs copied out of it, the engine's registers and stack, and everything `scheme.ts` allocates are not.
 - The signer is synchronous. In the fallback, key generation blocks its thread for about 2.4 s, so run it off the main thread.
