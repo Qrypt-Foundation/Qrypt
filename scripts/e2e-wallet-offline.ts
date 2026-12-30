@@ -18,10 +18,15 @@ type World = { chain: Chain; services: Services; d: Device };
 const scenarios: [string, (w: World) => Promise<void>][] = [];
 const scenario = (name: string, run: (w: World) => Promise<void>) => void scenarios.push([name, run]);
 const ok = (text: string) => console.log("  ok  " + text);
-const wait = async (what: string, done: () => boolean, ms = 60_000) => {
-  for (const end = Date.now() + ms; !done(); await new Promise((r) => setTimeout(r, 200))) if (Date.now() > end) assert.fail("timed out waiting for " + what);
+const wait = async (what: string, done: () => boolean | Promise<boolean>, ms = 60_000) => {
+  for (const end = Date.now() + ms; !(await done()); await new Promise((r) => setTimeout(r, 200))) if (Date.now() > end) assert.fail("timed out waiting for " + what);
 };
 const UNIT = 1_000_000n;
+/** Waits until the account runs on the second key of its phrase. Derive it before the wallet starts. */
+async function freshKey(chain: Chain, address: Address, phrase: string) {
+  const key = await pkOf(phrase, 0, 1);
+  await wait("the fresh key", () => chain.keys.get(address) === key);
+}
 const spent = (w: World, account: Address, nonce: bigint) => w.chain.mined.filter((m) => lower(m.tx.sender) === account && m.tx.nonce === nonce);
 /** What a frame transaction looks like, frame by frame. */
 const layout = (tx: HegotaTx) =>
@@ -52,7 +57,8 @@ scenario("create and pay through the station", async (w) => {
   services.onboardRefuses = null;
   await d.click("Try again");
   await d.see("100.00");
-  ok("onboarding's limit is shown as the service wrote it, and the retry deployed");
+  ok("onboarding's limit is shown as the service wrote it, and the retry brought the test USDC");
+  assert(!chain.code.has(address), "the account waits for its first payment");
 
   // The first payment holds no ETH: one signature, one top-up of exactly the fee, the same bytes submitted.
   await d.review("1");
@@ -164,23 +170,36 @@ scenario("the sponsor's pay frame, where the server runs it", async (w) => {
 scenario("a stale answer rebuilds once", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);
+  services.refusal = { error: "a node was behind", code: "stale", status: 409, times: 1 };
+  await d.review("1");
+  await d.sign();
+  assert.equal((await d.settled(address)).status, "included");
+  assert.equal(services.stationTxs.length, 2, "asked again, once");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("asked again on its own, and paid once");
+
+  // Test ETH that has come in changes who pays what, and that is for the user to see.
+  chain.eth.set(address, 0n);
+  chain.head++;
   services.refusal = { error: "the balance moved", code: "stale", status: 409, times: 1 };
   services.before = () => chain.fund(address, 10_000_000_000_000n);
   await d.review("1");
   const reviewed = (await d.feeLine()).match(/fee ([0-9.]+) test/)![1];
   await d.sign();
-  const entry = await d.settled(address);
-  assert.equal(entry.status, "included");
-  assert.equal(services.stationTxs.length, 2, "built and asked again, once");
-  assert.notEqual(services.stationTxs[0], services.stationTxs[1]);
-  assert(parseFloat(entry.fee!) < parseFloat(reviewed), "it never costs more test USDC than reviewed");
-  ok("rebuilt for the new balance: " + entry.fee + " against " + reviewed + " reviewed");
+  await d.alert("The network fee changed. Review again.");
+  services.before = undefined as never;
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  await d.review("1");
+  const now = (await d.feeLine()).match(/fee ([0-9.]+) test/)![1];
+  assert(parseFloat(now) < parseFloat(reviewed), "less test USDC, since the account pays a part");
+  ok("a changed balance asks for a new review: " + now + " against " + reviewed);
+  const asked = services.stationTxs.length;
 
   services.refusal = { error: "stale", code: "stale", status: 409, times: 2 };
   await d.review("1");
   await d.sign();
   await d.alert("Account or fees changed. Review again.");
-  assert.equal(services.stationTxs.length, 4);
+  assert.equal(services.stationTxs.length, asked + 2);
   assert.equal(chain.mined.length, 1);
   ok("a second stale answer stops and asks for a new review");
 });
@@ -856,11 +875,276 @@ scenario("what an open wallet asks of the site", async (w) => {
   assert(services);
 });
 
+scenario("an account that begins with its first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const link = d.page.locator('a[href*="faucet"]');
+  assert(!chain.code.has(address) && (await link.count()) === 1);
+  ok("a new wallet has test USDC, no code, and the way to the public faucet");
+  chain.fund(address, 7n * 10n ** 18n);
+  chain.head++;
+  await d.visit();
+  await d.see(/7\.0+/);
+  ok("what the faucet sends there shows before the account exists");
+
+  // Restored elsewhere before it ever paid, with a second account that never did either.
+  await d.click(/Account 1/);
+  await d.page.getByRole("menuitem", { name: /Add account/ }).click();
+  await wait("Account 2's test USDC", () => services.asked.filter((a) => a === "POST /api/onboard").length === 2);
+  const second = lower(identityV3(await pkOf(phrase, 0 + 1, 0)).address);
+  await wait("its balance", () => chain.held(USDC, second) === 100n * UNIT);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  assert.equal(await other.address(), address);
+  const slots = await other.page.evaluate(() => Object.keys(localStorage).filter((k) => /\.vault$/.test(k)).length);
+  assert.equal(slots, 2);
+  assert(!chain.code.has(address) && !chain.code.has(second));
+  ok("a restore finds both accounts by what they hold, and still creates neither");
+
+  services.onboardRefuses = () => true;
+  await d.visit("", 1);
+  await d.page.locator("#unlock-password").fill(PASSWORD);
+  await d.click("Unlock with password");
+  await d.address();
+  await d.review("1");
+  await d.see("Qrypt creates the account on the network first");
+  await d.sign();
+  await d.alert(/Too many new wallets from this network today\. Nothing was sent\./);
+  assert.equal(chain.offered.length, 0);
+  services.onboardRefuses = null;
+  await d.review("1");
+  await d.sign();
+  const paid = await d.settled(address, (e) => e.status === "included");
+  assert.equal(paid.nonce, "1");
+  assert(chain.code.has(address));
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("the first payment creates the account and pays, and a refusal before that sends nothing");
+  await d.visit("", 1);
+  await d.see("99.00");
+  assert.equal(await d.page.locator('a[href*="faucet"]').count(), 0);
+  ok("from then on nothing points to the faucet, which would refuse the address");
+  await other.context.close();
+});
+
+scenario("two devices before the first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  // A token that cannot be read says nothing about an account, and must not stop the restore.
+  chain.unreadable.add(TEUR);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  assert.equal(await other.address(), address);
+  assert(!chain.code.has(address), "a restore alone creates nothing, so the faucet still works");
+  chain.unreadable.clear();
+  ok("restored although a token could not be read");
+  await other.visit("#send");
+  await other.see(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
+  assert.equal(await other.page.locator("#asset").count(), 0, "no payment before that");
+  await pkOf(phrase, 0, 1);
+  await other.click("Finish restoring");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, RECIPIENT), 0n, "nothing is paid with a key another device may hold");
+  await other.visit();
+  await other.address();
+  const [move] = await other.journal(address);
+  assert(Math.abs(parseFloat(move.fee!) - 0.12) < 0.02, "the fee it named: " + move.fee);
+  await other.review("1");
+  await other.sign();
+  await wait("the payment", () => chain.held(USDC, RECIPIENT) === UNIT);
+  ok("the restored device moves the account to a fresh key, then pays");
+  await d.page.reload();
+  await d.see("This account moved to another device");
+  ok("and the first device is told");
+  await other.context.close();
+});
+
+scenario("the fee of a restore changes while it is finished", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a: Parameters<typeof deploy>) => {
+    chain.fund(address, 10n ** 18n);
+    return deploy(...a);
+  };
+  await pkOf(phrase, 0, 1);
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.equal(chain.offered.length, 0);
+  // Opening the wallet again is no yes either.
+  await other.page.reload();
+  await other.see("has changed, and nothing was charged");
+  assert.equal(chain.offered.length, 0);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT);
+  ok("a fee agreed in test USDC is not taken in test ETH without another yes");
+  await other.context.close();
+});
+
+scenario("a restore whose late move fails and has no receipt", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  await pkOf(phrase, 0, 1);
+  chain.holding = true;
+  await other.click("Finish restoring");
+  await wait("the move", () => chain.pool.length === 1);
+  await other.page.goto("about:blank");
+  chain.head += LATE_BLOCKS + 1;
+  await other.visit();
+  await other.settled(address, (e) => e.status === "delayed");
+  await other.page.goto("about:blank");
+  // It lands and fails, and no node has its receipt. The wallet calls it delayed for some blocks more.
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => (method === "eth_getTransactionReceipt" ? null : rpc(method, params));
+  chain.failing = true;
+  chain.include(chain.pool[0]);
+  chain.holding = false;
+  const sent = chain.offered.length;
+  await other.visit();
+  await other.see(/the network has not confirmed it, and its fee may have been charged/, 240_000);
+  assert.equal((await other.journal(address))[0].status, "delayed");
+  assert.equal(chain.offered.length, sent, "nothing goes out at the next nonce without another yes");
+  chain.rpc = rpc;
+  chain.failing = false;
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("one yes pays for one nonce, even while the wallet does not know how it ended");
+  await other.context.close();
+});
+
+scenario("a station that cannot tell whether it paid", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { error: "The gas station could not tell whether its test ETH went out.", code: "unsure", status: 502, times: 3 };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/Your transaction may still arrive\. Check Activity before you send it again\./);
+  assert.equal((await d.journal(address))[0].status, "delayed");
+  // Its test ETH does arrive: these bytes are the ones it paid for.
+  chain.fund(address, 10n ** 14n);
+  chain.head++;
+  await d.visit();
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  assert.equal(new Set(chain.offered).size, 1);
+  ok("the signed payment is kept, and goes out once the test ETH is there");
+});
+
+scenario("a restore whose move fails on chain", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  chain.failing = true;
+  await pkOf(phrase, 0, 1);
+  // The tab closes before the receipt is seen, so another view is the first to learn that it failed.
+  const rpc = chain.rpc.bind(chain);
+  let hidden = true;
+  chain.rpc = (method, params) => (hidden && method === "eth_getTransactionReceipt" ? null : rpc(method, params));
+  await other.click("Finish restoring");
+  await wait("the move", () => chain.mined.length === 1);
+  await other.page.goto("about:blank");
+  hidden = chain.failing = false;
+  const sent = chain.offered.length;
+  await other.visit();
+  await other.see(/did not go through, or the network has not confirmed it, and its fee may have been charged\. To try again costs this\. /);
+  assert.equal(chain.offered.length, sent, "a reload charges nothing");
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("a failed move is tried again only after another yes");
+  await other.context.close();
+});
+
+scenario("own test ETH after a silent station", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { ...SILENT };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/so this has not gone out.*To send now, add test ETH/);
+  chain.fund(address, 10n ** 16n);
+  chain.head++;
+  await d.visit();
+  await d.see("The account has test ETH for the network fee now, so review it again to pay with that.");
+  assert.equal(chain.offered.length, 0, "its bytes also repay the sponsor, which has paid nothing");
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  assert.deepEqual([chain.held(USDC, RECIPIENT), chain.held(USDC, SPONSOR)], [UNIT, 0n]);
+  ok("the payment that repays the sponsor stays here, and the new one is paid in test ETH alone");
+});
+
+scenario("a dapp request to a wallet restored before its first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [RECIPIENT, UNIT] });
+  const popup = other.page.waitForEvent("popup");
+  const answer = other.page.evaluate(
+    ([from, to, data]) =>
+      new Promise<{ result?: string; error?: { message: string } }>((resolve) => {
+        const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
+        window.addEventListener("message", (e) => {
+          if (e.source !== w) return;
+          if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method: "eth_sendTransaction", params: [{ from, to, data }] } }, location.origin);
+          if (e.data.type === "qrypt:response") resolve(e.data.response);
+        });
+      }),
+    [address, USDC, data],
+  );
+  const p = await popup;
+  await p.getByText(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/).waitFor();
+  assert.equal(await p.getByRole("button", { name: "Sign and send" }).count(), 0);
+  await pkOf(phrase, 0, 1);
+  await p.getByRole("button", { name: "Finish restoring" }).click();
+  await p.getByRole("button", { name: "Sign and send" }).waitFor({ timeout: 120_000 });
+  assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 1));
+  assert.equal(chain.held(USDC, RECIPIENT), 0n);
+  await p.getByRole("button", { name: "Sign and send" }).click();
+  assert((await answer).result, "the dapp gets its answer from the same request");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("one popup: finish the restore, named with its fee, then the request itself");
+  await other.context.close();
+});
+
+scenario("test ETH that arrives while the account is created", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC/);
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a: Parameters<typeof deploy>) => {
+    chain.fund(address, 10n ** 18n);
+    return deploy(...a);
+  };
+  await d.sign();
+  await d.alert(/The network fee changed\. Review again\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  ok("a fee reviewed in test USDC is not taken in test ETH without asking");
+});
+
 scenario("test ETH from inside the wallet", async (w) => {
   const { chain, d } = w;
   const { address } = await funded(w);
   assert.equal(chain.ethOf(address), 0n);
-  assert.equal(await d.page.locator('a[href*="faucet"]').count(), 0, "no link to a faucet that refuses contract accounts");
   const button = d.page.getByRole("button", { name: "Get test ETH", exact: true }).first();
   await button.click();
   await d.see("Test ETH is on its way");
@@ -1029,22 +1313,36 @@ scenario("restore several accounts, some at keys no restore can reach", async (w
   const { chain, d } = w;
   const phrase = generatePhrase();
   const accounts: Address[] = [];
-  for (const path of [0, 1, 2]) accounts.push(chain.deploy(await pkOf(phrase, path, 0)));
+  for (const path of [0, 1, 2, 3]) {
+    const pk = await pkOf(phrase, path, 0);
+    // Account 2 has not paid yet, so it holds its test USDC at an address without code.
+    if (path === 1) chain.give(USDC, identityV3(pk).address, 100n * UNIT);
+    else chain.deploy(pk);
+    accounts.push(lower(identityV3(pk).address));
+  }
+  const vaults = () => d.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length);
   const lost = pad("0x05", { size: 40 });
-  chain.keys.set(accounts[1], lost);
   chain.keys.set(accounts[2], lost);
+  chain.keys.set(accounts[3], lost);
   await d.restore(phrase);
-  await d.see("Account 2 of this phrase uses a key that is not among its first 256");
-  assert.equal(await d.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length), 0);
+  await d.see("Account 3 of this phrase uses a key that is not among its first 256");
+  assert.equal(await vaults(), 0);
   ok("the first account with a problem is the one named, and nothing is stored");
-  chain.keys.set(accounts[1], await pkOf(phrase, 1, 1));
-  chain.keys.set(accounts[2], await pkOf(phrase, 2, 0));
+  chain.keys.set(accounts[2], await pkOf(phrase, 2, 1));
+  chain.keys.set(accounts[3], await pkOf(phrase, 3, 0));
+  const signerOf = chain.signerOf;
+  chain.signerOf = (account) => (lower(account) === accounts[3] ? "0x" : signerOf.call(chain, account));
+  await d.restore(phrase);
+  await d.see("Could not read the account's signing key.");
+  assert.equal(await vaults(), 0);
+  ok("one key that cannot be read stops the restore, and says so");
+  chain.signerOf = signerOf;
   const read: number[] = [];
   d.page.on("request", (r) => void read.push((r.postData() ?? "").split(SIGNER_CALLDATA).length - 1));
   await d.restore(phrase);
-  await d.page.waitForFunction(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length === 3);
-  assert.equal(read.find(Boolean), 3, "every account's key is read in one request");
-  assert.deepEqual(await d.page.evaluate((prefix) => [1, 2, 3].map((n) => JSON.parse(localStorage.getItem(prefix + n + ".meta")!).address.toLowerCase()), `qrypt.wallet.${profile}.`), accounts);
+  await d.page.waitForFunction(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length === 4);
+  assert.equal(read.find(Boolean), 3, "the keys of the accounts that exist are read in one request");
+  assert.deepEqual(await d.page.evaluate((prefix) => [1, 2, 3, 4].map((n) => JSON.parse(localStorage.getItem(prefix + n + ".meta")!).address.toLowerCase()), `qrypt.wallet.${profile}.`), accounts);
   ok("then each account has its own place, in order");
 });
 

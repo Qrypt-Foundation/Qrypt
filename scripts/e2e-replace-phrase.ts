@@ -22,7 +22,7 @@ import {
   click,
   confirmPhrase,
   create,
-  deployed,
+  faucetTakes,
   ethOf,
   evidence,
   fundEth,
@@ -48,7 +48,7 @@ try {
   page = await context.newPage();
   const p = page;
   const { address: old, phrase: oldPhrase } = await create(p);
-  await deployed(old);
+  assert(await faucetTakes(old), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, old)) === 100_000_000n);
 
   // A token Qrypt does not list, some tEUR and some test ETH, all held by the old account.

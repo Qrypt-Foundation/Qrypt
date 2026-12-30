@@ -5,7 +5,7 @@ import { checkStationV3 } from "../../packages/protocol/src/hegota-account/spons
 import { bookTopUp, lacks, lookAgain, overLimit, refusedBefore, rememberRefusal, sponsorNow, unbook, waitingFor, type Ask, type TopUp } from "./_budget.js"
 import { broadcast, client, eoaPrice, hasReceipt, nonceTaken, refused, signNext, spendNonce } from "./_chain.js"
 import { clientIp } from "./_limits.js"
-import { answer, chainState, checkPrice, checked, limitRefusal, outOfEth, policyOf, sponsorKey, TOP_UP_GAS, transactionIn } from "./_sponsor.js"
+import { answer, chainState, checkPrice, checked, limitRefusal, outOfEth, policyOf, Refusal, sponsorKey, TOP_UP_GAS, transactionIn } from "./_sponsor.js"
 import { serially } from "./_store.js"
 
 export const config = { maxDuration: 60 }
@@ -33,6 +33,8 @@ const send = (key: Hex, ask: Ask): Promise<TopUp | null> =>
         return booked.topUp
       } catch (err) {
         if (refused(err)) unbook(ask.account, booked.topUp)
+        // The transfer may be out and stays booked. The wallet has to know that its transaction may be funded.
+        if (!refused(err)) throw new Refusal("The gas station could not tell whether its test ETH went out.", 502, "unsure")
         if (attempt >= SEND_ATTEMPTS || !nonceTaken(err)) throw err
         spendNonce(key, booked.topUp.nonce)
         lookAgain()

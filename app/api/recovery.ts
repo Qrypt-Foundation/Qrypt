@@ -1,6 +1,7 @@
 import { isAddress, isHex, keccak256, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
+import { stands } from "./_chain.js"
 import { bursting, BURST_MESSAGE, clientIp, grantOf, listedPerAccount, LOOKUPS_MESSAGE, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
 import { keepsRecords, peek, update } from "./_store.js"
 
@@ -155,16 +156,19 @@ export async function PUT(request: Request): Promise<Response> {
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
 
   const save = async (): Promise<Response> => {
+    if (recordsPerIp.full(clientIp(request)) || recordsPerAccount.full(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
     // A key without an account costs nothing, so its reads have a budget.
-    if (!authorized.deployed && !takeLookup("setup", clientIp(request), id)) return json({ error: LOOKUPS_MESSAGE }, 429)
+    // An account that holds test USDC cost a transaction, even before its first payment creates it.
+    const standing = await stands(record.account, authorized.deployed)
+    if (!standing && !takeLookup("setup", clientIp(request), id)) return json({ error: LOOKUPS_MESSAGE }, 429)
     const recorded = ((await peek<Records>(path(id)))?.records ?? []).map((r) => r.account)
     let cosigner: Address | null = null
-    let established = authorized.deployed
+    let established = standing
     if (member && recorded.some((r) => r.toLowerCase() === (member.account as string).toLowerCase())) {
       const signed = await accountSigned(member.account as Address, message, member.auth)
       if (!signed.ok) return json({ error: `member: ${signed.error}` }, signed.status)
       cosigner = member.account as Address
-      established ||= signed.deployed
+      established ||= await stands(cosigner, signed.deployed)
     }
     const admission = admit(recorded, record.account, cosigner)
     if (!admission.ok) return json({ error: admission.error }, admission.status)

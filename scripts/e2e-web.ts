@@ -16,7 +16,7 @@ import {
   balanceOf,
   click,
   create,
-  deployed,
+  faucetTakes,
   evidence,
   fundEth,
   go,
@@ -41,7 +41,7 @@ try {
   page = await context.newPage();
   const p = page;
   const { address, phrase } = await create(p);
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   const funded = await fundEth(address, parseEther("0.002"));
   step("onboarded and funded 0.002 test ETH", { address, funding: funded.transactionHash });
@@ -96,10 +96,10 @@ try {
   await q.getByRole("menuitem", { name: /Add account/ }).click();
   const second = await addressOfPhrase(phrase, 1);
   assert.equal(await openedWallet(q), second);
-  await deployed(second);
+  assert(await faucetTakes(second), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC on Account 2", async () => (await balanceOf(USDC, second)) === 100_000_000n);
   assert.equal(new URL(q.url()).searchParams.get("account"), "2");
-  step("Add account made Account 2 from the same phrase, deployed and funded with test USDC", { second, shot: await shot(q, "w4-account-2") });
+  step("Add account made Account 2 from the same phrase, funded with test USDC", { second, shot: await shot(q, "w4-account-2") });
   await fresh.close();
 
   const again = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -111,8 +111,8 @@ try {
   await click(rp, /switch account/);
   await rp.getByRole("menuitem", { name: /Account 2/ }).click();
   await unlock(rp);
-  await rp.getByText("Securing your wallet").waitFor({ timeout: 300_000 });
   assert.equal(await openedWallet(rp), second);
+  assert(await faucetTakes(second), "Account 2 has never paid, so restoring it creates nothing");
   step("restoring the phrase again found both accounts", { shot: await shot(rp, "w5-both-accounts") });
   await again.close();
 
