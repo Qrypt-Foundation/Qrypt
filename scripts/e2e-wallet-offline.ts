@@ -51,7 +51,8 @@ scenario("create and pay through the station", async (w) => {
   services.onboardRefuses = null;
   await d.click("Try again");
   await d.see("100.00");
-  ok("onboarding's limit is shown as the service wrote it, and the retry deployed");
+  ok("onboarding's limit is shown as the service wrote it, and the retry brought the test USDC");
+  assert(!chain.code.has(address), "the account waits for its first payment");
 
   // The first payment holds no ETH: one signature, one top-up of exactly the fee, the same bytes submitted.
   await d.review("1");
@@ -855,11 +856,56 @@ scenario("what an open wallet asks of the site", async (w) => {
   assert(services);
 });
 
+scenario("an account that begins with its first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const link = d.page.locator('a[href*="faucet"]');
+  assert(!chain.code.has(address) && (await link.count()) === 1);
+  ok("a new wallet has test USDC, no code, and the way to the public faucet");
+  chain.fund(address, 7n * 10n ** 18n);
+  chain.head++;
+  await d.visit();
+  await d.see(/7\.0+/);
+  ok("what the faucet sends there shows before the account exists");
+
+  // Restored elsewhere before it ever paid, with a second account that never did either.
+  await d.click(/Account 1/);
+  await d.page.getByRole("menuitem", { name: /Add account/ }).click();
+  await wait("Account 2's test USDC", () => services.asked.filter((a) => a === "POST /api/onboard").length === 2);
+  const second = lower(identityV3(await pkOf(phrase, 0 + 1, 0)).address);
+  await wait("its balance", () => chain.held(USDC, second) === 100n * UNIT);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  assert.equal(await other.address(), address);
+  const slots = await other.page.evaluate(() => Object.keys(localStorage).filter((k) => /\.vault$/.test(k)).length);
+  assert.equal(slots, 2);
+  assert(!chain.code.has(address) && !chain.code.has(second));
+  ok("a restore finds both accounts by what they hold, and still creates neither");
+
+  services.onboardRefuses = () => true;
+  await other.review("1");
+  await other.see("Qrypt creates the account on the network first");
+  await other.sign();
+  await other.alert(/Too many new wallets from this network today\. Nothing was sent\./);
+  assert.equal(chain.offered.length, 0);
+  services.onboardRefuses = null;
+  await other.review("1");
+  await other.sign();
+  const paid = await other.settled(address, (e) => e.status === "included");
+  assert.equal(paid.nonce, "1");
+  assert(chain.code.has(address));
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("the first payment creates the account and pays, and a refusal before that sends nothing");
+  await other.visit();
+  await other.see("99.00");
+  assert.equal(await other.page.locator('a[href*="faucet"]').count(), 0);
+  ok("from then on nothing points to the faucet, which would refuse the address");
+});
+
 scenario("test ETH from inside the wallet", async (w) => {
   const { chain, d } = w;
   const { address } = await funded(w);
   assert.equal(chain.ethOf(address), 0n);
-  assert.equal(await d.page.locator('a[href*="faucet"]').count(), 0, "no link to a faucet that refuses contract accounts");
   const button = d.page.getByRole("button", { name: "Get test ETH", exact: true }).first();
   await button.click();
   await d.see("Test ETH is on its way");

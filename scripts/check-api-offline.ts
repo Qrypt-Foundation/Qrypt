@@ -786,6 +786,27 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   return call(push.POST, "POST", { record, ts, auth: authFor(who, pushMessage(record, ts)) }, { ip });
 };
 {
+  // Funded at sign-up, created at the first payment.
+  reset();
+  const dave = key();
+  const step = (deploy: boolean, ip = "198.18.0.30") => call(onboard.POST, "POST", { pk: dave.pk, deploy }, { ip });
+  const signup = await step(false);
+  check(signup.status === 200 && signup.body.created === false && node.usdc.get(dave.address) === 100_000_000n && !node.code.has(dave.address) && count() === 1, "a new wallet gets its test USDC and no code, so the public faucet still takes its address");
+  check((await step(false)).status === 200 && count() === 1, "asking again changes nothing");
+  check((await save(toHex(randomBytes(32)), dave)).status === 200 && (await subscribe(dave, "early")).status === 200, "it can save its recovery and its notifications before the account exists");
+  const drip = (body: object) => call(faucet.POST, "POST", body, { ip: "198.18.0.31" });
+  check((await drip({ account: dave.address })).status === 400 && (await drip({ account: dave.address, pk: alice.pk })).status === 400 && (await drip({ account: dave.address, pk: dave.pk })).status === 200, "and gets test ETH with its first key as proof");
+  const first = await step(true);
+  check(first.status === 200 && first.body.created === true && node.code.has(dave.address) && node.usdc.get(dave.address) === 100_000_000n && count() === 1, "the first payment creates it, without a second grant and without using up one of the network's new wallets");
+  let more = 0;
+  for (let i = 0; i < 16; i++) {
+    const pk = ("0x" + randomBytes(40).toString("hex")) as Hex;
+    node.usdc.set(identityV3(pk).address, 100_000_000n);
+    if ((await call(onboard.POST, "POST", { pk, deploy: true }, { ip: "198.18.0.30" })).status === 200) more++;
+  }
+  check(more === 14, `one network can create fifteen funded accounts a day (${more + 1})`);
+}
+{
   const { admit, cleanRecord, MAX_RECORDS } = recovery;
   const r = recordOf(alice.address);
   check(cleanRecord(r) !== null && cleanRecord({ ...r, ct: toHex(randomBytes(4096)) }) === null && cleanRecord({ ...r, iv: toHex(randomBytes(16)) }) === null && cleanRecord({ ...r, v: 1 }) === null, "recovery takes a record of the sealed entropy's sizes and no other");

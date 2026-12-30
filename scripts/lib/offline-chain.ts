@@ -284,12 +284,14 @@ export class Services {
       const pk = lower(body!.pk as string) as Hex;
       const account = lower(identityV3(pk).address);
       const deployed = this.chain.code.has(account);
-      if (deployed && this.chain.held(USDC, account) >= 1_000_000n) return { status: 200, body: { account, created: false } };
+      const missing = body!.deploy !== false && !deployed;
+      const poor = this.chain.held(USDC, account) < 1_000_000n;
+      if (!missing && !poor) return { status: 200, body: { account, created: false } };
       if (this.onboardRefuses?.(account)) return refuse({ error: "Too many new wallets from this network today.", code: "onboard-limit", status: 429 });
-      if (deployed) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
-      else this.chain.deploy(pk);
+      if (missing) this.chain.deploy(pk, 0n);
+      if (poor) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
       this.chain.head++;
-      return { status: 200, body: { account, created: !deployed } };
+      return { status: 200, body: { account, created: missing } };
     }
     if (path === "/api/sponsor" && method === "GET") {
       const t = terms();

@@ -4,7 +4,7 @@
 
 Your key signs every account transaction with leanSPHINCS, a hash-based signature that Hegotá checks with a native verifier. Accounts are EIP-8141 frame-transaction accounts. Everything runs on a test network with test ETH and test tokens. Nobody has reviewed the signer, the account or the sponsor.
 
-A new account needs no ETH. Onboarding deploys it and gives it 100 test USDC. When the account is short of test ETH for a fee, the gas station tops it up and the same transaction repays it in test USDC.
+A new account needs no ETH. Sign-up gives it 100 test USDC, and Qrypt creates the account on the network right before its first payment. Until then its address has no code, so you can also fund it from the network's public faucet, which refuses contracts. When the account is short of test ETH for a fee, the gas station tops it up and the same transaction repays it in test USDC.
 
 Qrypt runs on **Hegotá devnet-1** (chain 702633016). The active network is a record in [`networks.json`](packages/protocol/src/networks.json), and a production build is refused for a network that cannot run this account ([runbook](docs/runbook.md#switch-the-network)). The [architecture](docs/architecture.md) explains how it fits together, the [glossary](GLOSSARY.md) names the parts, and [docs/adr](docs/adr) records why.
 
@@ -17,7 +17,7 @@ Qrypt runs on **Hegotá devnet-1** (chain 702633016). The active network is a re
 | Fees in test USDC | The [gas station](#how-a-payment-works) sends the test ETH the account is short of, and the payment repays it. From an account with no ETH that is about 0.09 test USDC. |
 | Fees in test ETH | An account that can cover its own fee pays it and does not use the station. |
 | Swap | Uniswap v4, deployed by Qrypt. USDC, tEUR and ETH. Approvals and the swap run as one atomic batch, so a price move past your minimum undoes all of it. |
-| Test assets | One click gives an account 0.01 test ETH, test USDC or tEUR. The network's public faucet cannot fund Qrypt accounts, because it refuses contracts. |
+| Test assets | One click gives an account 0.01 test ETH, test USDC or tEUR. For more test ETH, paste the address into the network's public faucet before the first payment. After it the account is a contract, which that faucet refuses. |
 | Rotate key | Moves the account to the next key of the same phrase. The address stays the same, and the old key stops working. |
 | Replace recovery phrase | Creates a new phrase and a new account, and moves test ETH, test USDC and tEUR to it in one atomic transaction |
 | Restore | From the 24 words, or from a passkey that keeps an encrypted copy of the phrase on our server. The wallet then rotates to the next key before it pays. One device at a time can use an account: the other one says so and can take it back. |

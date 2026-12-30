@@ -122,6 +122,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
     intent.kind === "mint" ? "Mint test tokens to this account" : "Send to " + intent.to,
     formatUnits(intent.value, intent.token?.decimals ?? 18) + " " + (intent.token ? (intent.token.symbol === "USDC" ? "test USDC" : intent.token.symbol) : "test ETH"),
     feeLine(review),
+    !view.state.deployed && "Your account is created on the network first, which takes about 15 seconds more.",
   ]
     .filter(Boolean)
     .join("\n")

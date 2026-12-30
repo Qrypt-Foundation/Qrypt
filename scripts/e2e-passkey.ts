@@ -18,7 +18,7 @@ import {
   button,
   click,
   create,
-  deployed,
+  faucetTakes,
   evidence,
   faceId,
   go,
@@ -72,7 +72,7 @@ try {
   await p.goto(WALLET + "/app");
   await faceId(p);
   const { address } = await create(p, { passkey: true });
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   const vault = await p.evaluate(() => Object.entries(localStorage).find(([k]) => k.endsWith(".vault"))?.[1] ?? "");
   assert(vault.includes('"byTouchId"') && !vault.includes('"byPassword":{'), "the vault is passkey-only");

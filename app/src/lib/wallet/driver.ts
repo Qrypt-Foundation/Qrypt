@@ -53,9 +53,12 @@ export type Auth = { pk: Hex; signature: Hex }
 export type Replacement = { slot: number; account: Address; review: Review; left: Left[] }
 export type View = {
   account: Account
-  /** `active`: the account is deployed, which onboarding does. Nothing can be sent before. */
-  state: { active: boolean; funds: bigint; block: number }
-  /** Set until the account is deployed: whether onboarding is running, and why it last failed. */
+  /**
+   * `active`: it can pay, since it holds test assets or exists. `deployed`: it exists on the network, from its first payment
+   * on. Until then its address has no code, which the public faucet asks for.
+   */
+  state: { active: boolean; deployed: boolean; funds: bigint; block: number }
+  /** Set until the account can pay: whether onboarding is running, and why it last failed. */
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   attempt: Activity | null
   history: Activity[]

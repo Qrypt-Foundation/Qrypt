@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, devices, type Page } from "playwright";
 import type { Address } from "viem";
-import { RECIPIENT, SHOTS, USDC, balanceOf, click, create, deployed, evidence, faceId, go, shot, signAndSettle, step, summary, until, watch } from "./lib/hegota-wallet-e2e.ts";
+import { RECIPIENT, SHOTS, USDC, balanceOf, click, create, faucetTakes, evidence, faceId, go, shot, signAndSettle, step, summary, until, watch } from "./lib/hegota-wallet-e2e.ts";
 
 const { defaultBrowserType: _ignored, ...iphone } = devices["iPhone 15"];
 const browser = await chromium.launch({ channel: "chromium", headless: true });
@@ -43,7 +43,7 @@ async function withoutWorker(mode: "stall" | "refuse") {
 }
 
 async function pay(page: Page, address: Address) {
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   await page.getByText("100.00").first().waitFor({ timeout: 60_000 });
   await go(page, "Send");

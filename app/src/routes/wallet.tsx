@@ -994,7 +994,7 @@ function Balance({
       <CardHeader>
         <CardTitle>Setting up your account</CardTitle>
         <CardDescription>
-          Qrypt creates your account on {network.label} and adds 100 test USDC,
+          Qrypt gives your account 100 test USDC on {network.label},
           so the network fee can be paid in it and you need no ETH. It takes
           about a minute.
         </CardDescription>
@@ -1011,7 +1011,7 @@ function Balance({
         ) : (
           <p role="status" className="flex items-center gap-2 text-sm">
             <Spinner />
-            Creating your account…
+            Getting your test USDC…
           </p>
         )}
         <InputGroup>
@@ -1073,6 +1073,23 @@ function Balance({
           </Button>
         ))}
       </CardContent>
+      {!state.deployed && (
+        <CardFooter>
+          <p className="text-sm text-muted-foreground">
+            Need more test ETH? Paste your address into the{" "}
+            <a
+              className="font-medium text-foreground underline underline-offset-4"
+              href={network.faucet}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {network.label} faucet
+            </a>{" "}
+            before your first payment. After it, that faucet no longer accepts
+            the address.
+          </p>
+        </CardFooter>
+      )}
     </Card>
   )
 
@@ -1304,7 +1321,17 @@ function Balance({
       ))}
     </ToggleGroup>
   )
-  const reviewed = review && <ReviewCard review={review} />
+  const reviewed = review && (
+    <>
+      <ReviewCard review={review} />
+      {!state.deployed && (
+        <p className="text-sm text-muted-foreground">
+          This is the first transaction of your account, so Qrypt creates the
+          account on the network first. That takes about 15 seconds more.
+        </p>
+      )}
+    </>
+  )
   const actions = (
     <div className="mx-auto grid w-full max-w-xl gap-4">
       <Card>
@@ -1583,7 +1610,7 @@ function Balance({
         {account.address}
       </a>
       <p>
-        {active ? "Account deployed" : "Setting up"}{" "}
+        {state.deployed ? "Account on the network" : active ? "Goes on the network with your first payment" : "Setting up"}{" "}
         · {formatEther(state.funds)} test ETH
       </p>
       <a
