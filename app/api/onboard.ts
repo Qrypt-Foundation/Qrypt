@@ -95,13 +95,18 @@ interface Need {
 
 /** What `job`'s account still needs, the deployment and the starter mint or the mint alone, or why it gets nothing now. */
 async function look(from: Address, { account, pk, ip }: Job, stored: () => ReturnType<typeof recentGrants>): Promise<Omit<Need, "job"> | Sent> {
-  const deployed = await hasCode(account)
+  let deployed = await hasCode(account)
   if (await isReady(account, deployed)) return "ready"
   let last = granted.get(account)
   if (!last && knownFull(ip)) return "limit"
   if (!last && Date.now() < paused.until) return "paused"
   last ??= (await stored())[account.toLowerCase()]
-  if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
+  if (last && Date.now() - last.at < RESEND_MS) {
+    if (!(await hasReceipt(last.hash))) return "pending"
+    // It may have landed since the first look, and is then no reason for another.
+    deployed = await hasCode(account)
+    if (await isReady(account, deployed)) return "ready"
+  }
   const mint = { to: chain.usdc, data: encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] }) }
   const calls = await Promise.all([
     ...(deployed ? [] : [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)]),

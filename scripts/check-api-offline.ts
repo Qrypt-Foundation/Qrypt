@@ -815,6 +815,22 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   const pairs = await together([...twice, ...twice]);
   check(pairs.result.every((r) => r.status === 200) && pairs.result.filter((r) => r.body.created).length === 3 && funded(twice) && inOrder(from) && count() === 3, "the same wallets asking twice at once are granted once each");
 
+  // The first grant lands after the second request read the balance and before it asks for the receipt.
+  from = start();
+  node.auto = false;
+  const [quick] = wallets(1);
+  const before = join(quick, "198.18.24.1");
+  await until(() => node.pool.length === 2);
+  await new Promise((r) => setTimeout(r, 200));
+  const has = node.landed.has.bind(node.landed);
+  node.landed.has = (hash) => {
+    node.landed.has = has;
+    node.mine();
+    return has(hash);
+  };
+  const repeat = await join(quick, "198.18.24.2");
+  check((await before).body.created === true && repeat.status === 200 && repeat.body.created === false && !node.pool.length && funded([quick]) && count() === 1, "a grant that lands while the same wallet asks again is not followed by another");
+
   // One the node refuses, in the middle.
   const about = (pk: Hex) => pk.slice(2).toLowerCase();
   from = start();
