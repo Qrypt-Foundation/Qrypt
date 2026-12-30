@@ -1,6 +1,6 @@
 # Architecture
 
-**23 December 2026.** Qrypt runs on one Hegotá devnet at a time. This source is for devnet-1: account v3 needs its rules, and a production build for any other network is refused. Which network is active, with its chain ID and genesis, is in [`networks.json`](../packages/protocol/src/networks.json). Everything after [Daisugi Falcon archive](#daisugi-falcon-archive) describes the retired Daisugi build.
+**31 December 2026.** Qrypt runs on one Hegotá devnet at a time. This source is for devnet-1: account v3 needs its rules, and a production build for any other network is refused. Which network is active, with its chain ID and genesis, is in [`networks.json`](../packages/protocol/src/networks.json). Everything after [Daisugi Falcon archive](#daisugi-falcon-archive) describes the retired Daisugi build.
 
 Everything here uses test ETH and test tokens on a devnet. Nothing is audited.
 
@@ -120,11 +120,11 @@ The vault keeps the phrase's entropy, `account'`, the key index, a securing flag
 
 ## RPC relay
 
-The public RPC sends no CORS headers, so the website reaches it through [`/api/hegota`](../app/api/hegota.ts). The relay holds no key and has one fixed upstream. It forwards only allowlisted methods, checks every parameter's shape, caps `eth_getLogs` at 1,000 blocks, and forwards `eth_sendRawTransaction` only for a type-6 transaction on this chain of at most 32 kB. The extension calls the upstream directly with host permission.
+The public RPC sends no CORS headers, so the website reaches it through [`/api/hegota`](../app/api/hegota.ts). The relay holds no key and has one fixed upstream. The wallet sends the reads it makes at the same time as one request of up to 20 calls, because Vercel counts requests. A transaction goes alone. The relay forwards only allowlisted methods, checks every parameter's shape, caps `eth_getLogs` at 1,000 blocks, and forwards `eth_sendRawTransaction` only for a type-6 transaction on this chain of at most 32 kB. The extension calls the upstream directly with host permission.
 
 ## Swaps
 
-[`scripts/deploy-hegota.ts`](../scripts/deploy-hegota.ts) deployed test USDC, tEUR, canonical Permit2 and the Uniswap v4 stack on Hegotá. It seeded a USDC/tEUR pool at 0.05% and an ETH/USDC pool at 0.30%. The wallet builds the approve, Permit2 and Universal Router calls with `lib/swap.ts`, as on Daisugi, and sends them as one atomic batch after the USDC repay. If the price moves past the minimum, the batch rolls back and only the repay lands. Block 3343 of devnet-0 shows that case live.
+[`scripts/deploy-hegota.ts`](../scripts/deploy-hegota.ts) deployed test USDC, tEUR, canonical Permit2 and the Uniswap v4 stack on Hegotá. It seeded a USDC/tEUR pool at 0.05% and an ETH/USDC pool at 0.30%. The wallet builds the approve, Permit2 and Universal Router calls with `lib/swap.ts`, as on Daisugi, and sends them as one atomic batch after the USDC repay. If the price moves past the minimum, the batch rolls back and only the repay lands. [Block 8272](https://www.qrypt.money/inspect?tx=0xa6a9733dac77c1bdf89dbeb36759ed19e0382383a1701d03b715b871668bf178) of devnet-1 shows that case live.
 
 ## Dapp connection and message signing
 

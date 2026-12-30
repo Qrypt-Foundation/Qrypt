@@ -30,7 +30,7 @@ function networkTokens(): Plugin {
       out = resolve(config.root, config.build.outDir)
     },
     closeBundle() {
-      for (const name of ["manifest.json", "background.js", "inpage.js"]) {
+      for (const name of ["manifest.json", "background.js", "content.js", "inpage.js"]) {
         const file = resolve(out, name)
         let text = readFileSync(file, "utf8")
         for (const [token, value] of Object.entries(tokens)) text = text.replaceAll(token, value)

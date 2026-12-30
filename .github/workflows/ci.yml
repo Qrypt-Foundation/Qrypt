@@ -89,8 +89,9 @@ jobs:
   browser:
     name: Builds and browser suites
     needs: [build, suites]
-    # Always, because GitHub counts a skipped job as passed.
-    if: always()
+    # Also after a failure, because GitHub counts a skipped job as passed. Not after a cancellation: with `always()` the job of
+    # a replaced run waited for a runner and held up the run that replaced it.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

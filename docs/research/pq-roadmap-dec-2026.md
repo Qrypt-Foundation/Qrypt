@@ -4,6 +4,16 @@
 
 Hegotá devnet-1 will very likely break every Qrypt signing path. The 160-bit leanSPHINCS parameters are merged upstream. Open EIP-8141 pull requests would also change HASCLAIM, the account key, the signing hash and possibly the whole encoding. Devnet-1 starts from a new genesis, so this is a fresh deployment, not a user migration. Devnet-0 accounts and test assets stay behind. At the wallet call, Ethlabs and the EF said a canonical PQ account and an account interoperability standard are coming around January, and Ansgar Dietrichs asked wallets to wait for them before shipping. Our 280-byte account v2 is the kind of bespoke account he warned about, so it should stay a devnet research vehicle. The decision this week is whether to build the devnet-1 port now or only prepare it. We recommend preparing now and building only after ACDE #251 (17 December) and a devnet-1 test release pin the spec.
 
+## 31 December update
+
+The public devnet-1 has run since 29 December 2026 as chain 702633016, and Qrypt runs on it. It pins EIP-8141 at `19ca3abf` and `tests-hegota-devnet@v1.0.0`. Where the sections below differ from this, this holds.
+
+- **Devnet-1 as launched.** RLP and SHAKE256 hashes, base cost 12,000, 48 gas for a proof byte, and a public mempool for senders who pay for themselves. No end date is announced. An ACDT agenda calls it "likely short-lived".
+- **SSZ is decided.** ACDE accepted it for both hashes on 29 December, and it was merged into [EIP-8141 on 30 December](https://github.com/ethereum/EIPs/blob/b02c5f5f/EIPS/eip-8141.md). Every frame must then name its target. Devnet-2 is loosely aimed at 14 January, and Qrypt needs new transaction code for it. The [runbook](../runbook.md#1-compare-the-released-spec-the-clients-and-the-code) lists the changes.
+- **ERC-1271 in the default account** looks likely and is not merged. The next discussion is on 5 January. Until then account v3 stays ([ADR 0003](../adr/0003-custom-account-v3-until-default-account-has-erc-1271.md)).
+- **The spec freeze** moved to 16 to 18 January 2027.
+- **Besu** leaves the frame results out of receipts. Qrypt asks again when that happens ([draft report](outreach/besu-frame-receipts.md)).
+
 ## 19 December update
 
 Checked 19 December 2026, about 09:00 to 11:00 UTC. EIP-8141 master was at [`d2bd6d42`][eip8141m]. Call times are transcript times. For ACDE #251 the video is 3m24s behind the transcript, and each citation links the video at that second. The sections after this one keep their 16 December text. Where a table row no longer holds, its last cell says "Superseded 19 Dec".

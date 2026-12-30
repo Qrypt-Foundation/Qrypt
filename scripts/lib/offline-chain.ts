@@ -54,7 +54,7 @@ export class Chain {
   nonce = new Map<Address, bigint>();
   eth = new Map<Address, bigint>();
   private tokens = new Map<string, bigint>();
-  mined: { hash: Hex; tx: HegotaTx; block: number; calls: string[] }[] = [];
+  mined: { hash: Hex; tx: HegotaTx; block: number; calls: string[]; failed: boolean }[] = [];
   /** Accepted and waiting for a block, while `holding`. */
   pool: Hex[] = [];
   holding = false;
@@ -166,9 +166,14 @@ export class Chain {
     this.nonce.set(sender, tx.nonce + 1n);
     // Like today's devnet-1 nodes: a transaction is named by its signing hash, and by nothing else.
     const hash = sigHash(tx);
-    this.mined.push({ hash, tx, block: ++this.head, calls });
+    this.mined.push({ hash, tx, block: ++this.head, calls, failed: this.failing });
     return hash;
   }
+
+  /** Requests to the relay or the node, whatever number of calls each held. */
+  requests = 0;
+  /** Makes the last frame of what is mined from now on fail. */
+  failing = false;
 
   rpc(method: string, params: unknown[]): unknown {
     const [a] = params;
@@ -218,7 +223,7 @@ export class Chain {
               payer: m.tx.sender,
               gasUsed: quantity(450_000),
               effectiveGasPrice: quantity(50_000_007),
-              frameReceipts: m.tx.frames.map(() => ({ status: "0x1", gasUsed: "0x0", logs: [] })),
+              frameReceipts: m.tx.frames.map((_, i) => ({ status: m.failed && i === m.tx.frames.length - 1 ? "0x0" : "0x1", gasUsed: "0x0", logs: [] })),
               logs: [],
             }
           : null;
@@ -344,11 +349,17 @@ export async function answer(route: Route, chain: Chain, services: Services) {
   if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
   const body = request.method() === "GET" ? null : request.postDataJSON();
   if (url.pathname === "/api/hegota" || url.origin === new URL(network.rpc).origin) {
-    try {
-      return await json({ jsonrpc: "2.0", id: body.id, result: chain.rpc(body.method, body.params ?? []) });
-    } catch (e) {
-      return json({ jsonrpc: "2.0", id: body.id, error: { code: (e as { code?: number }).code ?? -32000, message: (e as Error).message } });
-    }
+    chain.requests++;
+    const one = ({ id, method, params }: { id: number; method: string; params?: unknown[] }) => {
+      try {
+        return { jsonrpc: "2.0", id, result: chain.rpc(method, params ?? []) };
+      } catch (e) {
+        return { jsonrpc: "2.0", id, error: { code: (e as { code?: number }).code ?? -32000, message: (e as Error).message } };
+      }
+    };
+    // The relay's own rule: nothing is sent, and at most 20 calls go, in one request.
+    if (Array.isArray(body) && (body.length > 20 || body.some((c) => c.method === "eth_sendRawTransaction"))) return json({ error: { code: -32600, message: "Unsupported Hegotá request" } }, 400);
+    return json(Array.isArray(body) ? body.map(one) : one(body));
   }
   const r = services.answer(request.method(), url, body);
   return json(r.body, r.status);
@@ -364,7 +375,7 @@ export async function serve(context: BrowserContext, chain: Chain, services: Ser
       return route.abort();
     }
     if (url.pathname.startsWith("/api/")) return answer(route, chain, services);
-    const path = DIST + (["/app", "/", "/connect"].includes(url.pathname) ? "/app.html" : url.pathname);
+    const path = DIST + (["/app", "/", "/connect", "/pay"].includes(url.pathname) ? "/app.html" : url.pathname);
     if (rewrite && path.endsWith(".js")) return route.fulfill({ contentType: "text/javascript", body: rewrite(await readFile(path, "utf8")) });
     return route.fulfill({ path });
   });

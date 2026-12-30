@@ -80,11 +80,15 @@ try {
   // Inflate the quote tenfold, so the swap's minimum output cannot be met onchain.
   await p.route("**/api/hegota", async (route) => {
     const body = route.request().postDataJSON();
-    if (body?.method !== "eth_call" || body.params?.[0]?.to?.toLowerCase() !== quoter) return route.continue();
+    const quotes = [body].flat().filter((c) => c.method === "eth_call" && c.params?.[0]?.to?.toLowerCase() === quoter);
+    if (!quotes.length) return route.continue();
     const res = await route.fetch();
     const json = await res.json();
-    const out = BigInt("0x" + json.result.slice(2, 66)) * 10n;
-    json.result = toHex(out, { size: 32 }) + json.result.slice(66);
+    for (const answer of [json].flat())
+      if (answer.result && quotes.some((c) => c.id === answer.id)) {
+        const out = BigInt("0x" + answer.result.slice(2, 66)) * 10n;
+        answer.result = toHex(out, { size: 32 }) + answer.result.slice(66);
+      }
     return route.fulfill({ json });
   });
   const usdc1 = await balanceOf(USDC, address);

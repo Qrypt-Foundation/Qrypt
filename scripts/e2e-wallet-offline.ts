@@ -10,6 +10,7 @@ import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
+import { chainIdHex } from "../packages/protocol/src/networks.ts";
 import { Chain, Device, PASSWORD, RECIPIENT, SPONSOR, Services, TEUR, USDC, launch, lower, origin, pkOf, valueOf } from "./lib/offline-chain.ts";
 
 type World = { chain: Chain; services: Services; d: Device };
@@ -816,6 +817,75 @@ scenario("a receipt without its frames", async (w) => {
   await d.settled(address, (e) => e.status === "included");
   assert.equal(chain.held(USDC, RECIPIENT), 25n * UNIT);
   ok("after 25 blocks it says so, and still corrects itself once a node has the whole receipt");
+});
+
+scenario("what an open wallet asks of the site", async (w) => {
+  const { chain, services, d } = w;
+  await funded(w);
+  const during = async (ms: number) => {
+    const before = chain.requests;
+    await new Promise((r) => setTimeout(r, ms));
+    return chain.requests - before;
+  };
+  const used = await during(36_000);
+  assert(used >= 4 && used <= 8, used + " requests in three blocks");
+  ok(used + " requests in 36 seconds of use, where it was 30");
+  const hide = (hidden: boolean) =>
+    d.page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await hide(true);
+  await during(1_000);
+  assert.equal(await during(26_000), 0);
+  ok("none in a hidden tab");
+  const before = chain.requests;
+  await hide(false);
+  await wait("a refresh on coming back", () => chain.requests > before, 5_000);
+  ok("and at once when the user comes back");
+  // Two minutes without a touch, by the page's clock.
+  await d.page.evaluate(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 130_000;
+  });
+  await during(13_000);
+  const idle = await during(30_000);
+  assert(idle <= 2, idle + " requests while nobody uses it");
+  ok("once a minute while it only lies open");
+  assert(services);
+});
+
+scenario("a payment that fails on chain", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  chain.failing = true;
+  await d.review("25");
+  await d.sign();
+  await d.settled(address, (e) => e.status === "failed");
+  await d.see("It did not go through. The network fee may still have been");
+  ok("the wallet says that it failed, and that the fee may be gone");
+  chain.failing = false;
+  await d.review("1");
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  ok("and the next payment goes through");
+});
+
+scenario("payment links and the network they are for", async (w) => {
+  const { d } = w;
+  await funded(w);
+  const open = (query: string) => d.page.goto(origin + "/pay?to=" + RECIPIENT + "&amount=5" + query);
+  await open("&chain=705632405");
+  await d.alert(/This payment link is for another network\. Ask for a new one\./);
+  assert.equal(await d.page.getByText("Review payment").isEnabled(), false);
+  ok("a devnet-0 link is refused");
+  await open("");
+  await d.see("This payment link does not say which network it is for, so it may be an old one.");
+  ok("a link without a network comes with a warning");
+  await open("&chain=" + BigInt(chainIdHex));
+  await d.see("USDC");
+  assert.equal(await d.page.getByText("does not say which network").count(), 0);
+  ok("and one for this network does not");
 });
 
 scenario("a full browser storage (R7)", async (w) => {

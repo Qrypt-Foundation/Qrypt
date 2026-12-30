@@ -6,14 +6,14 @@ Your key signs every account transaction with leanSPHINCS, a hash-based signatur
 
 A new account needs no ETH. Onboarding deploys it and gives it 100 test USDC. When the account is short of test ETH for a fee, the gas station tops it up and the same transaction repays it in test USDC.
 
-This source is for **Hegotá devnet-1**. The active network is a record in [`networks.json`](packages/protocol/src/networks.json), and a production build is refused until that network can run this account ([runbook](docs/runbook.md#switch-the-network)). The [architecture](docs/architecture.md) explains how it fits together, the [glossary](GLOSSARY.md) names the parts, and [docs/adr](docs/adr) records why.
+Qrypt runs on **Hegotá devnet-1** (chain 702633016). The active network is a record in [`networks.json`](packages/protocol/src/networks.json), and a production build is refused for a network that cannot run this account ([runbook](docs/runbook.md#switch-the-network)). The [architecture](docs/architecture.md) explains how it fits together, the [glossary](GLOSSARY.md) names the parts, and [docs/adr](docs/adr) records why.
 
 ## What the wallet does
 
 | Feature | How |
 | --- | --- |
 | One recovery phrase | 24 words hold every key of every account. You confirm three of them before the wallet opens. |
-| Send and receive | Test ETH, test USDC, tEUR and any ERC-20 you add. Activity is read from chain logs, including ETH through EIP-7708 transfer logs. |
+| Send and receive | Test ETH, test USDC and tEUR. Activity is read from chain logs, including ETH through EIP-7708 transfer logs. |
 | Fees in test USDC | The [gas station](#how-a-payment-works) sends the test ETH the account is short of, and the payment repays it. From an account with no ETH that is about 0.09 test USDC. |
 | Fees in test ETH | An account that can cover its own fee pays it and does not use the station. |
 | Swap | Uniswap v4, deployed by Qrypt. USDC, tEUR and ETH. Approvals and the swap run as one atomic batch, so a price move past your minimum undoes all of it. |
@@ -22,7 +22,7 @@ This source is for **Hegotá devnet-1**. The active network is a record in [`net
 | Replace recovery phrase | Creates a new phrase and a new account, and moves test ETH, test USDC and tEUR to it in one atomic transaction |
 | Restore | From the 24 words, or from a passkey that keeps an encrypted copy of the phrase on our server. The wallet then rotates to the next key before it pays. One device at a time can use an account: the other one says so and can take it back. |
 | Sign in to dapps | The wallet records the message hash onchain with `approveHash`. Dapps check it with the account's ERC-1271 `isValidSignature`. |
-| Notifications and pay links | Push notifications for incoming payments, payment-request QR codes and `/pay` links |
+| Notifications and pay links | Push notifications for incoming payments, payment-request QR codes and `/pay` links, which name their network |
 | Desktop, phone, extension | The same driver runs the desktop dashboard, the phone layout, the browser extension and the `/connect` popup for dapps. |
 
 ## How a payment works
@@ -44,11 +44,12 @@ The public mempool carries only transactions whose sender pays, which is why the
 
 ## Open risks
 
-- **The sponsor can run out for the day.** Minting is open and onboarding is free, so requests cost an attacker nothing. The sponsor stops at 0.05 test ETH a day, 0.0002 per transaction and a tenth of the day per account. When the day's total is used up, an account without test ETH has to wait for midnight UTC.
+- **The sponsor can run out for the day.** Minting is open and onboarding is free, so requests cost an attacker nothing. The sponsor stops at 0.05 test ETH a day, 0.0002 per transaction and a tenth of the day per account and per network address. When the day's total is used up, an account without test ETH has to wait for midnight UTC.
 - **The sponsor is a server we run.** It cannot move funds, because only your key approves anything. If it is down, you can still pay in test ETH.
 - **You repay the maximum fee.** The unused part stays in your account as test ETH. It is not refunded in USDC.
 - **Permanent approvals.** A hash approved for a dapp with `approveHash` stays approved. There is no revoke, and a key rotation does not clear it.
-- **The format may change.** A later devnet can change the signature or the transaction format, which would need new accounts.
+- **The next devnet needs a new version.** EIP-8141 moved to SSZ hashes on 30 December 2026, for devnet-2. This version cannot sign for that, and a new network starts with new accounts.
+- **We run on free hosting.** Vercel pauses the site if it passes a million function requests in a month. The wallet asks as little as it can ([limits](docs/runbook.md#vercel-limits)).
 
 ## Run it locally
 
@@ -64,7 +65,7 @@ SPONSOR_KEY="$(cat .qpay/hegota-sponsor.key)" ONBOARD_KEY="$(cat .qpay/hegota-on
 
 The dev server also reads `.env.local`. Keys live in `.qpay/`, which is never committed. They are disposable devnet keys. To run everything on your own machine, start a [local devnet-1](spikes/local-devnet1/README.md). The [runbook](docs/runbook.md) covers deploying the contracts, the [environment variables](docs/runbook.md#environment-variables), the push watcher and switching the network.
 
-**Install the extension:** [download it](https://www.qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". The site's build packs it from the same source. From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. It has its own vault, so restore your recovery phrase in it or create another wallet. It is not in the Chrome Web Store.
+**Install the extension:** [download it](https://www.qrypt.money/qrypt-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode and choose "Load unpacked". If you have an older Qrypt extension, remove it first. The site's build packs it from the same source. From a clone: `pnpm --filter app build:extension`, then load `extension/dist`. It has its own vault, so restore your recovery phrase in it or create another wallet. It is not in the Chrome Web Store.
 
 ## Tests
 
@@ -87,9 +88,10 @@ The live suites send real devnet transactions and need the keys. The [runbook](d
 | `packages/protocol/src/hegota-account/` | Account v3, its transactions, the sponsor policy and the API authorization. See its [README](packages/protocol/src/hegota-account/README.md). |
 | `packages/lean/hegota/` | The leanSPHINCS signer |
 | `extension/` | MV3 extension shell. Its pages are built from `app/src` into `extension/dist`. |
-| `packages/protocol/src/networks.json` | One record per network: chain ID, genesis, RPC, explorer, faucet, the account version it runs, and which network is active |
+| `packages/protocol/src/networks.json` | One record per network: chain ID, genesis, RPC, explorer, faucet, the account version and transaction rules it runs, and which network is active |
 | `deployments/` | Each network's contract addresses. `current.json` is a copy of the active network's file, bundled into the app and the API. |
 | `scripts/set-network.ts`, `scripts/deploy-hegota.ts` | Choose the network, and deploy the test tokens and Uniswap v4 on it |
+| `scripts/check-funds.mjs` | Is the network alive, and do our wallets hold test ETH? GitHub runs it once a day. |
 | `spikes/hegota-client/` | Reference-client checks, with evidence in `evidence/` |
 | `spikes/local-devnet1/` | Devnet-1 on one machine, and the mempool check |
 | `spikes/hegota-live/` | A probe that sends every account v3 shape to a live network |

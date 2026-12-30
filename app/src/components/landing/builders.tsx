@@ -7,6 +7,8 @@ import { links } from "@/lib/site"
 import { network, networkLabel } from "../../../../packages/protocol/src/networks"
 
 const FIRST_PAYMENT = "0xbfb794336dc92c521ed221dc0a4ba984b47dd8b2ffe22abd1914193f647c0435"
+/** On devnet-1. Another network has other blocks, so it shows none until its own is put here. */
+const DEVNET1_PAYMENT = "0x330421a75a3c85adf457ae196f5f0e967029509b807190e85a1995728bc28cab"
 const blob = (path: string) => `${links.repo}/blob/main/${path}`
 
 type Panel = {
@@ -45,7 +47,10 @@ const PANELS = [
     label: "Transaction",
     body: "Every payment is one EIP-8141 frame transaction. A proof frame carries the signature, your account approves in a VERIFY frame, then each call runs in its own frame. If your account is short of test ETH, the gas station tops it up and the same transaction repays it in test USDC, so a new account needs no ETH. Swaps run as one atomic batch.",
     rows: [
-      { k: "USDC payment", v: `${gas(__MEASURED__.paymentGas)} gas` },
+      {
+        k: "USDC payment",
+        v: network.name === "devnet-1" ? <>{gas(__MEASURED__.paymentGas)} gas, <Block hash={DEVNET1_PAYMENT} n={8265} /></> : `${gas(__MEASURED__.paymentGas)} gas`,
+      },
       { k: "Validation prefix", v: `${gas(__MEASURED__.prefixGas)} of 100,000 gas` },
       { k: "Fee, with no ETH", v: `about ${__MEASURED__.repayUsdc.toFixed(2)} test USDC` },
       { k: "Chain ID", v: String(network.chainId) },

@@ -12,3 +12,5 @@ EIP-8141 master already breaks account v2, so Qrypt needs a new account for devn
 Qrypt keeps a bespoke account. At the PQAI wallet call Ansgar Dietrichs asked wallets to wait for the January standard before shipping one, so Qrypt stays a developer preview. Moving to the default account later is a separate migration that we have not designed.
 
 Decided 19 December 2026. Sources are in the [19 December update](../research/pq-roadmap-dec-2026.md#the-protocol-default-account-12975).
+
+**Note, 31 December 2026.** Two reasons against the lean-account draft have passed. EIP-8141 master lets a sender deploy itself in the public mempool since 24 December, though devnet-1 does not, and since [`c437b9a2`](https://github.com/kassandraoftroy/lean-account/tree/c437b9a2) its default profile needs one key. The decision stands: ERC-1271 for the default account is not merged, and the draft still says "NOT SECURE". Look again after the call on 5 January.

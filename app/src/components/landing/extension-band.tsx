@@ -23,7 +23,7 @@ export function ExtensionBand() {
               Try it with a demo app
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">Unzip it and load it unpacked in Chrome.</p>
+          <p className="text-xs text-muted-foreground">Unzip it and load it unpacked in Chrome. If you have an older Qrypt extension, remove it first.</p>
         </div>
         <div role="img" aria-label="The Qrypt extension asking to connect to a dapp" className="flex justify-center md:justify-end">
           <Card aria-hidden className="w-full max-w-80 shadow-xl">

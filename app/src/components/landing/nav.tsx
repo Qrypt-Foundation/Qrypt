@@ -20,7 +20,7 @@ export function Nav() {
           <a href="/" aria-label="Qrypt home">
             <Wordmark />
           </a>
-          <DeveloperPreview />
+          <DeveloperPreview className="max-[22.5rem]:hidden" />
         </div>
         <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
           {NAV.map(({ href, label }) => (

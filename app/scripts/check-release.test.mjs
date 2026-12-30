@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ACCOUNT, checkRelease } from "./check-release.mjs"
+import { readFileSync } from "node:fs"
+import { ACCOUNT, checkRelease, ENVELOPE } from "./check-release.mjs"
 
 const NETWORKS = "packages/protocol/src/networks.json"
-const record = { chainId: 7, genesisHash: "0xaa", rpc: "https://rpc.example", account: ACCOUNT, deploymentFile: "deployments/x.json" }
+const record = { chainId: 7, genesisHash: "0xaa", rpc: "https://rpc.example", account: ACCOUNT, envelope: ENVELOPE, deploymentFile: "deployments/x.json" }
 const deployment = { chainId: 7, genesisHash: "0xaa", usdc: "0x01" }
 
 /** A repository that may ship, with `over` replacing whole files and `net` fields of the active record. */
@@ -26,6 +27,12 @@ test("a network on another account version blocks production only", () => {
   assert.match(r.blockers, /runs account v2/)
 })
 test("a record without `account` blocks production", () => assert.match(run({ net: { account: undefined } }).blockers, /account undefined/))
+test("a network with other transaction rules blocks production", () => {
+  assert.match(run({ net: { envelope: "8141-ssz" } }).blockers, /runs transaction rules 8141-ssz/)
+  assert.match(run({ net: { envelope: undefined } }).blockers, /does not name/)
+})
+test("the rules named here are the ones the codec implements", () =>
+  assert.ok(readFileSync(new URL("../../packages/protocol/src/profiles.ts", import.meta.url), "utf8").includes(`envelope: "${ENVELOPE}"`)))
 test("the local network blocks production", () => assert.match(run({ active: "local" }).blockers, /developer's machine/))
 
 test("an unfilled record fails every build", () => {

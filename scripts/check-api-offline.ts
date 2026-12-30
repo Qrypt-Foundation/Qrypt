@@ -97,8 +97,10 @@ function reset(account: Address = alice.address, eth = 0n) {
   blob.blobs.clear();
   budget.forget();
   limits.forgetCounts();
+  onboard.resume();
   Object.assign(node, { auto: true, pool: [], accepted: [], next: null, showsPending: false, frames: [], takesFrames: false });
   node.eth.set(SPONSOR, 10n ** 18n);
+  node.eth.set(chain.onboard.toLowerCase(), 10n ** 18n);
   fresh(account, eth);
 }
 function fresh(account: Address, eth = 0n, pk = alice.pk) {
@@ -142,6 +144,13 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   check(decide(alice, "0x", null) && !decide(bob, "0x", null), "auth: an undeployed account takes its first key only");
   check(!decide(alice, "0x6001600055", null), "auth: unknown account code is refused");
 
+  const batch = (calls: unknown[]) => call(relay.POST, "POST", calls);
+  const ask = (id: number, method: string, params: unknown[] = []) => ({ jsonrpc: "2.0", id, method, params });
+  const mixed = await batch([ask(1, "eth_chainId"), ask(2, "eth_getBalance", [alice.address, "latest"]), ask(3, "eth_getBlockByNumber", ["latest", false])]);
+  const answers = mixed.body as unknown as { id: number; result: unknown }[];
+  check(mixed.status === 200 && answers.length === 3 && [1, 2, 3].every((id) => answers.some((a) => a.id === id && a.result)), "relay answers three calls in one request");
+  const bad = [[], Array.from({ length: 21 }, (_, i) => ask(i, "eth_chainId")), [ask(1, "eth_chainId"), ask(1, "eth_chainId")], [ask(1, "eth_chainId"), ask(2, "eth_sendTransaction", [{}])], [ask(1, "eth_sendRawTransaction", ["0x06"])], [ask(1, "eth_getLogs", [{ fromBlock: "0x1", toBlock: "latest", address: USDC }])], [null]];
+  check((await Promise.all(bad.map(batch))).every((r) => r.status === 400), "and refuses an empty or a long batch, a repeated id, a forbidden call, a send and an open log range in one");
   check(allowed("eth_sendTransaction", [{}]) === null, "relay refuses eth_sendTransaction");
   check(allowed("eth_sendRawTransaction", ["0x02f8"]) === null, "relay refuses a type-2 raw transaction");
   check(allowed("eth_getBlockByNumber", ["latest", true]) === null, "relay refuses full-transaction blocks");
@@ -406,7 +415,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   check(cold.sent === once.sent, "so do instances that each send one");
   reset();
   const refilled = await until(1, () => node.eth.set(SPONSOR, 10n ** 19n));
-  check(refilled.sent === 3 && is(refilled.r, 503, "sponsor-cap"), "refilling the sponsor during the day does not start its cap over: its nonce still counts");
+  check(refilled.sent === 3 && is(refilled.r, 503, "sponsor-cap"), `refilling the sponsor during the day does not start its cap over: its nonce still counts (${refilled.sent} top-ups, then ${told(refilled.r)})`);
   reset();
   blob.blocked = true;
   const blocked = await until(1, () => undefined);
@@ -703,7 +712,28 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   check(grants === 5 && is(over, 429, "onboard-limit") && count() === 5, `S4: emptying the account and asking again counts every time (${grants} grants, then ${told(over)})`);
   node.usdc.set(address, 1_000_000n);
   check((await join(pk, ip)).status === 200 && (await join(NEW[1], "198.18.0.2")).status === 200, "an account with 1 test USDC needs no grant, and another network goes on");
-  check((await call(onboard.POST, "POST", { pk: "0x" + "11".repeat(36) })).status === 400 && (await call(onboard.POST, "POST", null)).status === 400, "onboard refuses a 36-byte key and an empty body");
+  check((await call(onboard.POST, "POST", { pk: "0x" + "11".repeat(39) })).status === 400 && (await call(onboard.POST, "POST", null)).status === 400, "onboard refuses a key of another size and an empty body");
+  const old = await call(onboard.POST, "POST", { pk: "0x" + "11".repeat(36) });
+  check(is(old, 400, "network-moved") && /moved to a new network/.test(old.body.error), `a devnet-0 key is told that Qrypt has moved (${told(old)})`);
+}
+{
+  // A refused grant costs two store writes, so the next ones wait.
+  reset();
+  const [one, two, three] = Array.from({ length: 3 }, () => ("0x" + randomBytes(40).toString("hex")) as Hex);
+  node.next = { refuse: "insufficient funds" };
+  const refusal = await costOf(() => join(one, "198.18.0.20"));
+  const repeats = await costOf(async () => {
+    const out = [];
+    for (let i = 0; i < 20; i++) out.push(await join(i % 2 ? one : two, `198.18.0.${21 + i}`));
+    return out;
+  });
+  check(is(refusal.result, 503, "onboard-paused") && refusal.advanced === 2 && repeats.advanced === 0 && repeats.simple === 0 && repeats.result.every((r) => is(r, 503, "onboard-paused")), `after a refused grant twenty more requests cost the store nothing (${told(refusal.result)})`);
+  wait(60_001);
+  check((await join(one, "198.18.0.50")).status === 200, "and a minute later new wallets work again");
+  reset();
+  node.eth.set(chain.onboard.toLowerCase(), 10n ** 12n);
+  const empty = await costOf(() => join(three, "198.18.0.51"));
+  check(is(empty.result, 503, "onboard-paused") && empty.advanced === 0 && !node.accepted.length, "an empty onboarding key is noticed before anything is written");
 }
 {
   reset();
@@ -732,7 +762,8 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   check((await again).status === 200 && count() === 3, "asking again joins the grant on its way");
   node.next = { refuse: "insufficient funds" };
   const refusal = await join(NEW[5], "198.18.0.7");
-  check(refusal.status === 502 && count() === 3, `a grant the node refuses is not counted (${told(refusal)})`);
+  onboard.resume();
+  check(refusal.status === 503 && count() === 3, `a grant the node refuses is not counted (${told(refusal)})`);
   for (const [name, route, most] of [["onboard", onboard, 60], ["station", station, 60], ["sponsor", sponsor, 30], ["recovery", recovery, 30], ["push", push, 30], ["hegota", relay, 30]] as const)
     if (route.config.maxDuration !== most) check(false, `S6: /api/${name} sets maxDuration ${most}`);
   check(true, "S6: every route sets its maxDuration, 60 s for onboarding and the station, 30 s for the rest");

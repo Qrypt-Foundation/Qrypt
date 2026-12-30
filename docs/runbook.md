@@ -27,6 +27,7 @@ Do this before anything else. A devnet that changed one constant makes every tra
    | Base cost of a frame transaction | `FRAME_TX_INTRINSIC_COST` | 12,000 (the EIP text says 9,000) |
    | Data floor | `FLOOR_GAS_PER_BYTE`, `PROOF_FLOOR_GAS_PER_BYTE` | 64 gas per byte, 48 for the bytes of a protocol proof |
    | leanSPHINCS | `packages/lean/hegota/scheme.ts` | 40-byte key and message, 6,772-byte signature, 23,500 gas, verifier `0x…81a3` |
+   | `target` of a frame | `tx-v3.ts` | May be empty, which means the sender |
    | Opcodes of account v3 | `packages/protocol/src/hegota-account/v3.ts` | `HASCLAIM(verifier, offset, length)`, `TXPARAM 0x0A`, `FRAMEPARAM 0x02` and `0x06`, `APPROVE` |
    | Public mempool | `prefixExecution` in `tx-v3.ts`, [ADR 0005](adr/0005-the-gas-station-takes-a-signed-transaction.md) | Proofs, an optional expiry frame, then one VERIFY by the sender with flags 3. At most 100,000 gas. |
 
@@ -40,7 +41,17 @@ Do this before anything else. A devnet that changed one constant makes every tra
 
 If a rule changed, fix the code and start again here. If the account's code has to change, that is a new account version: raise `ACCOUNT` in `app/scripts/check-release.mjs`, and `account` in the new network's record.
 
-Devnet-2 is aimed at 14 January 2027. It is expected to lower the base cost to 9,000, and SSZ hashes ([EIPs #12845](https://github.com/ethereum/EIPs/pull/12845)) would change both hashes above. It needs its own record in `networks.json` and this whole procedure.
+Devnet-2 is loosely aimed at 14 January 2027, and **this version cannot sign for it**. ACDE accepted SSZ hashes on 29 December and [EIP-8141 changed on 30 December](https://github.com/ethereum/EIPs/blob/b02c5f5f/EIPS/eip-8141.md):
+
+| Rule | Devnet-1 | Devnet-2, as merged on 30 December |
+| --- | --- | --- |
+| Signing and transaction hash | SHAKE256 over RLP | SSZ tree hash under `DOMAIN_FRAME_TX` |
+| `target` of a frame | May be empty, and Qrypt leaves it empty | Must be 20 bytes |
+| Data floor | Over the RLP length | 64 gas for each of `70 + len(data)` bytes, 48 for proof bytes |
+| Elided flag `0x40` | Used in the hash | Gone |
+| Base cost | 12,000 | 9,000 |
+
+Account v3's opcodes stay. It needs new code for the transaction, a new `envelope` in `profiles.ts`, `check-release.mjs` and its own record in `networks.json`, and this whole procedure. A production build is refused while the record's `envelope` and the code's differ.
 
 ### 2. Prepare the checkout and the keys
 
@@ -127,7 +138,7 @@ pnpm test:hegota:live
 QRYPT_REQUIRE_LIVE=1 pnpm check:api
 ```
 
-The last line of `check:api` must be `PASS`. With `QRYPT_REQUIRE_LIVE=1` a skipped live half fails, and so does a missing `BLOB_READ_WRITE_TOKEN` in `.env.local`, because then the real store was not tried. Without it, the last line says `SKIPPED` and the exit code is still 0. Then start a dev server and run the browser suites, as [Run the checks](#run-the-checks) describes.
+A run of all suites makes about 14 wallets, and one network gets 5 a day, so start the dev server with `ONBOARD_IP_LIMIT=100` and `BLOB_READ_WRITE_TOKEN=` (empty, so that it counts in memory and not in the real store). The last line of `check:api` must be `PASS`. With `QRYPT_REQUIRE_LIVE=1` a skipped live half fails, and so does a missing `BLOB_READ_WRITE_TOKEN` in `.env.local`, because then the real store was not tried. Without it, the last line says `SKIPPED` and the exit code is still 0. Then start a dev server and run the browser suites, as [Run the checks](#run-the-checks) describes.
 
 ### 8. Commit the switch and wait for green
 
@@ -144,16 +155,24 @@ Every CI job must be green, "Do not merge until this passes" included. Open the 
 npx vercel inspect www.qrypt.money     # the deployment that is live now
 ```
 
-Write its `dpl_…` ID and URL in the pull request. That is the [rollback](#roll-back) target. Then merge, once.
+Write its `dpl_…` ID and URL in the pull request. That is the [rollback](#roll-back) target. It needs the old network, so check that its RPC still answers with fresh blocks. If it does not, there is no way back. Then merge, once.
 
 ### 10. Check production
 
 ```sh
-pnpm check:deployed
-QRYPT_WALLET=https://www.qrypt.money pnpm test:web      # and the other browser suites
+pnpm check:deployed                                         # makes 1 wallet
+QRYPT_WALLET=https://www.qrypt.money npx tsx scripts/e2e-hegota.ts   # 1
+QRYPT_WALLET=https://www.qrypt.money pnpm test:web                   # 2
+QRYPT_WALLET=https://www.qrypt.money pnpm test:passkey               # 1
 ```
 
+That is all that one network may make in a day. Run no other suite against production on the same day.
+
 Download the extension from the site and check that its version and network are the new ones. Then restart the [push watcher](#run-the-push-watcher) from the new checkout. If something is wrong and the fix is not obvious, roll back first and look for the cause after.
+
+Tell people who use the extension to install the new one and remove the old one. An old one gets no update by itself, and its new wallets are refused with a sentence that says so.
+
+Once a rollback is no longer wanted, delete what the version before devnet-1 left in the Blob store: `recovery/<id>.json` and `push/<account>/<hash>.json`. Nothing reads them. Keep `recovery/<id>/records.json`, `recovery/index.json` and `push/subscriptions.json`.
 
 Only now may anything else go to `main`.
 
@@ -179,7 +198,7 @@ What to know about it:
 - **It reaches one deployment back.** "Hobby users can roll back to the immediately previous deployment." If a second production deployment went out after the switch, the old network's site is out of reach.
 - **It works only while the old network is up**, and while the sponsor and onboard keys still hold test ETH there. Do not empty them at the switch.
 - **Users keep their wallets.** The two versions store their vaults under different names and never delete each other's, so the old site opens the old wallet again. Checked on 23 December 2026 with both builds on one origin: a wallet made with the devnet-0 site (`28c689a`) still unlocked there after a visit to the devnet-1 one.
-- **Stop the new push watcher and start the old one** from the old checkout. The old one lists the store every minute, which uses up a month of Hobby's writes and listings in a day and a half, so set `QRYPT_PUSH_REFRESH_MS=3600000` for it. Its cursor names its chain.
+- **Stop the new push watcher. Start the old one only after moving `push/subscriptions.json` out of the store**, because it reads every blob under `push/` as one subscription and stops at that one. Put the file back before the new version returns. Then start it from the old checkout. The old one lists the store every minute, which uses up a month of Hobby's writes and listings in a day and a half, so set `QRYPT_PUSH_REFRESH_MS=3600000` for it. Its cursor names its chain.
 - Installed extensions do not roll back. A new extension cannot use the old API, so tell its users.
 
 **Domain assignment is off afterwards.** Vercel stops giving the production domains to new deployments, so a later push to `main` builds but does not go live. That is useful while you fix the problem. To leave this state:
@@ -206,11 +225,11 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 
 | Key | File | Used by | Needs test ETH |
 | --- | --- | --- | --- |
-| Deployer | `.qpay/hegota-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
+| Deployer | `.qpay/hegota-deployer.key`, on devnet-1 `.qpay/hegota-1-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
 | Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups. Keep a few days of its daily cap on it and no more: see [Fund the sponsor](#fund-the-sponsor) |
 | Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` (`ONBOARD_KEY`) | Yes. Two transactions per new account |
 
-`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. When the onboard key runs dry, nobody can create a wallet.
+`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. When the onboard key runs dry, nobody can create a wallet. [`watch.yml`](../.github/workflows/watch.yml) looks at both once a day and fails when one is low, when the chain stands still or when it was started again. `node scripts/check-funds.mjs` does the same by hand.
 
 ### Fund the sponsor
 
@@ -225,6 +244,8 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 The deployment file's `sponsor` and `onboard` addresses come from these files. Both APIs return HTTP 500 when a key on Vercel does not match its address.
 
 ## Deploy the contracts
+
+**On devnet-1 always pass `--deployer-key .qpay/hegota-1-deployer.key`.** The Uniswap addresses depend on the deployer, so the default key would deploy a second set and overwrite the deployment file.
 
 The script reads `MockUSDC` and `MockToken` from `contracts/out` and the Uniswap artifacts from `node_modules/@uniswap`.
 
@@ -283,6 +304,8 @@ npx vercel env ls production     # names only
 ## Vercel limits
 
 The project is on the Hobby plan.
+
+**Function requests.** Hobby includes 1,000,000 a month ([Vercel: Functions pricing](https://vercel.com/docs/functions/usage-and-pricing)). Past that Vercel can pause the whole team: every page answers `503 DEPLOYMENT_PAUSED`, and it does not resume by itself. Reads of the chain are most of them, so the wallet sends the reads of one refresh in two requests, refreshes once a block while it is used, once a minute when it only lies open, and not at all in a hidden tab. That is about 600 an hour in use and 120 when idle. Look at **Usage** in the dashboard weekly, and daily after an announcement. If it passes half before the middle of the month, move to Pro.
 
 **Blob operations.** Hobby includes 2,000 advanced operations (writes and listings, and opening the store's file browser in the dashboard) and 10,000 simple ones (reads that miss the cache) a month. Past either limit "you lose access to Blob and must wait 30 days" ([Vercel: Blob pricing](https://vercel.com/docs/vercel-blob/usage-and-pricing)). Onboarding, passkey recovery and notifications then stop. Payments, swaps, rotation and restoring from the 24 words go on, with [weaker limits on the sponsor](#fund-the-sponsor).
 
@@ -397,6 +420,8 @@ The wallet shows the sentence. The API also sends a `code`.
 | `/api/station`, `/api/sponsor` | 503 `sponsor-off` | The sentence says which: the sponsor is out of test ETH, so fund it, or `SPONSOR_MODE` does not offer this. `/api/sponsor` always answers this in `station` mode. |
 | `/api/station`, `/api/sponsor` | another 4xx with a reason | The policy refused the transaction. Nothing was sent. |
 | `/api/onboard` | 429 `onboard-limit` | This network address created its wallets for the day |
+| `/api/onboard` | 503 `onboard-paused` | The onboarding wallet is out of test ETH, or a node refused its transaction. Look at its balance. It tries again by itself after 1 to 30 minutes |
+| `/api/onboard`, `/api/sponsor` | `network-moved`, or the same sentence | A page or an extension from before devnet-1 |
 | `/api/recovery`, `/api/push` | 401 | The key did not sign the request or no longer controls the account |
 | any | 502 | The API could not read the chain |
 | Node | `frame validation prefix exceeds gas limit` | The PROOF and VERIFY budgets total more than 100,000 gas |

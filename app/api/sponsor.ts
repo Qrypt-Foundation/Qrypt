@@ -1,6 +1,5 @@
 import { privateKeyToAccount } from "viem/accounts"
 import { checkSponsoredV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
-import { json } from "./_account-auth.js"
 import { bookCosignature, cosignatureAdds, overLimit, releasePassed } from "./_budget.js"
 import { clientIp } from "./_limits.js"
 import { answer, chainState, checkPrice, checked, limitRefusal, outOfEth, policyOf, Refusal, sponsorKey, sponsorMode, terms, transactionIn } from "./_sponsor.js"
@@ -10,11 +9,13 @@ export const config = { maxDuration: 30 }
 
 /**
  * GET -> { mode, sponsor, usdc, usdcPerEth, maxFeeWei, topUpFeeWei }: how the sponsor pays now (`station`, `pay` or `off`)
- * and the terms `buildV3` prices with, wei and rates as decimal strings.
+ * and the terms `buildV3` prices with, wei and rates as decimal strings. The same for everyone, so Vercel's cache answers for a
+ * minute and open wallets do not each run the function.
  */
 export async function GET(): Promise<Response> {
   const t = terms()
-  return json({ mode: sponsorMode(), sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: t.usdcPerEth.toString(), maxFeeWei: t.maxFeeWei.toString(), topUpFeeWei: t.topUpFeeWei.toString() })
+  const body = { mode: sponsorMode(), sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: t.usdcPerEth.toString(), maxFeeWei: t.maxFeeWei.toString(), topUpFeeWei: t.topUpFeeWei.toString() }
+  return Response.json(body, { headers: { "cache-control": "public, max-age=0, s-maxage=60" } })
 }
 
 /**

@@ -119,6 +119,13 @@ const kindLabel = (kind: Activity["kind"]) =>
   })[kind]
 const statusLabel = (a: Activity) =>
   a.status === "delayed" && !a.seen ? "not sent yet" : a.status
+/**
+ * The wallet reads the chain once a block while someone uses it, once a minute when it only lies open, and not at all in a
+ * hidden tab. Every read is a request to the site's host, whose free plan has a million a month.
+ */
+const BLOCK_MS = 12_000
+const IDLE_AFTER_MS = 2 * 60_000
+const IDLE_EVERY_MS = 55_000
 /** A pay link (/pay?to=…) opens the wallet with the payment filled in. */
 const payRequest = () =>
   location.pathname.replace(/\/+$/, "") === "/pay"
@@ -509,6 +516,13 @@ function Balance({
       setCurrency("")
       setError("")
       setDoubt(undefined)
+      setNote("")
+      if (req.link && req.chain !== undefined && req.chain !== network.chainId) {
+        setError("This payment link is for another network. Ask for a new one.")
+        return
+      }
+      if (req.link && req.chain === undefined)
+        setNote("This payment link does not say which network it is for, so it may be an old one. Ask whoever sent it before you pay.")
       const symbol = (req.asset ?? (req.amount ? "USDC" : "ETH")).toLowerCase()
       if (symbol !== "eth") {
         const token = holdings.find(
@@ -525,7 +539,7 @@ function Balance({
       setTo(req.to)
       setAmount(req.amount ?? "")
     },
-    []
+    [network.chainId]
   )
   const refresh = useCallback(async () => {
     const request = ++last.current
@@ -551,6 +565,15 @@ function Balance({
       setMoved(e instanceof AccountMoved)
     }
   }, [driver, fill])
+  /** Whether something is on its way, so that the next block matters even to a user who only watches. */
+  const moving = useRef(true)
+  useEffect(() => {
+    moving.current =
+      !view?.state.active ||
+      view.securing ||
+      view.attempt?.status === "pending" ||
+      view.attempt?.status === "delayed"
+  }, [view])
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (view) return
@@ -558,11 +581,35 @@ function Balance({
     return () => clearTimeout(timer)
   }, [view])
   useEffect(() => {
-    const timer = setTimeout(() => void refresh(), 0)
-    const id = setInterval(() => void refresh(), 12000)
+    let used = Date.now()
+    let asked = 0
+    const ask = () => {
+      asked = Date.now()
+      void refresh()
+    }
+    const touch = () => {
+      used = Date.now()
+    }
+    const back = () => {
+      if (document.hidden) return
+      touch()
+      ask()
+    }
+    const timer = setTimeout(ask, 0)
+    const id = setInterval(() => {
+      if (document.hidden) return
+      const idle = !moving.current && Date.now() - used > IDLE_AFTER_MS
+      if (!idle || Date.now() - asked > IDLE_EVERY_MS) ask()
+    }, BLOCK_MS)
+    document.addEventListener("visibilitychange", back)
+    window.addEventListener("pointerdown", touch)
+    window.addEventListener("keydown", touch)
     return () => {
       clearTimeout(timer)
       clearInterval(id)
+      document.removeEventListener("visibilitychange", back)
+      window.removeEventListener("pointerdown", touch)
+      window.removeEventListener("keydown", touch)
     }
   }, [refresh])
   // A restored account moves to a fresh key before anything else. The wallet does it on its own, once per visit.

@@ -20,6 +20,8 @@ export interface StoredNetwork {
   published: string;
   /** The Qrypt account version this network's rules can run. The app's build refuses production unless it is the one in the source. */
   account: "v2" | "v3";
+  /** The transaction rules the network runs: how it is encoded, hashed and priced. The build checks it like `account`, against `hegotaFixture`. */
+  envelope: string;
   /** Where `scripts/deploy-hegota.ts` writes this network's addresses. `deployments/current.json` mirrors the active one. */
   deploymentFile: string;
 }

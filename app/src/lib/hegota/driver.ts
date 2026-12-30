@@ -297,6 +297,8 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
   const tx = decodeHegota(raw)
   let funded = via !== "station"
   let end = Date.now() + (funded ? RESEND_MS : TOP_UP_MS)
+  /** The last node asked has only room for transactions that tip more. */
+  let busy = false
   /** Set aside, `beaten` when a replacement has to pay more than this one did. */
   const give = (error: Error, beaten = false) => {
     update(address, hash, () => ({
@@ -321,7 +323,8 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
     } catch (e) {
       const reason = message(e, "")
       console.warn("Hegotá RPC did not take the transaction: " + reason)
-      if (/underpriced|replacement/i.test(reason))
+      busy = /underpriced/i.test(reason) && !/replac/i.test(reason)
+      if (/replac/i.test(reason))
         give(new Outbid("The network still holds an earlier transaction from this account. Replacing it costs a little more. Review it again."), true)
     }
     if (Date.now() > end)
@@ -331,7 +334,9 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
             ? "The test ETH for the network fee has not arrived yet." + MAY_ARRIVE
             : find(address, hash)?.seen
               ? "The network has not taken this transaction yet." + MAY_ARRIVE
-              : "The network rejected this transaction. Refresh and review it again."
+              : busy
+                ? "The network is very busy and did not take this transaction. Nothing was sent. Try again in a few minutes."
+                : "The network rejected this transaction. Refresh and review it again."
         )
       )
     await sleep(3000)

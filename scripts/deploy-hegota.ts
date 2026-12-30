@@ -313,7 +313,7 @@ async function fundingChecklist() {
   const rows = [
     { role: "deployer", needs: deployerNeeds, note: `${missing.length} contracts and ${pools.length} pools to go${arachnid ? ", plus the Arachnid CREATE2 deployer" : ""}${ethPool ? `; ${eth(ETH_IN_POOL)} of it seeds the ETH/USDC pool` : ""}` },
     { role: "sponsor", needs: SPONSOR_ETH, note: "tops up accounts that are short of a fee; the API answers 503 when it is empty. docs/runbook.md lists its limits" },
-    { role: "onboard", needs: ONBOARD_ETH, note: "deploys and funds each new account, about 0.003 ETH each" },
+    { role: "onboard", needs: ONBOARD_ETH, note: "deploys and funds each new account, about 0.0001 ETH each" },
   ];
   console.log(`\nFunding checklist for ${network.name} (chain ${net.chainId}). Faucet: ${net.faucet}`);
   let short = false;

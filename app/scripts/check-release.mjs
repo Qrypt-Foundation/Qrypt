@@ -11,6 +11,8 @@ import { isDeepStrictEqual } from "node:util"
 
 /** The account this source builds, signs for and deploys. A network record's `account` is the one that network can run. */
 export const ACCOUNT = "v3"
+/** The transaction rules this source implements, `hegotaFixture.envelope` in packages/protocol/src/profiles.ts. */
+export const ENVELOPE = "8141-shake256-40-19ca3abf"
 
 /**
  * `errors` fail every build, because the wallet and the API would refuse to start. `blockers` fail a production build only.
@@ -37,6 +39,7 @@ export function checkRelease(read) {
 
   const blockers = []
   if (record.account !== ACCOUNT) blockers.push(`${active} runs account ${record.account}, and this source is account ${ACCOUNT}: no wallet it creates there could send anything`)
+  if (record.envelope !== ENVELOPE) blockers.push(`${active} runs transaction rules ${record.envelope ?? "that its record does not name"}, and this source signs for ${ENVELOPE}: the network would refuse every payment`)
   if (active === "local" || /^https?:\/\/(localhost|127\.|\[::1\])/.test(record.rpc)) blockers.push(`${active} is a network on one developer's machine (${record.rpc})`)
   return { active, errors, blockers }
 }

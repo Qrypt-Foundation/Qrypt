@@ -11,6 +11,7 @@ The [operator configuration](https://github.com/ethpandaops/hegota-devnets/tree/
 | Check | Result |
 | --- | --- |
 | Chain | 705632405 (0x2a0f1895) |
+| Status | Qrypt left devnet-0 for devnet-1 at the end of December 2026. The inspector links below stopped working then. Dora has the same transactions while devnet-0 runs |
 | Genesis | `0x5007c225d6a8656c8d3e01ec3cfa9823490b8df1f5e3835999162d7bfc48a758` |
 | Availability | Observed head 2998, finalized 2933 and a later head 3046 on 14 December UTC |
 | Access | [RPC](https://rpc.hegota-devnet-0.ethpandaops.io), [faucet](https://faucet.hegota-devnet-0.ethpandaops.io/), [Dora](https://dora.hegota-devnet-0.ethpandaops.io/) |

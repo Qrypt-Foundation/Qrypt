@@ -39,10 +39,11 @@ export const block = (tag: string) =>
 
 /** Chain ID, genesis, head freshness and the CREATE2 deployer, checked before every build and again before signing. */
 export async function head() {
-  const [chain, origin, tip] = await Promise.all([
+  const [chain, origin, tip, deployer] = await Promise.all([
     read<Hex>("eth_chainId"),
     block("0x0"),
     block("latest"),
+    read<Hex>("eth_getCode", hegota.deployer, "latest"),
   ])
   checkNetwork(hegota, chain, origin.hash)
   if (
@@ -51,7 +52,6 @@ export async function head() {
     Math.abs(Date.now() / 1000 - Number(tip.timestamp)) > 120
   )
     throw Error("Hegotá head is stale. Payments paused.")
-  const deployer = await read<Hex>("eth_getCode", hegota.deployer, tip.number)
   if (keccak256(deployer) !== hegota.deployerHash)
     throw Error("Hegotá deployer mismatch.")
   return tip
@@ -85,10 +85,10 @@ export const isAccountCode = (code: Hex) =>
   code.toLowerCase() === RUNTIME_V3.toLowerCase()
 
 /** The v3 account's current key: the raw 40-byte key `signer()` returns, which must be a leanSPHINCS key. */
-export async function signerOf(address: Address, tag: Hex) {
+export async function signerOf(address: Address, tag: Hex, answer = call(address, SIGNER_CALLDATA, tag)) {
   let current
   try {
-    current = decodeSigner(await call(address, SIGNER_CALLDATA, tag))
+    current = decodeSigner(await answer)
   } catch {
     throw Error("Could not read the account's signing key.")
   }
@@ -109,6 +109,9 @@ export async function isApproved(
 /** One v3 account at one block. Onboarding deploys it; a deployed account must run exactly the v3 runtime. */
 export async function accountState(address: Address, tip: Block) {
   const tag = tip.number
+  // Asked for before it is known to have a key, so that everything travels in one request.
+  const signer = call(address, SIGNER_CALLDATA, tag)
+  signer.catch(() => undefined)
   const [code, funds, nonce, assets] = await Promise.all([
     read<Hex>("eth_getCode", address, tag),
     read<Hex>("eth_getBalance", address, tag),
@@ -122,7 +125,7 @@ export async function accountState(address: Address, tip: Block) {
     active,
     nonce: BigInt(nonce),
     funds: BigInt(funds),
-    signer: active ? await signerOf(address, tag) : null,
+    signer: active ? await signerOf(address, tag, signer) : null,
     holdings: assets,
     base: BigInt(tip.baseFeePerGas),
     block: Number(tag),
@@ -155,7 +158,7 @@ export async function recentTransfers(address: Address, head: number) {
   const event = keccak256(toHex("Transfer(address,address,uint256)"))
   const owner = pad(address).toLowerCase()
   const sources = [ETH_LOGGER, ...tokens.map((t) => t.address)]
-  // The devnet RPC scans at most 1,000 blocks per eth_getLogs.
+  // The relay takes at most 1,000 blocks per eth_getLogs.
   const windows: { fromBlock: Hex; toBlock: Hex }[] = []
   for (let to = head; to >= 0 && to > head - LOG_DEPTH; to -= LOG_WINDOW)
     windows.push({

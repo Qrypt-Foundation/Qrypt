@@ -18,8 +18,22 @@ export const READ_METHODS = [
 ] as const
 type Method = (typeof READ_METHODS)[number]
 
-/** The Daisugi hashes come from scripts/verify-lean-execution.ts and the offline archive; Qrypt's Hegotá payment from scripts/hegota-canary.ts. */
+/** The Daisugi hashes come from scripts/verify-lean-execution.ts and the offline archive; those on devnet-1 from spikes/hegota-live/p8-v3-shapes.ts. */
 const ALL_EXAMPLES = [
+  {
+    hash: "0x330421a75a3c85adf457ae196f5f0e967029509b807190e85a1995728bc28cab" as Hex,
+    network: "hegota",
+    devnet: "devnet-1",
+    label: "Payment with no ETH",
+    description: "The gas station covered the fee and was repaid in test USDC. Block 8265.",
+  },
+  {
+    hash: "0xc0cf5401cccd0211a3f28f06724cad5b1ee6602a929109b24ce51b94c4f8d40a" as Hex,
+    network: "hegota",
+    devnet: "devnet-1",
+    label: "Key rotation",
+    description: "The account moves to a new key and keeps its address. Block 8273.",
+  },
   {
     hash: "0x418d3208675ca6dec56011bf4c0a9ba2d702c2ad57e969c0a1fd0ebf4d36edd3" as Hex,
     network: "hegota",
@@ -37,13 +51,13 @@ const ALL_EXAMPLES = [
   {
     hash: "0xcefd2a1c29c3525673d273a89c10a237268e182062d0ef5c8a796cdc376a3050" as Hex,
     network: "daisugi",
-    label: "Atomic rollback",
+    label: "Atomic rollback (Daisugi)",
     description: "Expired swap reverts its approve and authorize frames. Only fee and nonce spent.",
   },
   {
     hash: "0x50e49a2bf7cf6239019ae90f5f40836774add21ae95277d82fd09492b467ac16" as Hex,
     network: "daisugi",
-    label: "Sponsored payment",
+    label: "Sponsored payment (Daisugi)",
     description: "Sponsor EOA pays gas and is repaid in USDC within the same transaction.",
   },
 ] as const

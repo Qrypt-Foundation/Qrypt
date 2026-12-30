@@ -12,7 +12,9 @@ export const today = () => new Date().toISOString().slice(0, 10)
 export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "limits"}/${chain.chainId}/${name}.json`
 
 /** A refusal the UI shows as is: `error` is the sentence for the user and `code` says which limit it was. */
-export type LimitCode = "onboard-limit" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale"
+export type LimitCode = "onboard-limit" | "onboard-paused" | "network-moved" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale"
+/** For a page or an extension built for the network before this one. */
+export const MOVED_MESSAGE = "Qrypt has moved to a new network. Reload this page, or install the current extension from qrypt.money and remove the old one."
 export const limited = (error: string, code: LimitCode, status: number) => json({ error, code }, status)
 
 /**

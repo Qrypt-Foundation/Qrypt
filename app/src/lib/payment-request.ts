@@ -1,7 +1,7 @@
 import { formatUnits, getAddress, isAddress, type Address } from "viem"
 
 /**
- * What a QR code or link asks you to pay. Accepts our pay links (https://<any host>/pay?to=…&amount=…&asset=…),
+ * What a QR code or link asks you to pay. Accepts our pay links (https://<any host>/pay?to=…&amount=…&asset=…&chain=…),
  * EIP-681 URIs (ethereum:0x…@701563864?value=…, ethereum:<token>@701563864/transfer?address=…&uint256=…), and bare addresses.
  * `amount` is human units ("5", "0.25"); `asset` is a symbol or token address, absent meaning USDC.
  */
@@ -9,6 +9,9 @@ export interface PaymentRequest {
   to: Address
   amount?: string
   asset?: string
+  /** It came as a pay link, and the chain that link names. Links made before devnet-1 name none. */
+  link?: true
+  chain?: bigint
 }
 
 const ETH_DECIMALS = 18
@@ -63,13 +66,16 @@ export function parsePaymentRequest(text: string, tokenDecimals: (token: Address
   if (!to || !isAddress(to)) return null
   const amount = url.searchParams.get("amount") ?? undefined
   if (amount !== undefined && !/^\d+(\.\d+)?$/.test(amount)) return null
-  return { to: getAddress(to), amount, asset: url.searchParams.get("asset") ?? undefined }
+  const chain = url.searchParams.get("chain")
+  if (chain !== null && !/^\d{1,20}$/.test(chain)) return null
+  return { to: getAddress(to), amount, asset: url.searchParams.get("asset") ?? undefined, link: true, chain: chain === null ? undefined : BigInt(chain) }
 }
 
 /** A link anyone can open (or scan with the iPhone camera) to pay `req` from Qrypt. */
-export function payLink(origin: string, req: PaymentRequest): string {
+export function payLink(origin: string, req: PaymentRequest, chainId: bigint): string {
   const q = new URLSearchParams({ to: req.to })
   if (req.amount) q.set("amount", req.amount)
   if (req.asset && req.asset.toUpperCase() !== "USDC") q.set("asset", req.asset)
+  q.set("chain", String(chainId))
   return `${origin}/pay?${q}`
 }

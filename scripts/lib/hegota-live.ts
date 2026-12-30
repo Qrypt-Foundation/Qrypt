@@ -40,7 +40,8 @@ export async function waitReceipt(hash: Hex, timeoutMs = 180_000): Promise<Recei
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const r = await read<Receipt | null>("eth_getTransactionReceipt", hash);
-    if (r) return r;
+    // Besu leaves the frames out of a frame transaction's receipt, and the public RPC asks it now and then.
+    if (r && ((r as { type?: Hex }).type !== "0x6" || r.frameReceipts)) return r;
     await new Promise((res) => setTimeout(res, 3000));
   }
   throw Error("No receipt within " + timeoutMs / 1000 + " s for " + hash);

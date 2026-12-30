@@ -89,8 +89,10 @@ try {
     const k = Object.keys(localStorage).find((x) => x.includes(".activity."));
     return k ? (JSON.parse(localStorage.getItem(k)!) as { hash: Hex }[]) : [];
   });
-  const receipt = journal[0] && (await waitReceipt(journal[0].hash).catch(() => undefined));
-  step("eth_sendTransaction: tipped 0.01 test USDC, shown as included", { shown: await included.textContent(), ...(receipt ? summary(receipt) : {}), payer: receipt?.payer, sponsor: SPONSOR, shot: await shot(p, "d6-tipped") });
+  const receipt = await waitReceipt(journal[0].hash);
+  assert(receipt.frameReceipts!.every((f) => Number(f.status) === 1), "every frame succeeded");
+  assert.equal(receipt.payer?.toLowerCase(), address.toLowerCase(), "the account pays its own gas");
+  step("eth_sendTransaction: tipped 0.01 test USDC, shown as included", { shown: await included.textContent(), ...summary(receipt), payer: receipt.payer, sponsor: SPONSOR, shot: await shot(p, "d6-tipped") });
   assert.deepEqual(errors, []);
   writeFileSync(join(SHOTS, "evidence-dapp.json"), JSON.stringify(evidence, null, 1));
   console.log("PASS live demo dapp with the popup provider; evidence in " + SHOTS);

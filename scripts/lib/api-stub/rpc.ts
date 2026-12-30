@@ -123,7 +123,13 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
   const server = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { id, method, params } = JSON.parse(body) as { id: number; method: string; params?: unknown[] };
+    type Ask = { id: number; method: string; params?: unknown[] };
+    const asked = JSON.parse(body) as Ask | Ask[];
+    if (Array.isArray(asked)) {
+      const answers = await Promise.all(asked.map(async ({ id, method, params }) => ({ jsonrpc: "2.0", id, result: await handle(method, params ?? []) })));
+      return void res.setHeader("content-type", "application/json").end(JSON.stringify(answers));
+    }
+    const { id, method, params } = asked;
     if (s.latencyMs) await new Promise((r) => setTimeout(r, s.latencyMs));
     try {
       const result = await handle(method, params ?? []);

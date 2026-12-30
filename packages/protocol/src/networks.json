@@ -9,6 +9,7 @@
       "faucet": "https://faucet.hegota-devnet-0.ethpandaops.io/",
       "published": "https://raw.githubusercontent.com/ethpandaops/hegota-devnets/master/network-configs/devnet-0/metadata",
       "account": "v2",
+      "envelope": "8141-devnet-0",
       "deploymentFile": "deployments/705632405.json"
     },
     "devnet-1": {
@@ -18,8 +19,9 @@
       "rpc": "https://rpc.hegota-devnet-1.ethpandaops.io",
       "explorer": "https://dora.hegota-devnet-1.ethpandaops.io",
       "faucet": "https://faucet.hegota-devnet-1.ethpandaops.io/",
-      "published": "https://raw.githubusercontent.com/ethpandaops/hegota-devnets/master/network-configs/devnet-1/metadata",
+      "published": "https://config.hegota-devnet-1.ethpandaops.io/metadata",
       "account": "v3",
+      "envelope": "8141-shake256-40-19ca3abf",
       "deploymentFile": "deployments/devnet-1.json"
     },
     "local": {
@@ -30,6 +32,7 @@
       "faucet": "",
       "published": "",
       "account": "v3",
+      "envelope": "8141-shake256-40-19ca3abf",
       "deploymentFile": "deployments/local.json"
     }
   }

@@ -49,7 +49,7 @@ export function InputPanel(p: Props) {
       </CardHeader>
       <CardContent>
         <Tabs value={p.mode} onValueChange={(v) => p.onMode(v as Mode)}>
-          <TabsList className="h-auto max-w-full flex-wrap">
+          <TabsList className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
             <TabsTrigger value="lookup">
               <SearchIcon />
               Transaction hash

@@ -18,7 +18,7 @@ function savedSlots(prefix: string) {
 export const slots = () => savedSlots(hegotaPrefix)
 
 // Old vaults remain readable without contacting the retired chain.
-function archive(vault: WalletDriver["vault"]): WalletDriver {
+function archive(vault: WalletDriver["vault"], next: number): WalletDriver {
   const keys = keyring(vault)
   const retired = () => {
     throw Error(
@@ -33,6 +33,7 @@ function archive(vault: WalletDriver["vault"]): WalletDriver {
     create: retired,
     recover: retired,
     restore: retired,
+    addAccount: async () => next,
     archiveBackup: {
       async restore(file, password, protection) {
         const { record } = await keys.unpack(file, password)
@@ -60,14 +61,15 @@ export function openWallet(query: URLSearchParams) {
   const prefix = "qrypt.wallet." + (old ? daisugiLean.id : hegotaId) + "."
   const slots = () => savedSlots(prefix)
   const saved = slots()
-  const number = Number(query.get("account") ?? saved[0] ?? 1)
+  // With nothing saved, a bookmark to any account opens a new wallet.
+  const number = saved.length ? Number(query.get("account") ?? saved[0]) : 1
   const available = saved.length ? saved[saved.length - 1] + 1 : 1
   if (!Number.isSafeInteger(number) || number > 999999 || (!saved.includes(number) && number !== available)) return null
   const vaultAt = (n: number) => accountVault(prefix, n)
   const vault = vaultAt(number)
   return {
     number,
-    driver: old ? archive(vault) : hegotaDriver(vault, { slot: number, slots, vaultAt }),
+    driver: old ? archive(vault, available) : hegotaDriver(vault, { slot: number, slots, vaultAt }),
     slots,
   }
 }

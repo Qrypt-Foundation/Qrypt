@@ -3,8 +3,8 @@ import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { broadcast, chain, client, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call } from "./_chain.js"
-import { bookGrant, bursting, BURST_MESSAGE, clientIp, dropGrant, grantOf, knownFull, limited, ONBOARD_LIMIT_MESSAGE, type Grant } from "./_limits.js"
+import { broadcast, chain, client, eoaPrice, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call } from "./_chain.js"
+import { bookGrant, bursting, BURST_MESSAGE, clientIp, dropGrant, grantOf, knownFull, limited, MOVED_MESSAGE, ONBOARD_LIMIT_MESSAGE, type Grant } from "./_limits.js"
 import { serially } from "./_store.js"
 
 export const config = { maxDuration: 60 }
@@ -12,7 +12,7 @@ export const config = { maxDuration: 60 }
 const STARTER_USDC = 100_000_000n
 /** Below this an account may not cover one network fee, so it gets the starter grant again. 1 test USDC is several fees. */
 const REGRANT_BELOW = 1_000_000n
-/** The reference client measures a v3 deploy at 762,098 (703,800 of it state gas: code deposit and two fresh slots). */
+/** A v3 deploy uses 945,710 on devnet-1, most of it state gas: code deposit and two fresh slots. */
 const DEPLOY_GAS_FLOOR = 1_200_000n
 const MINT_GAS_FLOOR = 300_000n
 /** How long a request waits for the chain, well inside `maxDuration`. */
@@ -39,7 +39,20 @@ const counted = <T>(job: Promise<T>): Promise<T> =>
     throw new Paused("new wallets are paused, because the service that counts them does not answer. Try again later")
   })
 
-type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit"
+/**
+ * Nothing goes out for a while after the node refused a grant, since each try costs two store writes and the month has 2,000:
+ * a minute at first, then twice as long each time, up to half an hour. A grant that goes out ends it.
+ */
+const paused = { until: 0, ms: 0 }
+function pause() {
+  paused.ms = Math.min(Math.max(60_000, 2 * paused.ms), 30 * 60_000)
+  paused.until = Date.now() + paused.ms
+}
+/** Forgets the pause, as a new instance would. For tests. */
+export const resume = () => void Object.assign(paused, { until: 0, ms: 0 })
+const PAUSED_MESSAGE = "New wallets are paused for the moment. Try again later."
+
+type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit" | "paused"
 
 /**
  * Sends what `account` still needs, the deployment and the starter mint or the mint alone, unless a grant is on its way. It
@@ -51,6 +64,7 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
   if (await isReady(account, deployed)) return "ready"
   let last = granted.get(account)
   if (!last && knownFull(ip)) return "limit"
+  if (!last && Date.now() < paused.until) return "paused"
   last ??= await counted(grantOf(account))
   if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
 
@@ -60,6 +74,12 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
     ...(deployed ? [] : [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)]),
     gasFor(from, mint, MINT_GAS_FLOOR),
   ])
+  const [block, held] = await Promise.all([client.getBlock(), client.getBalance({ address: from })])
+  if (held < calls.reduce((sum, c) => sum + c.gas, 0n) * eoaPrice(block.baseFeePerGas ?? 0n)) {
+    console.error(`Onboarding is paused: ${from} is out of test ETH`)
+    pause()
+    return "paused"
+  }
   for (let attempt = 0; ; attempt++) {
     const signed = await signNext(key, calls)
     const { hash } = signed[signed.length - 1]
@@ -72,13 +92,19 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
         await broadcast(t.raw)
         spendNonce(key, t.nonce)
       }
+      paused.ms = 0
       return { deploy: deployed ? null : signed[0].hash }
     } catch (err) {
       if (refused(err)) {
         granted.delete(account)
         await counted(dropGrant(ip, account, hash))
       }
-      if (attempt >= 2 || !nonceTaken(err)) throw err
+      if (attempt >= 2 || !nonceTaken(err)) {
+        if (!refused(err)) throw err
+        console.error(`Onboarding is paused, the node refused a grant: ${reason(err)}`)
+        pause()
+        return "paused"
+      }
       spendNonce(key, signed[0].nonce)
     }
   }
@@ -112,7 +138,8 @@ async function landed(account: Address, deploy: Hex | null, until: number): Prom
  * request waits 45 seconds at most, then answers 502, and the grant still lands. Each grant is two store reads and one write,
  * and without the store none goes out (503). A network (IP address) may take
  * ONBOARD_IP_LIMIT (default 5) grants a UTC day, to new accounts or old; the next one gets 429
- * `{ error, code: "onboard-limit" }`.
+ * `{ error, code: "onboard-limit" }`. When the key is out of test ETH or the node refuses, new grants pause and callers get 503
+ * `{ error, code: "onboard-paused" }`, which the wallet does not repeat on its own.
  */
 export async function POST(request: Request): Promise<Response> {
   const until = Date.now() + WAIT_MS
@@ -131,6 +158,8 @@ export async function POST(request: Request): Promise<Response> {
   } catch {
     return json({ error: "expected a JSON body" }, 400)
   }
+  // Devnet-0's keys had 36 bytes, so this is a page or an extension from before the move.
+  if (isHex(pk) && size(pk) === 36) return limited(MOVED_MESSAGE, "network-moved", 400)
   if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
 
   const { address: account } = identityV3(pk)
@@ -139,6 +168,7 @@ export async function POST(request: Request): Promise<Response> {
     // One at a time per instance, since they share the EOA's nonce. The wait for the chain is outside the queue.
     const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request)))
     if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
+    if (sent === "paused") return limited(PAUSED_MESSAGE, "onboard-paused", 503)
     if (sent !== "ready") await landed(account, typeof sent === "object" ? sent.deploy : null, until)
     return json({ account, created: typeof sent === "object" && sent.deploy !== null })
   } catch (err) {
