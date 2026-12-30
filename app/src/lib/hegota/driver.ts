@@ -77,6 +77,7 @@ import {
   type Fees,
   type SponsorTerms,
   LATE_BLOCKS,
+  HAS_ETH,
   STATION_SILENT,
   TO_SEND_NOW,
   about,
@@ -401,6 +402,9 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
     if (!idle || !a?.raw || a.nonce !== String(nonce)) return
     const { hash, raw } = a
     const paid = funds >= needs(decodeHegota(raw), a.via)
+    // Nobody took it, so the test ETH is the user's own. Its bytes also repay the sponsor, which has paid nothing.
+    if (paid && a.via === "station" && !a.seen)
+      return update(address, hash, () => ({ status: "delayed", why: HAS_ETH }))
     if (!paid && (a.via !== "station" || shown.has(hash) || Date.now() < (resting.get(hash)?.until ?? 0))) return
     try {
       if (paid) await offer(address, hash, () => broadcast(raw))
@@ -535,6 +539,8 @@ const MAX_ACCOUNTS = 10
 const ACCOUNT_GAP = 3
 
 const agreedKey = (account: Address) => profile + ".agreed." + account
+/** Stands in the note's place once a move that was agreed to has failed on chain, so that another one needs another yes. */
+const FAILED = "failed"
 /** Notes the fee the user agreed to for finishing a restore, until the move to the fresh key has landed. */
 const agree = (account: Address, fee: Fee) =>
   keep(localStorage, agreedKey(account), JSON.stringify([String(fee.maximumFee), fee.sponsorFee === undefined ? null : String(fee.sponsorFee)]))
@@ -542,6 +548,8 @@ const agree = (account: Address, fee: Fee) =>
 function withinAgreed(account: Address, now: Review): Review {
   const stored = localStorage.getItem(agreedKey(account))
   if (!stored) return now
+  if (stored === FAILED)
+    throw new FeeChanged("The move to a fresh key did not go through, and its network fee may have been charged. To try again costs this. " + feeLine(now), () => agree(account, now))
   const [eth, repay] = JSON.parse(stored) as [string, string | null]
   if (now.maximumFee <= BigInt(eth) && (now.sponsorFee ?? 0n) <= BigInt(repay ?? 0)) return now
   throw new FeeChanged("The fee for the move to a fresh key has changed, and nothing was charged. " + feeLine(now), () => agree(account, now))
@@ -949,6 +957,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         securing = followed.securing
       } else if (identityV3(key.pk).address !== key.account)
         throw Error("This key does not match the account.")
+      // The move landed, perhaps in a tab that has closed since.
+      if (!securing) localStorage.removeItem(agreedKey(key.account))
       const live = await sponsorTerms()
       const authorize = async (message: string) => {
         const tag = (await head()).number
@@ -1560,6 +1570,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 }
             }
             const done = await settled(key.account, underway() ?? (await send()))
+            if (done.status !== "included" && localStorage.getItem(agreedKey(key.account)))
+              localStorage.setItem(agreedKey(key.account), FAILED)
             if (done.status !== "included")
               throw Error("Securing your wallet did not go through. Try again.")
             // An upstream behind the one that answered the receipt may still report the old key for a few blocks.

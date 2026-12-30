@@ -21,6 +21,11 @@ const wait = async (what: string, done: () => boolean | Promise<boolean>, ms = 6
   for (const end = Date.now() + ms; !(await done()); await new Promise((r) => setTimeout(r, 200))) if (Date.now() > end) assert.fail("timed out waiting for " + what);
 };
 const UNIT = 1_000_000n;
+/** Waits until the account runs on the second key of its phrase. Derive it before the wallet starts. */
+async function freshKey(chain: Chain, address: Address, phrase: string) {
+  const key = await pkOf(phrase, 0, 1);
+  await wait("the fresh key", () => chain.keys.get(address) === key);
+}
 const spent = (w: World, account: Address, nonce: bigint) => w.chain.mined.filter((m) => lower(m.tx.sender) === account && m.tx.nonce === nonce);
 /** What a frame transaction looks like, frame by frame. */
 const layout = (tx: HegotaTx) =>
@@ -934,8 +939,9 @@ scenario("two devices before the first payment", async (w) => {
   await other.visit("#send");
   await other.see(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
   assert.equal(await other.page.locator("#asset").count(), 0, "no payment before that");
+  await pkOf(phrase, 0, 1);
   await other.click("Finish restoring");
-  await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
+  await freshKey(chain, address, phrase);
   assert.equal(chain.held(USDC, RECIPIENT), 0n, "nothing is paid with a key another device may hold");
   await other.visit();
   await other.address();
@@ -964,6 +970,7 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
     chain.fund(address, 10n ** 18n);
     return deploy(...a);
   };
+  await pkOf(phrase, 0, 1);
   await other.click("Finish restoring");
   await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
   assert.equal(chain.offered.length, 0);
@@ -972,10 +979,52 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.see("has changed, and nothing was charged");
   assert.equal(chain.offered.length, 0);
   await other.click("Accept this fee");
-  await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
+  await freshKey(chain, address, phrase);
   assert.equal(chain.held(USDC, address), 100n * UNIT);
   ok("a fee agreed in test USDC is not taken in test ETH without another yes");
   await other.context.close();
+});
+
+scenario("a restore whose move fails on chain", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  chain.failing = true;
+  await pkOf(phrase, 0, 1);
+  await other.click("Finish restoring");
+  await other.see("Securing your wallet did not go through.");
+  chain.failing = false;
+  const sent = chain.offered.length;
+  await other.page.reload();
+  await other.see(/did not go through, and its network fee may have been charged\. To try again costs this\. /);
+  assert.equal(chain.offered.length, sent, "a reload charges nothing");
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("a failed move is tried again only after another yes");
+  await other.context.close();
+});
+
+scenario("own test ETH after a silent station", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { ...SILENT };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/so this has not gone out.*To send now, add test ETH/);
+  chain.fund(address, 10n ** 16n);
+  chain.head++;
+  await d.visit();
+  await d.see("The account has test ETH for the network fee now, so review it again to pay with that.");
+  assert.equal(chain.offered.length, 0, "its bytes also repay the sponsor, which has paid nothing");
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  assert.deepEqual([chain.held(USDC, RECIPIENT), chain.held(USDC, SPONSOR)], [UNIT, 0n]);
+  ok("the payment that repays the sponsor stays here, and the new one is paid in test ETH alone");
 });
 
 scenario("a dapp request to a wallet restored before its first payment", async (w) => {
@@ -1001,6 +1050,7 @@ scenario("a dapp request to a wallet restored before its first payment", async (
   const p = await popup;
   await p.getByText(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/).waitFor();
   assert.equal(await p.getByRole("button", { name: "Sign and send" }).count(), 0);
+  await pkOf(phrase, 0, 1);
   await p.getByRole("button", { name: "Finish restoring" }).click();
   await p.getByRole("button", { name: "Sign and send" }).waitFor({ timeout: 120_000 });
   assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 1));

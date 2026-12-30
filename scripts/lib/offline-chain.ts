@@ -144,7 +144,7 @@ export class Chain {
       if (f.data === "0x") continue;
       if (to === sender) {
         const { functionName, args } = decodeFunctionData({ abi: ACCOUNT_V3_ABI, data: f.data });
-        if (functionName === "rotate") this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
+        if (functionName === "rotate" && !this.failing) this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
         calls.push(functionName);
         continue;
       }
@@ -475,10 +475,16 @@ export class Device {
   }
 }
 /** A public key of a phrase, derived here the way the wallet does. */
+const pks = new Map<string, Hex>();
+/** Takes seconds, and this process also answers the wallet's requests: ask for a key before the wallet is waiting. */
 export async function pkOf(phrase: string, path: number, index: number) {
+  const name = [phrase, path, index].join();
+  const known = pks.get(name);
+  if (known) return known;
   const d = await phraseDeriver(phraseToEntropy(phrase));
   const pk = toHex(new LeanSphincs(Uint8Array.from(Buffer.from(d.at(path, index).slice(2), "hex"))).publicKey);
   d.wipe();
+  pks.set(name, lower(pk) as Hex);
   return lower(pk) as Hex;
 }
 export const launch = () => chromium.launch({ channel: "chromium", headless: true });
