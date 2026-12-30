@@ -42,6 +42,8 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     takesFrames: false,
     /** Answers the next EIP-1559 transaction with this error, or with a dropped connection after taking it. */
     next: null as { refuse: string } | "take-and-hang-up" | null,
+    /** Asked before each EIP-1559 transaction is taken, and may set `next` for it. */
+    before: null as ((t: { to: string; nonce: number; data: Hex }) => void | Promise<void>) | null,
     mine() {
       for (const t of s.pool.sort((a, b) => a.nonce - b.nonce)) apply(t);
       s.pool = [];
@@ -71,10 +73,11 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
   }
   async function take(raw: Hex): Promise<Hex> {
     if (raw.startsWith("0x06")) return takeFrames(raw);
+    const tx = parseTransaction(raw);
+    await s.before?.({ to: tx.to!.toLowerCase(), nonce: tx.nonce ?? 0, data: tx.data ?? "0x" });
     const fault = s.next;
     s.next = null;
     if (fault && fault !== "take-and-hang-up") throw Error(fault.refuse);
-    const tx = parseTransaction(raw);
     const from = (await recoverTransactionAddress({ serializedTransaction: raw as `0x02${string}` })).toLowerCase();
     const t = { hash: keccak256(raw), from, to: tx.to!.toLowerCase(), nonce: tx.nonce ?? 0, value: tx.value ?? 0n, data: tx.data ?? "0x" };
     if (s.pool.some((x) => x.hash === t.hash)) throw Error("already known");

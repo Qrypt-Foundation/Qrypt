@@ -50,6 +50,10 @@ let skew = 0;
 const realNow = Date.now;
 Date.now = () => realNow() + skew;
 const wait = (ms: number) => void (skew += ms);
+/** Waits for real, up to ten seconds. */
+async function until(done: () => boolean) {
+  for (let i = 0; i < 1_000 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+}
 const node = await startNode(network.chainId, deployment.usdc as Address);
 const sponsorKey = generatePrivateKey();
 const onboardKey = generatePrivateKey();
@@ -99,7 +103,7 @@ function reset(account: Address = alice.address, eth = 0n) {
   budget.forget();
   limits.forgetCounts();
   onboard.resume();
-  Object.assign(node, { auto: true, pool: [], accepted: [], next: null, showsPending: false, frames: [], takesFrames: false });
+  Object.assign(node, { auto: true, pool: [], accepted: [], next: null, before: null, latencyMs: 0, showsPending: false, frames: [], takesFrames: false });
   node.eth.set(SPONSOR, 10n ** 18n);
   node.eth.set(chain.onboard.toLowerCase(), 10n ** 18n);
   fresh(account, eth);
@@ -768,6 +772,127 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   for (const [name, route, most] of [["onboard", onboard, 60], ["station", station, 60], ["sponsor", sponsor, 30], ["recovery", recovery, 30], ["faucet", faucet, 30], ["push", push, 30], ["hegota", relay, 30]] as const)
     if (route.config.maxDuration !== most) check(false, `S6: /api/${name} sets maxDuration ${most}`);
   check(true, "S6: every route sets its maxDuration, 60 s for onboarding and the station, 30 s for the rest");
+}
+{
+  // Everyone who waits is granted together. `node.latencyMs` keeps the first one busy while the others arrive.
+  const wallets = (n: number) => Array.from({ length: n }, () => ("0x" + randomBytes(40).toString("hex")) as Hex);
+  const operator = chain.onboard.toLowerCase();
+  const start = () => {
+    reset();
+    node.latencyMs = 5;
+    return node.nonce.get(operator) ?? 0;
+  };
+  const together = (pks: Hex[], ip = (i: number) => `198.18.20.${i + 1}`) => costOf(() => Promise.all(pks.map((pk, i) => join(pk, ip(i)))));
+  const mints = (pk: Hex) => node.accepted.filter((t) => t.to === USDC.toLowerCase() && t.data.includes(identityV3(pk).address.slice(2).toLowerCase())).length;
+  const funded = (pks: Hex[]) => pks.every((pk) => mints(pk) === 1 && node.code.has(identityV3(pk).address) && node.usdc.get(identityV3(pk).address) === 100_000_000n);
+  /** Whether everything the node took has the nonces after `from`, one after another. Behind a gap nothing would ever land. */
+  const inOrder = (from: number) => node.accepted.every((t, i) => t.nonce === from + i);
+  /** Whether the store knows each wallet by the transaction that did go out. */
+  const known = (pks: Hex[]) => {
+    const { grants } = JSON.parse(blob.blobs.get(`limits/${chain.chainId}/onboard.json`)!.body) as { grants: Record<string, { hash: string }> };
+    return Object.keys(grants).length === pks.length && pks.every((pk) => node.accepted.some((t) => t.hash === grants[identityV3(pk).address.toLowerCase()]?.hash));
+  };
+  const statuses = (rs: { status: number }[]) => rs.map((r) => r.status).join();
+
+  let from = start();
+  const eight = wallets(8);
+  const all = await together(eight);
+  check(all.result.every((r) => r.status === 200 && r.body.created) && funded(eight) && inOrder(from) && known(eight) && count() === 8 && all.advanced === 2, `eight wallets at once: the first is a group and the other seven are one, for ${all.advanced} store writes`);
+
+  from = start();
+  const many = wallets(25);
+  const long = await together(many);
+  check(long.result.every((r) => r.status === 200) && funded(many) && inOrder(from) && count() === 25 && long.advanced === 3, "of more than twenty who wait, the rest are the next group");
+
+  from = start();
+  const office = wallets(9);
+  const shared = await together(office, (i) => (i === 4 ? "198.18.21.2" : "198.18.21.1"));
+  const [ok, no] = [office.filter((_, i) => shared.result[i].status === 200), office.filter((_, i) => is(shared.result[i], 429, "onboard-limit"))];
+  check(ok.length === 6 && no.length === 3 && ok.includes(office[4]) && funded(ok) && !no.some(mints) && inOrder(from) && known(ok) && count() === 6, `five grants for one network inside one group too, and another network in it goes on (${statuses(shared.result)})`);
+
+  from = start();
+  const twice = wallets(3);
+  const pairs = await together([...twice, ...twice]);
+  check(pairs.result.every((r) => r.status === 200) && pairs.result.filter((r) => r.body.created).length === 3 && funded(twice) && inOrder(from) && count() === 3, "the same wallets asking twice at once are granted once each");
+
+  // One the node refuses, in the middle.
+  const about = (pk: Hex) => pk.slice(2).toLowerCase();
+  from = start();
+  const six = wallets(6);
+  node.before = (t) => void (t.data.includes(about(six[3])) && (node.next = { refuse: "intrinsic gas too low" }));
+  const middle = await together(six);
+  const rest = six.filter((_, i) => i !== 3);
+  check(is(middle.result[3], 503, "onboard-paused") && middle.result.filter((r) => r.status === 200).length === 5 && funded(rest) && !mints(six[3]) && inOrder(from) && known(rest) && count() === 5, `one that the node refuses fails alone, is not counted, and leaves no gap in the nonces (${statuses(middle.result)})`);
+  node.before = null;
+  check((await join(six[3], "198.18.20.4")).status === 200, "and the next request does not find new wallets paused");
+  from = start();
+  const last = wallets(4);
+  const mintTo = identityV3(last[1]).address.slice(2).toLowerCase();
+  node.before = (t) => void (t.to === USDC.toLowerCase() && t.data.includes(mintTo) && (node.next = { refuse: "intrinsic gas too low" }));
+  const half = await together(last);
+  check(statuses(half.result) === "200,503,200,200" && inOrder(from) && count() === 3, "the same when only its second transaction is refused");
+
+  start();
+  const none = wallets(8);
+  node.before = () => void (node.next = { refuse: "insufficient funds" });
+  let tries = 0;
+  const poor = await together(none, (i) => (tries++, `198.18.22.${i}`));
+  check(poor.result.every((r) => is(r, 503, "onboard-paused")) && !node.accepted.length && count() === 0 && poor.advanced <= 4, `a node that refuses everyone pauses onboarding for ${poor.advanced} store writes, and nobody is counted`);
+
+  // Another instance takes nonces in the middle.
+  from = start();
+  const raced = wallets(6);
+  const theirs: number[] = [];
+  node.before = ({ nonce }) => {
+    if (![3, 4, 8].includes(nonce - from) || theirs.includes(nonce)) return;
+    theirs.push(nonce);
+    node.nonce.set(operator, nonce + 1);
+  };
+  const race = await together(raced);
+  const nonces = [...node.accepted.map((t) => t.nonce), ...theirs].sort((a, b) => a - b);
+  check(theirs.length === 3 && race.result.every((r) => r.status === 200) && funded(raced) && nonces.every((n, i) => n === from + i) && known(raced) && count() === 6, "nonces that another instance takes in the middle cost nobody the grant, and the store ends with what went out");
+
+  // The node takes one and its answer is lost: once while it waits, once when it has landed.
+  for (const auto of [false, true]) {
+    from = start();
+    node.auto = auto;
+    const five = wallets(5);
+    let sent = 0;
+    node.before = () => void (++sent === 5 && (node.next = "take-and-hang-up"));
+    const asked = together(five);
+    if (!auto) {
+      await until(() => node.pool.length === 10);
+      node.mine();
+    }
+    const lost = await asked;
+    check(sent === 11 && lost.result.every((r) => r.status === 200) && funded(five) && inOrder(from) && count() === 5, `a lost answer in the middle: the same bytes go out again and nobody gets two grants (${auto ? "landed" : "in the pool"})`);
+  }
+
+  // Test ETH comes from the same key: in this instance, and in another one.
+  const second = { faucet: await import("../app/api/faucet.ts?instance=2" as string), chain: (await import("../app/api/_chain.ts?instance=2" as string)).chain };
+  second.chain.onboard = chain.onboard;
+  check(second.chain !== chain && second.faucet.POST !== faucet.POST, "the second instance has a memory of its own");
+  for (const [where, route] of [["this instance", faucet], ["another one", second.faucet]] as const) {
+    from = start();
+    node.auto = false;
+    const seven = wallets(7);
+    const lucky = Array.from({ length: 3 }, (_, i) => acct(970 + i));
+    lucky.forEach((a) => fresh(a));
+    const asked = together(seven);
+    const drips = Promise.all(
+      lucky.map(async (account, i) => {
+        await until(() => node.pool.length >= 2 + 3 * i);
+        return call(route.POST, "POST", { account }, { ip: `198.18.23.${i}` });
+      }),
+    );
+    const given = await drips;
+    await until(() => node.pool.length === 17);
+    const lined = node.pool.map((t) => t.nonce).sort((a, b) => a - b);
+    node.mine();
+    const both = await asked;
+    check(given.every((r) => r.status === 200) && lucky.every((a) => node.eth.get(a) === faucet.DRIP_WEI) && both.result.every((r) => r.status === 200) && funded(seven) && lined.every((n, i) => n === from + i) && known(seven) && count() === 7, `test ETH from ${where} while a group goes out: all three gifts and all seven grants land`);
+  }
+  reset();
 }
 
 // ---- Recovery and push --------------------------------------------------------------------------------------------------
