@@ -21,7 +21,7 @@ const UNIT = [
   "pnpm check:api",
 ];
 const BROWSER: Record<string, string[]> = {
-  "Browser: inspector and extension": ["tsx scripts/e2e-inspector.ts", "tsx scripts/e2e-extension-offline.ts", "tsx scripts/check-extension-zip.ts"],
+  "Browser: inspector and extension": ["tsx scripts/e2e-inspector.ts", "tsx scripts/e2e-extension-offline.ts", "tsx scripts/check-extension-zip.ts", "tsx scripts/e2e-startup-offline.ts"],
 };
 /** One CI job for each share of a long suite. The suite deals its scenarios out itself (scripts/lib/pick.ts), so none is left out. */
 const split = (name: string, script: string, shares: number) => {
