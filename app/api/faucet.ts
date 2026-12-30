@@ -1,6 +1,7 @@
-import { isAddress, type Address, type Hex } from "viem"
+import { isAddress, isHex, size, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
-import { RUNTIME_V3 } from "../../packages/protocol/src/hegota-account/v3.js"
+import { identityV3, RUNTIME_V3 } from "../../packages/protocol/src/hegota-account/v3.js"
+import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { json } from "./_account-auth.js"
 import { broadcast, chain, client, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, spendNonce } from "./_chain.js"
 import { bookDrip, bursting, BURST_MESSAGE, clientIp, DRIP_LIMITS, dropDrip, limited } from "./_limits.js"
@@ -15,10 +16,10 @@ export const DRIP_WEI = 10n ** 16n
 const RESERVE_WEI = 3n * 10n ** 17n
 
 /**
- * POST { account } -> { sent, wei }: 0.01 test ETH for a Qrypt account, from the onboarding key.
+ * POST { account, pk? } -> { sent, wei }: 0.01 test ETH for a Qrypt account, from the onboarding key.
  *
  * The network's own faucet refuses every address that has code ("address is a contract"), and a Qrypt account has code from
- * its first minute, so it can never be used from the wallet. Only a deployed account v3 gets any, once a day, five a day for
+ * its first minute, so it can never be used from the wallet. Only an account v3 gets any, or its address before the first payment, which `pk`, its first key, proves. It gets some once a day, five a day for
  * one network address and thirty in all. Sending ETH to an address harms nobody, so no signature is asked for.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -29,8 +30,11 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   let to: unknown
+  let pk: unknown
   try {
-    to = ((await request.json()) as { account?: unknown } | null)?.account
+    const body = (await request.json()) as { account?: unknown; pk?: unknown } | null
+    to = body?.account
+    pk = body?.pk
   } catch {
     return json({ error: "expected a JSON body" }, 400)
   }
@@ -38,7 +42,8 @@ export async function POST(request: Request): Promise<Response> {
   const account = to.toLowerCase() as Address
   try {
     const [code, held, reserve] = await Promise.all([client.getCode({ address: account }), client.getBalance({ address: account }), client.getBalance({ address: chain.onboard })])
-    if (code?.toLowerCase() !== RUNTIME_V3.toLowerCase()) return json({ error: "only a Qrypt account on this network can ask for test ETH" }, 400)
+    const own = (code ?? "0x") === "0x" ? isHex(pk) && size(pk) === PK_LEN && identityV3(pk).address === account : code?.toLowerCase() === RUNTIME_V3.toLowerCase()
+    if (!own) return json({ error: "only a Qrypt account on this network can ask for test ETH" }, 400)
     if (held >= DRIP_WEI) return limited("This account already has test ETH.", "faucet-limit", 429)
     if (reserve < RESERVE_WEI + DRIP_WEI) return limited(DRIP_LIMITS.day, "faucet-limit", 503)
     return await serially("onboard", () => send(key, account, clientIp(request)))

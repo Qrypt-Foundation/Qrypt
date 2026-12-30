@@ -1,6 +1,7 @@
 import { isAddress } from "viem"
 import { isPushEndpoint, pushMessage, type PushRecord } from "../src/lib/push-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
+import { stands } from "./_chain.js"
 import { bursting, BURST_MESSAGE, clientIp, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp } from "./_limits.js"
 import { subscribe } from "./_push.js"
 import { keepsRecords } from "./_store.js"
@@ -42,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!freshTimestamp(ts)) return json({ error: "stale or missing timestamp" }, 400)
   const authorized = await accountSigned(record.account, pushMessage(record, ts), auth)
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
-  if (!authorized.deployed) return json({ error: "this account is not set up yet" }, 409)
+  if (!(await stands(record.account, authorized.deployed).catch(() => false))) return json({ error: "this account is not set up yet" }, 409)
   if (!recordsPerIp.take(clientIp(request)) || !recordsPerAccount.take(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
   // Store exactly the fields we validated, nothing else from the request.
   const stored: PushRecord = {

@@ -227,9 +227,9 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 | --- | --- | --- | --- |
 | Deployer | `.qpay/hegota-deployer.key`, on devnet-1 `.qpay/hegota-1-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
 | Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups. Keep a few days of its daily cap on it and no more: see [Fund the sponsor](#fund-the-sponsor) |
-| Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` and `/api/faucet` (`ONBOARD_KEY`) | Yes. Two transactions per new account, and the test ETH accounts ask for |
+| Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` and `/api/faucet` (`ONBOARD_KEY`) | Yes. One transaction at sign-up, one at the first payment, and the test ETH accounts ask for |
 
-`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. The onboard key also gives accounts their test ETH (`/api/faucet`): 0.01 each, once a day, 0.3 a day in all, and never its last 0.3. **The network's own faucet cannot do that. It refuses every address that has code, and a Qrypt account has code from its first minute.** Never link users to it. When the onboard key runs dry, nobody can create a wallet. [`watch.yml`](../.github/workflows/watch.yml) looks at both once a day and fails when one is low, when the chain stands still or when it was started again. `node scripts/check-funds.mjs` does the same by hand.
+`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. The onboard key also gives accounts their test ETH (`/api/faucet`): 0.01 each, once a day, 0.3 a day in all, and never its last 0.3. **The network's own faucet cannot do that. It refuses every address that has code, which a Qrypt account has from its first payment on.** Link to it only before that, as the wallet does. When the onboard key runs dry, nobody can create a wallet. [`watch.yml`](../.github/workflows/watch.yml) looks at both once a day and fails when one is low, when the chain stands still or when it was started again. `node scripts/check-funds.mjs` does the same by hand.
 
 ### Fund the sponsor
 
@@ -313,7 +313,8 @@ The project is on the Hobby plan.
 | --- | ---: | ---: |
 | The day's first payment | 1 | 1 |
 | Any later payment | 0 | 0, or 1 on an instance's first |
-| A new wallet, or up to 20 that ask at once | 1, or 2 when a transaction had to be signed again | 2, or 3 then |
+| A new wallet, or the first payment of one, which creates its account | 1 | 2 |
+| Up to 20 of them that ask at once | 1, or 2 when a transaction had to be signed again | 2, or 3 then |
 | The first recovery save of a passkey | 2 | 3 |
 | Any later save | 1 | 2, or 3 on an instance's first |
 | A passkey recovery lookup | 0 | 1, 2 on an instance's first, or 0 within half a minute of the last |
@@ -321,7 +322,7 @@ The project is on the Hobby plan.
 | Test ETH for an account | 1 | 1 |
 | The push watcher, in a month | 0 | at most 4,464, near 0 when the cache holds |
 
-That leaves about 1,960 writes a month. A new wallet that saves passkey recovery uses three of them and one that also turns on notifications four, so about 490 to 650 such wallets. When many instances write one document at once, a write that lost the race is tried again and may count too.
+That leaves about 1,960 writes a month. A new wallet that pays once uses two, three to five with passkey recovery and notifications, so about 390 to 980 such wallets. When many instances write one document at once, a write that lost the race is tried again and may count too.
 
 - **Lookups have a budget.** Anyone can ask for a recovery record, and an unknown one still costs a read. Each function instance reads at most 60 a day: 30 for passkeys known to have a record, 10 for wallets that save while their account is still being set up, and 20 for all others. So strangers who guess cannot use up the reads of people with a wallet. One network gets 15 of them and one passkey 8. The known ones come from `recovery/index.json`, a list of hashed ids that an instance reads at most every two hours. That is about 2,230 reads a month for an instance that never restarts. After that lookups answer 429 until midnight UTC and saves go on. The count is in memory, so it starts over with each instance: about four instances a day, each used up, would reach the monthly limit. The firewall rule below slows such a caller down, and only Pro removes the block.
 - **How to watch it:** Observability, Blob in the dashboard. Vercel also emails the owner near a limit. Look at it weekly, and daily after an announcement.
