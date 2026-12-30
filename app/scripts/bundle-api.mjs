@@ -44,7 +44,7 @@ async function main() {
   names.forEach((name, i) => {
     const entry = [
       "// @ts-nocheck",
-      `export const config = ${JSON.stringify(loaded[i].config ?? {})}`,
+      ...(loaded[i].config ? [`export const config = ${JSON.stringify(loaded[i].config)}`] : []),
       `export * from "../api-dist/${name}.mjs"`,
       "// Vercel ships the files it sees named, and stack traces need this one.",
       `new URL("../api-dist/${name}.mjs.map", import.meta.url)`,

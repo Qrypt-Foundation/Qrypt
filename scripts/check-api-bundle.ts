@@ -47,13 +47,13 @@ try {
     const imported = [...bundle.matchAll(/^import .*?"([^"]+)";/gm)].map(([, from]) => from.replace(/^node:/, ""));
     const now = await import(pathToFileURL(at("api", `${name}.ts`)).href);
     const was = await import(pathToFileURL(join(root, "app/api", `${name}.ts`)).href);
-    const seconds = was.config.maxDuration;
+    const config = was.config && JSON.stringify(was.config);
     check(
       // Vercel reads `config` out of the entry's text, without running it.
-      readFileSync(at("api", `${name}.ts`), "utf8").includes(`export const config = {"maxDuration":${seconds}}`) &&
+      readFileSync(at("api", `${name}.ts`), "utf8").includes(config ? `export const config = ${config}\n` : `export * from "../api-dist/${name}.mjs"`) &&
         Object.keys(now).sort().join() === Object.keys(was).sort().join() &&
         imported.every((m) => builtinModules.includes(m)),
-      `/api/${name} keeps its exports and its ${seconds} s, and needs only Node`,
+      `/api/${name} keeps its exports and ${config ?? "no config"}, and needs only Node`,
     );
   }
   const thrower = `const { POST } = await import(${JSON.stringify(pathToFileURL(at("api-dist/hegota.mjs")).href)}); await POST({}).catch((e) => console.log(e.stack))`;
