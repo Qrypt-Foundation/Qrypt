@@ -855,6 +855,16 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   const poor = await together(none, (i) => (tries++, `198.18.22.${i}`));
   check(poor.result.every((r) => is(r, 503, "onboard-paused")) && !node.accepted.length && count() === 0 && poor.advanced <= 4, `a node that refuses everyone pauses onboarding for ${poor.advanced} store writes, and nobody is counted`);
 
+  for (const refuse of ["transaction underpriced", "nonce too high"]) {
+    from = start();
+    node.before = () => void (node.next = { refuse });
+    const [early, later] = wallets(2);
+    const busy = await join(early, "198.18.25.1");
+    node.before = null;
+    onboard.resume();
+    check(is(busy, 503, "onboard-paused") && (await join(later, "198.18.25.2")).status === 200 && inOrder(from) && count() === 1, `a node that answers "${refuse}" has not used the nonce, and the next grant leaves no gap`);
+  }
+
   // Another instance takes nonces in the middle.
   from = start();
   const raced = wallets(6);

@@ -99,8 +99,12 @@ export async function broadcast(raw: Hex): Promise<void> {
 export const refused = (err: unknown) => err instanceof BaseError && Boolean(err.walk((e) => e instanceof RpcRequestError))
 /** An error in one line for the log, in the node's words when it has any. Never for a response. */
 export const reason = (err: unknown) => ((err instanceof BaseError && err.details) || (err as Error).message).split("\n")[0]
-/** The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. */
-export const nonceTaken = (err: unknown) => refused(err) && /nonce|underpriced/i.test((err as Error).message)
+/**
+ * The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. A busy node that finds the
+ * tip too low says "underpriced" as well, and one that sees a gap talks of the nonce. Neither means that the nonce is used, and
+ * stepping past it would leave a gap behind which nothing lands.
+ */
+export const nonceTaken = (err: unknown) => refused(err) && /nonce|replac/i.test(reason(err)) && !/too high|gap|future/i.test(reason(err))
 /** How long to go on with that. Another instance that grants a group of new wallets takes one nonce after another for seconds. */
 export const NONCE_RACE_MS = 15_000
 
