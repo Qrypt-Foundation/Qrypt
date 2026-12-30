@@ -2,7 +2,7 @@ import { isAddress, type Address, type Hex } from "viem"
 import { privateKeyToAccount } from "viem/accounts"
 import { RUNTIME_V3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { broadcast, chain, client, nonceTaken, reason, refused, signNext, spendNonce } from "./_chain.js"
+import { broadcast, chain, client, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, spendNonce } from "./_chain.js"
 import { bookDrip, bursting, BURST_MESSAGE, clientIp, DRIP_LIMITS, dropDrip, limited } from "./_limits.js"
 import { TOP_UP_GAS } from "./_sponsor.js"
 import { serially } from "./_store.js"
@@ -51,14 +51,15 @@ export async function POST(request: Request): Promise<Response> {
 async function send(key: Hex, account: Address, ip: string): Promise<Response> {
   const limit = await bookDrip(ip, account)
   if (limit) return limited(DRIP_LIMITS[limit], "faucet-limit", 429)
-  for (let attempt = 0; ; attempt++) {
+  const until = Date.now() + NONCE_RACE_MS
+  for (;;) {
     const [t] = await signNext(key, [{ to: account, value: DRIP_WEI, gas: TOP_UP_GAS }])
     try {
       await broadcast(t.raw)
       spendNonce(key, t.nonce)
       return json({ sent: t.hash, wei: DRIP_WEI.toString() })
     } catch (err) {
-      if (attempt < 2 && nonceTaken(err)) {
+      if (nonceTaken(err) && Date.now() < until) {
         spendNonce(key, t.nonce)
         continue
       }

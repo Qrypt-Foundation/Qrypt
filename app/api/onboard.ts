@@ -3,8 +3,8 @@ import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { broadcast, chain, client, eoaPrice, hasCode, hasReceipt, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call } from "./_chain.js"
-import { bookGrant, bursting, BURST_MESSAGE, clientIp, dropGrant, grantOf, knownFull, limited, MOVED_MESSAGE, ONBOARD_LIMIT_MESSAGE, type Grant } from "./_limits.js"
+import { broadcast, chain, chainFor, client, eoaPrice, hasCode, hasReceipt, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call, type Signed } from "./_chain.js"
+import { bookGrants, bursting, BURST_MESSAGE, clientIp, knownFull, limited, MOVED_MESSAGE, ONBOARD_LIMIT_MESSAGE, recentGrants, settleGrants, type Grant } from "./_limits.js"
 import { serially } from "./_store.js"
 
 export const config = { maxDuration: 60 }
@@ -54,59 +54,206 @@ const PAUSED_MESSAGE = "New wallets are paused for the moment. Try again later."
 
 type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit" | "paused"
 
+interface Job {
+  account: Address
+  pk: Hex
+  ip: string
+  done: (sent: Sent) => void
+  fail: (err: unknown) => void
+}
+/** Grants in one group. Each is two broadcasts, one after another, and a request has 45 seconds. */
+const GROUP = 20
+let waiting: Job[] = []
+
 /**
- * Sends what `account` still needs, the deployment and the starter mint or the mint alone, unless a grant is on its way. It
- * is counted before it goes out and taken off again if the node refuses it. Both transactions go out together and usually
- * share a block; the mint is harmless if the deploy loses a race (open test token).
+ * Asks for a grant. Grants and gifts of test ETH share the EOA's nonce, so they take turns in this instance. Whoever's turn it
+ * is takes everyone who waits along, since a group reads the chain and the store as often as one grant does.
  */
-async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<Sent> {
+const grant = (key: Hex, account: Address, pk: Hex, ip: string): Promise<Sent> =>
+  new Promise((done, fail) => {
+    const job = { account, pk, ip, done, fail }
+    waiting.push(job)
+    void serially("onboard", async () => {
+      if (!waiting.includes(job)) return
+      // A second request for one account keeps its own turn, and finds there what became of the first.
+      const group = waiting.filter((j, i) => waiting.findIndex((k) => k.account === j.account) === i).slice(0, GROUP)
+      waiting = waiting.filter((j) => !group.includes(j))
+      await grantAll(key, group).catch((err) => group.forEach((j) => j.fail(err)))
+    })
+  })
+
+interface Need {
+  job: Job
+  /** The grant before this one, which is over. */
+  last?: Grant
+  /** What is still to send, and the hash of the last of it. */
+  calls: Call[]
+  hash: Hex
+  /** The deployment, once it is out. */
+  deploy: Hex | null
+}
+
+/** What `job`'s account still needs, the deployment and the starter mint or the mint alone, or why it gets nothing now. */
+async function look(from: Address, { account, pk, ip }: Job, stored: () => ReturnType<typeof recentGrants>): Promise<Omit<Need, "job"> | Sent> {
   const deployed = await hasCode(account)
   if (await isReady(account, deployed)) return "ready"
   let last = granted.get(account)
   if (!last && knownFull(ip)) return "limit"
   if (!last && Date.now() < paused.until) return "paused"
-  last ??= await counted(grantOf(account))
+  last ??= (await stored())[account.toLowerCase()]
   if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
-
-  const from = privateKeyToAccount(key).address
   const mint = { to: chain.usdc, data: encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] }) }
   const calls = await Promise.all([
     ...(deployed ? [] : [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)]),
     gasFor(from, mint, MINT_GAS_FLOOR),
   ])
-  const [block, held] = await Promise.all([client.getBlock(), client.getBalance({ address: from })])
-  if (held < calls.reduce((sum, c) => sum + c.gas, 0n) * eoaPrice(block.baseFeePerGas ?? 0n)) {
+  return { last, calls, hash: "0x", deploy: null }
+}
+
+/**
+ * Broadcasts `t`. Without an answer the very same bytes go out once more, which can only land once. An error that is
+ * `refused` means it is not out. After any other it may be.
+ */
+async function send(t: Signed): Promise<void> {
+  try {
+    return await broadcast(t.raw)
+  } catch (lost) {
+    if (refused(lost)) throw lost
+    // By now it may have landed, and then the node calls its nonce too low.
+    await broadcast(t.raw).catch(async (err) => {
+      if (!refused(err) || !(await hasReceipt(t.hash).catch(() => false))) throw lost
+    })
+  }
+}
+
+/** Signs all that `todo` still needs as the EOA's next transactions. */
+async function signAll(key: Hex, todo: Need[], state: Awaited<ReturnType<typeof chainFor>>): Promise<Signed[]> {
+  const signed = await signNext(key, todo.flatMap((n) => n.calls), state)
+  let end = 0
+  for (const n of todo) n.hash = signed[(end += n.calls.length) - 1].hash
+  return signed
+}
+
+/**
+ * Sends the grants of `todo` in order, and answers each request whose grant is out or may be. Returns the ones that did not
+ * go out, and why. `signed` holds their transactions, or nothing if they must be signed again.
+ *
+ * A transaction goes out only once the node took the one before it. So one that fails leaves no gap in the nonces, and the
+ * rest are signed again without it.
+ */
+async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Need, unknown>> {
+  const dropped = new Map<Need, unknown>()
+  let failed = 0
+  let tookAt = Date.now()
+  try {
+    while (todo.length) {
+      if (!signed.length) signed = await signAll(key, todo, await chainFor(privateKeyToAccount(key).address))
+      const [need] = todo
+      const [t] = signed
+      try {
+        await send(t)
+      } catch (err) {
+        signed = []
+        if (nonceTaken(err) && Date.now() - tookAt < NONCE_RACE_MS) {
+          spendNonce(key, t.nonce)
+          continue
+        }
+        if (nonceTaken(err)) throw err
+        todo = todo.slice(1)
+        if (refused(err)) dropped.set(need, err)
+        else need.job.fail(err)
+        // One account's trouble is its own. Two in a row are the node's or the EOA's.
+        if (++failed > 1 || !todo.length) throw err
+        console.error(`A grant failed, and the others go on: ${reason(err)}`)
+        continue
+      }
+      spendNonce(key, t.nonce)
+      tookAt = Date.now()
+      signed = signed.slice(1)
+      need.calls = need.calls.slice(1)
+      if (need.calls.length) {
+        need.deploy = t.hash
+        continue
+      }
+      need.job.done({ deploy: need.deploy })
+      todo = todo.slice(1)
+      failed = 0
+      paused.ms = 0
+    }
+  } catch (err) {
+    if (refused(err)) {
+      console.error(`Onboarding is paused, the node refused a grant: ${reason(err)}`)
+      pause()
+    }
+    for (const need of todo) dropped.set(need, err)
+  }
+  return dropped
+}
+
+/**
+ * Grants what each account of the group still needs, unless a grant is on its way. All are counted before the first goes out,
+ * and one the node refuses is taken off again. An account's two transactions go out together and usually share a block; the
+ * mint is harmless if the deploy loses a race (open test token).
+ */
+async function grantAll(key: Hex, group: Job[]): Promise<void> {
+  const from = privateKeyToAccount(key).address
+  let reading: ReturnType<typeof recentGrants> | undefined
+  const stored = () => (reading ??= counted(recentGrants()))
+  const looked = await Promise.all(
+    group.map(async (job) => {
+      try {
+        const need = await look(from, job, stored)
+        if (typeof need === "object" && "calls" in need) return { job, ...need }
+        job.done(need)
+      } catch (err) {
+        job.fail(err)
+      }
+    }),
+  )
+  const needs = looked.filter((n) => n !== undefined)
+  if (!needs.length) return
+
+  const [state, held] = await Promise.all([chainFor(from), client.getBalance({ address: from })])
+  let left = held
+  const todo: Need[] = []
+  for (const need of needs) {
+    const cost = need.calls.reduce((sum, c) => sum + c.gas, 0n) * eoaPrice(state.baseFee)
+    if (cost > left) {
+      need.job.done("paused")
+      continue
+    }
+    left -= cost
+    todo.push(need)
+  }
+  if (todo.length < needs.length) {
     console.error(`Onboarding is paused: ${from} is out of test ETH`)
     pause()
-    return "paused"
   }
-  for (let attempt = 0; ; attempt++) {
-    const signed = await signNext(key, calls)
-    const { hash } = signed[signed.length - 1]
-    const booked = await counted(bookGrant(ip, account, hash, last?.hash))
-    if (booked !== "booked") return booked
-    if (granted.size > 1_000) granted.clear()
-    granted.set(account, { at: Date.now(), hash })
-    try {
-      for (const t of signed) {
-        await broadcast(t.raw)
-        spendNonce(key, t.nonce)
-      }
-      paused.ms = 0
-      return { deploy: deployed ? null : signed[0].hash }
-    } catch (err) {
-      if (refused(err)) {
-        granted.delete(account)
-        await counted(dropGrant(ip, account, hash))
-      }
-      if (attempt >= 2 || !nonceTaken(err)) {
-        if (!refused(err)) throw err
-        console.error(`Onboarding is paused, the node refused a grant: ${reason(err)}`)
-        pause()
-        return "paused"
-      }
-      spendNonce(key, signed[0].nonce)
-    }
+  if (!todo.length) return
+
+  const signed = await signAll(key, todo, state)
+  const asked = todo.map((need) => ({ need, ip: need.job.ip, account: need.job.account, hash: need.hash, replaces: need.last?.hash }))
+  const answers = await counted(bookGrants(asked))
+  const booked = asked.filter(({ need }, i) => {
+    const answer = answers[i]
+    if (answer !== "booked") need.job.done(answer)
+    return answer === "booked"
+  })
+  if (granted.size > 1_000) granted.clear()
+  for (const { account, hash } of booked) granted.set(account, { at: Date.now(), hash })
+
+  const dropped = await sendAll(key, booked.map((b) => b.need), booked.length === asked.length ? signed : [])
+  const wrong = booked.filter((b) => dropped.has(b.need) || b.need.hash !== b.hash).map((b) => ({ ...b, sent: dropped.has(b.need) ? undefined : b.need.hash }))
+  for (const { account, sent } of wrong) {
+    if (sent) granted.set(account, { at: Date.now(), hash: sent })
+    else granted.delete(account)
+  }
+  if (wrong.length) {
+    await settleGrants(wrong).catch((err) => console.error(`Grants that did not go out stay counted, the store does not answer: ${reason(err)}`))
+  }
+  for (const [{ job }, err] of dropped) {
+    if (refused(err)) job.done("paused")
+    else job.fail(err)
   }
 }
 
@@ -135,8 +282,8 @@ async function landed(account: Address, deploy: Hex | null, until: number): Prom
  * grant again.
  *
  * Idempotent: a ready account returns `created: false`, and asking again while a grant is on its way waits for that one. A
- * request waits 45 seconds at most, then answers 502, and the grant still lands. Each grant is two store reads and one write,
- * and without the store none goes out (503). A network (IP address) may take
+ * request waits 45 seconds at most, then answers 502, and the grant still lands. Requests that wait together are granted as
+ * one group, for two store reads and one write, and without the store none goes out (503). A network (IP address) may take
  * ONBOARD_IP_LIMIT (default 5) grants a UTC day, to new accounts or old; the next one gets 429
  * `{ error, code: "onboard-limit" }`. When the key is out of test ETH or the node refuses, new grants pause and callers get 503
  * `{ error, code: "onboard-paused" }`, which the wallet does not repeat on its own.
@@ -165,8 +312,8 @@ export async function POST(request: Request): Promise<Response> {
   const { address: account } = identityV3(pk)
   try {
     if (await isReady(account, await hasCode(account))) return json({ account, created: false })
-    // One at a time per instance, since they share the EOA's nonce. The wait for the chain is outside the queue.
-    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request)))
+    // The wait for the chain is outside the queue.
+    const sent = await grant(key, account, pk, clientIp(request))
     if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
     if (sent === "paused") return limited(PAUSED_MESSAGE, "onboard-paused", 503)
     if (sent !== "ready") await landed(account, typeof sent === "object" ? sent.deploy : null, until)

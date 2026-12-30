@@ -134,40 +134,55 @@ const recent = (grants: Record<string, Grant> | undefined) => Object.fromEntries
 /** Networks this instance saw refused today: asking again costs the store nothing. */
 const refusedToday = counter(today, () => 1)
 
-/** The starter grant sent to `account` in the last ten minutes, landed or not. One store read. */
-export async function grantOf(account: Address): Promise<Grant | undefined> {
-  return recent((await peek<Onboarding>(limitsPath("onboard")))?.grants)[account.toLowerCase()]
-}
+/** The starter grants of the last ten minutes, landed or not, by account in lower case. One store read. */
+export const recentGrants = async (): Promise<Record<string, Grant | undefined>> => recent((await peek<Onboarding>(limitsPath("onboard")))?.grants)
+export const grantOf = async (account: Address): Promise<Grant | undefined> => (await recentGrants())[account.toLowerCase()]
 
+export interface Booking {
+  ip: string
+  account: Address
+  hash: Hex
+  /** The hash of an earlier grant the caller knows is over. Any other recent one means another request is already granting. */
+  replaces?: Hex
+}
 /**
- * Counts one grant to `account` against `ip`, before it is sent: one store read and one write. `replaces` is the hash of an
- * earlier grant the caller knows is over; any other recent one means another request is already granting. Every grant
- * counts, the same account's too.
+ * Counts grants against their networks, before they are sent: one store read and one write, however many there are. Every
+ * grant counts, the same account's too.
  */
-export async function bookGrant(ip: string, account: Address, hash: Hex, replaces?: Hex): Promise<"booked" | "limit" | "pending"> {
-  const result = await update<Onboarding, "booked" | "limit" | "pending">(limitsPath("onboard"), (was) => {
+export async function bookGrants(asked: Booking[]): Promise<("booked" | "limit" | "pending")[]> {
+  const results = await update<Onboarding, ("booked" | "limit" | "pending")[]>(limitsPath("onboard"), (was) => {
     const doc = { day: today(), ips: was?.day === today() ? was.ips : {}, grants: recent(was?.grants) }
-    const running = doc.grants[account.toLowerCase()]
-    if (running && running.hash !== replaces) return { result: "pending" }
-    const count = doc.ips[network(ip)] ?? 0
-    if (count >= onboardLimit()) return { result: "limit" }
-    doc.ips[network(ip)] = count + 1
-    doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
-    return { next: doc, result: "booked" }
+    const result = asked.map(({ ip, account, hash, replaces }) => {
+      const running = doc.grants[account.toLowerCase()]
+      if (running && running.hash !== replaces) return "pending"
+      const count = doc.ips[network(ip)] ?? 0
+      if (count >= onboardLimit()) return "limit"
+      doc.ips[network(ip)] = count + 1
+      doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
+      return "booked"
+    })
+    return { next: result.includes("booked") ? doc : undefined, result }
   })
-  if (result === "limit") refusedToday.take(ip)
-  return result
+  results.forEach((r, i) => r === "limit" && refusedToday.take(asked[i].ip))
+  return results
 }
 export const knownFull = (ip: string) => refusedToday.full(ip)
 
-/** Takes a grant that was never sent off the count. */
-export const dropGrant = (ip: string, account: Address, hash: Hex): Promise<void> =>
+/** Corrects booked grants once it is known what went out: `sent` is the hash that did, and one without is taken off the count. */
+export const settleGrants = (booked: (Booking & { sent?: Hex })[]): Promise<void> =>
   update<Onboarding, void>(limitsPath("onboard"), (doc) => {
-    if (doc?.grants[account.toLowerCase()]?.hash !== hash) return { result: undefined }
-    delete doc.grants[account.toLowerCase()]
-    const left = (doc.ips[network(ip)] ?? 0) - 1
-    if (left > 0) doc.ips[network(ip)] = left
-    else delete doc.ips[network(ip)]
+    const mine = booked.filter((b) => doc?.grants[b.account.toLowerCase()]?.hash === b.hash)
+    if (!doc || !mine.length) return { result: undefined }
+    for (const { ip, account, sent } of mine) {
+      if (sent) {
+        doc.grants[account.toLowerCase()].hash = sent
+        continue
+      }
+      delete doc.grants[account.toLowerCase()]
+      const left = (doc.ips[network(ip)] ?? 0) - 1
+      if (left > 0) doc.ips[network(ip)] = left
+      else delete doc.ips[network(ip)]
+    }
     return { next: doc, result: undefined }
   })
 

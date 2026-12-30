@@ -313,7 +313,7 @@ The project is on the Hobby plan.
 | --- | ---: | ---: |
 | The day's first payment | 1 | 1 |
 | Any later payment | 0 | 0, or 1 on an instance's first |
-| A new wallet | 1 | 2 |
+| A new wallet, or up to 20 that ask at once | 1, or 2 when a transaction had to be signed again | 2, or 3 then |
 | The first recovery save of a passkey | 2 | 3 |
 | Any later save | 1 | 2, or 3 on an instance's first |
 | A passkey recovery lookup | 0 | 1, 2 on an instance's first, or 0 within half a minute of the last |

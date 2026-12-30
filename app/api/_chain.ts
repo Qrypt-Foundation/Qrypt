@@ -80,7 +80,8 @@ export async function signNext(key: Hex, calls: Call[], state?: { baseFee: bigin
   )
 }
 
-async function chainFor(address: Address) {
+/** What `signNext` needs of the chain. */
+export async function chainFor(address: Address) {
   const [block, pending] = await Promise.all([client.getBlock(), client.getTransactionCount({ address, blockTag: "pending" })])
   return { baseFee: block.baseFeePerGas ?? 0n, pending }
 }
@@ -100,6 +101,8 @@ export const refused = (err: unknown) => err instanceof BaseError && Boolean(err
 export const reason = (err: unknown) => ((err instanceof BaseError && err.details) || (err as Error).message).split("\n")[0]
 /** The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. */
 export const nonceTaken = (err: unknown) => refused(err) && /nonce|underpriced/i.test((err as Error).message)
+/** How long to go on with that. Another instance that grants a group of new wallets takes one nonce after another for seconds. */
+export const NONCE_RACE_MS = 15_000
 
 export const hasReceipt = (hash: Hex): Promise<boolean> =>
   client.request({ method: "eth_getTransactionReceipt", params: [hash] }).then((r) => r !== null)
