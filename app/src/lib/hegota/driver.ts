@@ -236,9 +236,6 @@ async function look(address: Address, attempt: Attempt, at: number, nonce: bigin
         fee: formatEther(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice)) + " ETH",
       }),
   }
-  // Whichever view sees it first: a move that was agreed to and failed needs another yes before another one.
-  if (outcome.status === "failed" && attempt.kind === "rotate" && localStorage.getItem(agreedKey(address)))
-    localStorage.setItem(agreedKey(address), FAILED)
   write(address, history(address).map((a) => (a.hash === attempt.hash ? { ...a, ...outcome } : a)))
 }
 
@@ -543,20 +540,31 @@ const MAX_ACCOUNTS = 10
 const ACCOUNT_GAP = 3
 
 const agreedKey = (account: Address) => profile + ".agreed." + account
-/** Stands in the note's place once a move that was agreed to has failed on chain, so that another one needs another yes. */
-const FAILED = "failed"
-/** Notes the fee the user agreed to for finishing a restore, until the move to the fresh key has landed. */
+const moves = (account: Address) => history(account).filter((a) => a.kind === "rotate")
+/**
+ * Notes the fee the user agreed to for finishing a restore, until the move to the fresh key has landed. One yes is good for one
+ * move that uses up a nonce, so the note names the moves there were before it.
+ */
 const agree = (account: Address, fee: Fee) =>
-  keep(localStorage, agreedKey(account), JSON.stringify([String(fee.maximumFee), fee.sponsorFee === undefined ? null : String(fee.sponsorFee)]))
-/** Stops a move that would cost more, or another currency, than was agreed. */
+  keep(
+    localStorage,
+    agreedKey(account),
+    JSON.stringify({ eth: String(fee.maximumFee), usdc: String(fee.sponsorFee ?? 0n), before: moves(account).map((a) => a.hash) })
+  )
+/**
+ * Stops a move that was not agreed to: it would cost more or another currency, or the yes was used up by one that is over.
+ * That is read from the journal, so it holds however the last one ended and whichever tab saw it: failed, dropped or unknown.
+ */
 function withinAgreed(account: Address, now: Review): Review {
   const stored = localStorage.getItem(agreedKey(account))
   if (!stored) return now
-  if (stored === FAILED)
-    throw new FeeChanged("The move to a fresh key did not go through, and its network fee may have been charged. To try again costs this. " + feeLine(now), () => agree(account, now))
-  const [eth, repay] = JSON.parse(stored) as [string, string | null]
-  if (now.maximumFee <= BigInt(eth) && (now.sponsorFee ?? 0n) <= BigInt(repay ?? 0)) return now
-  throw new FeeChanged("The fee for the move to a fresh key has changed, and nothing was charged. " + feeLine(now), () => agree(account, now))
+  const agreed = JSON.parse(stored) as { eth: string; usdc: string; before: Hex[] }
+  const again = () => agree(account, now)
+  if (moves(account).some((a) => !agreed.before.includes(a.hash) && !unsettled(a) && a.status !== "rejected"))
+    throw new FeeChanged("The last move to a fresh key did not go through, or the network has not confirmed it, and its fee may have been charged. To try again costs this. " + feeLine(now), again)
+  if (now.maximumFee > BigInt(agreed.eth) || (now.sponsorFee ?? 0n) > BigInt(agreed.usdc))
+    throw new FeeChanged("The fee for the move to a fresh key has changed, and nothing was charged. " + feeLine(now), again)
+  return now
 }
 
 /** One securing rotation per account at a time, however many views ask for it. */

@@ -985,6 +985,35 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.context.close();
 });
 
+scenario("a restore whose move failed and has no receipt", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  await pkOf(phrase, 0, 1);
+  chain.failing = true;
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => (method === "eth_getTransactionReceipt" ? null : rpc(method, params));
+  await other.click("Finish restoring");
+  await wait("the move", () => chain.mined.length === 1);
+  await other.page.goto("about:blank");
+  await other.visit();
+  await other.page.getByRole("button", { name: "Lock wallet" }).or(other.page.getByText("Securing your wallet")).first().waitFor();
+  chain.head += FINAL_BLOCKS + 1;
+  const sent = chain.offered.length;
+  await other.visit();
+  await other.see(/the network has not confirmed it, and its fee may have been charged/, 240_000);
+  assert.equal(chain.offered.length, sent, "nothing goes out while nobody knows how the last one ended");
+  chain.rpc = rpc;
+  chain.failing = false;
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("an unknown outcome uses up the yes as well");
+  await other.context.close();
+});
+
 scenario("a station that cannot tell whether it paid", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);
@@ -1022,7 +1051,7 @@ scenario("a restore whose move fails on chain", async (w) => {
   hidden = chain.failing = false;
   const sent = chain.offered.length;
   await other.visit();
-  await other.see(/did not go through, and its network fee may have been charged\. To try again costs this\. /);
+  await other.see(/did not go through, or the network has not confirmed it, and its fee may have been charged\. To try again costs this\. /);
   assert.equal(chain.offered.length, sent, "a reload charges nothing");
   await other.click("Accept this fee");
   await freshKey(chain, address, phrase);
