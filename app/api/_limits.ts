@@ -12,7 +12,7 @@ export const today = () => new Date().toISOString().slice(0, 10)
 export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "limits"}/${chain.chainId}/${name}.json`
 
 /** A refusal the UI shows as is: `error` is the sentence for the user and `code` says which limit it was. */
-export type LimitCode = "onboard-limit" | "onboard-paused" | "network-moved" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale"
+export type LimitCode = "onboard-limit" | "onboard-paused" | "faucet-limit" | "network-moved" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale"
 /** For a page or an extension built for the network before this one. */
 export const MOVED_MESSAGE = "Qrypt has moved to a new network. Reload this page, or install the current extension from qrypt.money and remove the old one."
 export const limited = (error: string, code: LimitCode, status: number) => json({ error, code }, status)
@@ -170,3 +170,37 @@ export const dropGrant = (ip: string, account: Address, hash: Hex): Promise<void
     else delete doc.ips[network(ip)]
     return { next: doc, result: undefined }
   })
+
+// ---- In the store: test ETH for accounts, which comes from the onboarding key ----------------------------------------------
+
+interface Drips {
+  day: string
+  /** Today's per network, by the same keyed hash, and the accounts that had theirs. */
+  ips: Record<string, number>
+  accounts: Address[]
+}
+const DRIPS_PER_IP = 5
+const DRIPS_PER_DAY = 30
+export const DRIP_LIMITS = {
+  account: "This account already got its test ETH for today. It can take half a minute to arrive.",
+  ip: "This network has used up its test ETH for today. Swap a little test USDC for ETH, or try again tomorrow.",
+  day: "Qrypt has given out today's test ETH. Swap a little test USDC for ETH, or try again tomorrow.",
+} as const
+
+/** Counts one gift of test ETH before it is sent, or says which limit it breaks. One store read and one write. */
+export const bookDrip = (ip: string, account: Address): Promise<keyof typeof DRIP_LIMITS | null> =>
+  update<Drips, keyof typeof DRIP_LIMITS | null>(limitsPath("faucet"), (was) => {
+    const doc: Drips = was?.day === today() ? was : { day: today(), ips: {}, accounts: [] }
+    const count = doc.ips[network(ip)] ?? 0
+    if (doc.accounts.includes(account)) return { result: "account" }
+    if (count >= DRIPS_PER_IP) return { result: "ip" }
+    if (doc.accounts.length >= DRIPS_PER_DAY) return { result: "day" }
+    return { next: { ...doc, ips: { ...doc.ips, [network(ip)]: count + 1 }, accounts: [...doc.accounts, account] }, result: null }
+  })
+/** Takes one that was never sent off the count. */
+export const dropDrip = (ip: string, account: Address): Promise<void> =>
+  update<Drips, void>(limitsPath("faucet"), (doc) =>
+    doc?.accounts.includes(account)
+      ? { next: { ...doc, ips: { ...doc.ips, [network(ip)]: Math.max(0, (doc.ips[network(ip)] ?? 1) - 1) }, accounts: doc.accounts.filter((a) => a !== account) }, result: undefined }
+      : { result: undefined },
+  )

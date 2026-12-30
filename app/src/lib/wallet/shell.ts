@@ -40,5 +40,7 @@ export interface DriverShellProps {
   inspector: ReactNode
   status: ReactNode
   receive: () => void
+  /** Sends the account a little test ETH. */
+  testEth: () => void
   prefill: (request: import("@/lib/payment-request").PaymentRequest) => void
 }

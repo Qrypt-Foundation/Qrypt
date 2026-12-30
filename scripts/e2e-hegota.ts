@@ -24,7 +24,6 @@ import {
   deployed,
   ethOf,
   evidence,
-  fundEth,
   go,
   keyOf,
   showPhrase,
@@ -81,9 +80,15 @@ try {
     assert.equal((await balanceOf(TEUR, address)) - eurBefore, 100_000_000n);
     step("minted 100 test tEUR", summary(r.receipt));
 
-    // 4. Fund test ETH, then an ETH payment. The account's own test ETH goes first, so the sponsor is not asked.
-    const funded = await fundEth(address, parseEther("0.01"));
-    step("funded 0.01 test ETH from the devnet deployer", { tx: funded.transactionHash, block: Number(funded.blockNumber) });
+    // 4. Test ETH the way a user gets it, then an ETH payment. The account's own test ETH goes first, so the sponsor is not asked.
+    // Never send it from a key here instead: that hid that the public faucet refuses Qrypt accounts, which are contracts.
+    assert.equal(await p.locator('a[href*="faucet"]').count(), 0, "no link to the public faucet");
+    const ethBefore = await ethOf(address);
+    await click(p, "Get test ETH");
+    await p.getByText("Test ETH is on its way").waitFor();
+    await until("0.01 test ETH", async () => (await ethOf(address)) === ethBefore + 10n ** 16n);
+    await p.getByText(/^0\.010\d*( test)?( ETH)?$/).first().waitFor({ timeout: 60_000 });
+    step("one click gave the account 0.01 test ETH", { address });
     await p.reload();
     await button(p, "Copy wallet address").waitFor();
     r = await pay(p, address, { amount: "0.001", asset: "ETH" });

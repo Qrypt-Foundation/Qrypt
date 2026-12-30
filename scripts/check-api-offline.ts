@@ -59,6 +59,7 @@ env({ QPAY_NODE_RPC: node.url, BLOB_READ_WRITE_TOKEN: "stub", SPONSOR_KEY: spons
 const sponsor = await import("../app/api/sponsor.ts");
 const station = await import("../app/api/station.ts");
 const onboard = await import("../app/api/onboard.ts");
+const faucet = await import("../app/api/faucet.ts");
 const relay = await import("../app/api/hegota.ts");
 const recovery = await import("../app/api/recovery.ts");
 const push = await import("../app/api/push.ts");
@@ -764,7 +765,7 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   const refusal = await join(NEW[5], "198.18.0.7");
   onboard.resume();
   check(refusal.status === 503 && count() === 3, `a grant the node refuses is not counted (${told(refusal)})`);
-  for (const [name, route, most] of [["onboard", onboard, 60], ["station", station, 60], ["sponsor", sponsor, 30], ["recovery", recovery, 30], ["push", push, 30], ["hegota", relay, 30]] as const)
+  for (const [name, route, most] of [["onboard", onboard, 60], ["station", station, 60], ["sponsor", sponsor, 30], ["recovery", recovery, 30], ["faucet", faucet, 30], ["push", push, 30], ["hegota", relay, 30]] as const)
     if (route.config.maxDuration !== most) check(false, `S6: /api/${name} sets maxDuration ${most}`);
   check(true, "S6: every route sets its maxDuration, 60 s for onboarding and the station, 30 s for the rest");
 }
@@ -916,6 +917,46 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   for (let i = 1; i < 25; i++) await guess(toHex(randomBytes(32)), 3_000 + i);
   wait(60_001);
   check(down.status === 502 && (await guess(fresher, 3_100)).status === 200, "a list the store did not serve is read again after a minute");
+}
+
+// ---- Test ETH for accounts ----------------------------------------------------------------------------------------------
+{
+  const DRIP = faucet.DRIP_WEI;
+  const ask = (account: string, ip: string) => call(faucet.POST, "POST", { account }, { ip });
+  reset();
+  const a = acct(900);
+  fresh(a);
+  const first = await costOf(() => ask(a, "198.18.9.1"));
+  check(first.result.status === 200 && node.eth.get(a) === DRIP && first.advanced === 1 && first.simple === 1, "a deployed account, which the network's faucet refuses, gets 0.01 test ETH for one store write");
+  check(is(await ask(a, "198.18.9.2"), 429, "faucet-limit"), "one that has it gets no more");
+  node.eth.set(a, 0n);
+  const emptied = await ask(a, "198.18.9.2");
+  check(is(emptied, 429, "faucet-limit") && node.eth.get(a) === 0n, `nor one that sent it away the same day (${told(emptied)})`);
+  const plain = await costOf(() => ask("0x000000000000000000000000000000000000dEaD", "198.18.9.3"));
+  check(plain.result.status === 400 && plain.advanced + plain.simple === 0 && (await ask("junk", "198.18.9.3")).status === 400, "an address that is no Qrypt account gets nothing, and costs the store nothing");
+  const many = [];
+  for (let i = 1; i <= 6; i++) {
+    fresh(acct(900 + i));
+    many.push((await ask(acct(900 + i), "198.18.9.4")).status);
+  }
+  check(many.join() === "200,200,200,200,200,429", `one network gets five a day (${many.join()})`);
+  let all = 6;
+  for (let i = 10; i < 60; i++) {
+    fresh(acct(900 + i));
+    if ((await ask(acct(900 + i), `198.18.10.${i}`)).status !== 200) break;
+    all++;
+  }
+  check(all === 30, `and all together thirty (${all})`);
+  reset();
+  fresh(acct(960));
+  node.next = { refuse: "insufficient funds" };
+  const refusal = await ask(acct(960), "198.18.9.5");
+  check(refusal.status === 502 && (await ask(acct(960), "198.18.9.5")).status === 200, "one the node refused is not counted");
+  reset();
+  fresh(acct(961));
+  node.eth.set(chain.onboard.toLowerCase(), 3n * 10n ** 17n);
+  const low = await costOf(() => ask(acct(961), "198.18.9.6"));
+  check(is(low.result, 503, "faucet-limit") && low.advanced === 0 && !node.accepted.length, "and the last 0.3 test ETH stays for new wallets");
 }
 
 // ---- What it costs the store --------------------------------------------------------------------------------------------

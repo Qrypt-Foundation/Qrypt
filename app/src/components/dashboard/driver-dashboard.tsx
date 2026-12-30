@@ -73,6 +73,7 @@ export function DriverDashboard({
   inspector,
   status,
   receive,
+  testEth,
 }: DriverShellProps) {
   const [pinned, setPinned] = useState(() => localStorage.getItem(PIN_KEY) === "1")
   const wide = useMediaQuery("(min-width: 1280px)")
@@ -173,11 +174,7 @@ export function DriverDashboard({
           </Badge>
           <span className="truncate text-xs text-muted-foreground">Signed with {driver.signature}</span>
           {!driver.archive && (
-            <Button
-              variant="outline"
-              nativeButton={false}
-              render={<a href={driver.network.faucet} target="_blank" rel="noreferrer" />}
-            >
+            <Button variant="outline" disabled={busy || !view.state.active} onClick={testEth}>
               <DropletIcon data-icon="inline-start" />
               Get test ETH
             </Button>

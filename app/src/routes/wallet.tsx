@@ -872,18 +872,19 @@ function Balance({
                   </p>
                   <Button
                     variant="outline"
-                    nativeButton={false}
-                    render={
-                      <a
-                        href={network.faucet}
-                        target="_blank"
-                        rel="noreferrer"
-                      />
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await view.testEth()
+                        setNote("0.01 test ETH is on its way. Try again in half a minute.")
+                      })
                     }
                   >
-                    Open {network.label} faucet
-                    <ExternalLink data-icon="inline-end" />
+                    <Coins data-icon="inline-start" />
+                    Get test ETH
                   </Button>
+                  {error && <p role="alert" className="text-sm break-words text-destructive">{error}</p>}
+                  {note && <p role="status" className="text-sm">{note}</p>}
                 </>
               )}
               <Button
@@ -957,6 +958,20 @@ function Balance({
     )
   }
 
+  /** A toast either way, since the button sits outside the screens that show errors. */
+  const testEth = () =>
+    void run(async () => {
+      try {
+        await view.testEth()
+        toast.add({
+          type: "success",
+          title: "Test ETH is on its way",
+          description: "0.01 test ETH arrives in about half a minute.",
+        })
+      } catch (e) {
+        toast.add({ type: "error", title: "No test ETH this time", description: message(e) })
+      }
+    })
   const Shell = phone ? DriverMobile : DriverDashboard
   const assets = [
     { kind: "eth" as const },
@@ -1036,10 +1051,14 @@ function Balance({
       <CardHeader>
         <CardTitle>Test tokens</CardTitle>
         <CardDescription>
-          Mint test tokens to try payments and swaps. They have no value.
+          Get test ETH and tokens to try payments and swaps. They have no value.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={locked} onClick={testEth}>
+          <Coins data-icon="inline-start" />
+          Get test ETH
+        </Button>
         {holdings.map((t) => (
           <Button
             key={t.address}
@@ -1640,6 +1659,7 @@ function Balance({
         activity={activity}
         inspector={details}
         receive={() => setReceive(true)}
+        testEth={testEth}
         prefill={prefill}
       />
       <Toaster />

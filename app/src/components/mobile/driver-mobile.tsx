@@ -92,6 +92,7 @@ export function DriverMobile({
   inspector,
   status,
   receive,
+  testEth,
   prefill,
 }: DriverShellProps) {
   const [scanning, setScanning] = useState(false)
@@ -156,14 +157,14 @@ export function DriverMobile({
           {!driver.archive && (
             <Item
               variant="outline"
-              render={<a href={driver.network.faucet} target="_blank" rel="noreferrer" />}
+              render={<button type="button" disabled={busy || !view.state.active} onClick={testEth} />}
             >
               <ItemMedia variant="icon">
                 <DropletIcon />
               </ItemMedia>
               <ItemContent>
                 <ItemTitle>Get test ETH</ItemTitle>
-                <ItemDescription>Open the {driver.network.label} faucet</ItemDescription>
+                <ItemDescription>Free, sent to this account</ItemDescription>
               </ItemContent>
             </Item>
           )}
