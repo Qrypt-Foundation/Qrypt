@@ -1571,7 +1571,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 } catch (e) {
                   const sent = underway()
                   if (sent) return sent
-                  if (!(e instanceof Outbid) || tries === 2) throw e
+                  if (!(e instanceof Outbid || e instanceof Changed) || tries === 2) throw e
+                  // Test ETH came in, or fees rose, while this was signed. Nobody is there to review it again, and at the same
+                  // nonce only one move can ever land.
+                  const now = await accountState(key.account, await head())
+                  if (now.nonce !== state.nonce) throw e
+                  Object.assign(state, now)
                 }
             }
             const done = await settled(key.account, underway() ?? (await send()))

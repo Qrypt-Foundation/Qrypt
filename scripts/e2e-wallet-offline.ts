@@ -985,6 +985,60 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.context.close();
 });
 
+/** Runs `then` once, when the page hands a transaction to its signing worker. */
+async function whileSigning(d: Device, then: () => void) {
+  let done = false;
+  await d.page.exposeFunction("signingStarted", () => {
+    if (!done) then();
+    done = true;
+  });
+  await d.page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...a: [never]) {
+      if ((a[0] as { tx?: unknown }).tx) void (window as unknown as { signingStarted(): void }).signingStarted();
+      return post.apply(this, a);
+    };
+  });
+}
+
+scenario("test ETH that arrives while a restore signs its move", async (w) => {
+  const { chain, services, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.nonce.set(account, 2n);
+  await pkOf(phrase, 0, 1);
+  let during = 0;
+  await whileSigning(d, () => {
+    during++;
+    chain.fund(account, 10n ** 18n);
+  });
+  await d.restore(phrase);
+  assert.equal(await d.address(), account);
+  await freshKey(chain, account, phrase);
+  assert.deepEqual([during, chain.offered.length, services.stationTxs.length], [1, 1, 0], "one move, and no top-up beside the new test ETH");
+  ok("the move is priced again by itself, and only one goes out");
+});
+
+scenario("test ETH that arrives while an agreed move is signed", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  await whileSigning(other, () => chain.fund(address, 10n ** 18n));
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT);
+  ok("pricing it again does not take test ETH for a fee agreed in test USDC");
+  await other.context.close();
+});
+
 scenario("a restore whose late move fails and has no receipt", async (w) => {
   const { chain, services, d } = w;
   const { address, phrase } = await funded(w);
