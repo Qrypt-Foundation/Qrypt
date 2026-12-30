@@ -191,21 +191,29 @@ async function settle(address: Address, at: number, nonce: bigint): Promise<Acti
   const doubted = (a: Attempt) =>
     (a.status === "dropped" && at - (a.passed ?? 0) < DOUBT_BLOCKS && !instead(a)) ||
     (a.status === "unconfirmed" && at - (a.block ?? 0) < DOUBT_BLOCKS)
-  for (const a of history(address))
-    if (unsettled(a) || doubted(a))
-      await look(address, a, at, nonce)
+  // The receipts travel together. What they mean is decided in order, since one that landed rules out the ones after it.
+  const looks = history(address)
+    .filter((a) => unsettled(a) || doubted(a))
+    .map((a) => ({ a, found: lookUp(a.hash, at) }))
+  await Promise.allSettled(looks.map((l) => l.found))
+  for (const { a, found } of looks)
+    if (unsettled(a) || doubted(a)) look(address, a, await found, at, nonce)
   for (const a of history(address))
     if (unsettled(a) && instead(a)) update(address, a.hash, () => ({ status: "dropped", passed: at }))
   const [latest] = history(address)
   return latest ? { ...latest, instead: latest.status === "dropped" ? instead(latest) : undefined } : null
 }
 
+/** An attempt's receipt, and the block it names unless that is later than `at`. */
+async function lookUp(hash: Hex, at: number) {
+  const r = await receipt(hash)
+  return { r, holder: r && Number(r.blockNumber) <= at ? await block(r.blockNumber) : null }
+}
 /** One attempt's receipt: every frame must succeed, paid by the expected payer. */
-async function look(address: Address, attempt: Attempt, at: number, nonce: bigint) {
-  const r = await receipt(attempt.hash)
+function look(address: Address, attempt: Attempt, { r, holder }: Awaited<ReturnType<typeof lookUp>>, at: number, nonce: bigint) {
   if (!r) return update(address, attempt.hash, (a) => standing(a, { block: at, nonce }))
   if (Number(r.blockNumber) > at) return
-  if (r.transactionHash.toLowerCase() !== attempt.hash || (await block(r.blockNumber)).hash !== r.blockHash)
+  if (r.transactionHash.toLowerCase() !== attempt.hash || holder?.hash !== r.blockHash)
     throw Error("Receipt mismatch. Refresh before retrying.")
   if (
     r.payer &&
@@ -460,9 +468,13 @@ async function cosign(signed: HegotaTx) {
 
 const TERMS_MS = 60_000
 let terms: { at: number; value: SponsorTerms } | undefined
+let asking: Promise<SponsorTerms | null> | undefined
 /** `GET /api/sponsor`, read again every minute. Null while the service cannot be read, or names another sponsor. */
 async function sponsorTerms() {
   if (terms && Date.now() - terms.at < TERMS_MS) return terms.value
+  return (asking ??= askTerms().finally(() => (asking = undefined)))
+}
+async function askTerms() {
   const value = await fetch(API_BASE + "/api/sponsor", { signal: AbortSignal.timeout(15_000) })
     .then((res) => (res.ok ? res.json() : null))
     .then(parseTerms)
@@ -903,7 +915,9 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         securing = followed.securing
       } else if (identityV3(key.pk).address !== key.account)
         throw Error("This key does not match the account.")
-      const live = await sponsorTerms()
+      // Only a fee the account cannot pay itself needs the sponsor's terms, so `plan` waits for them there and nothing else does.
+      let live: SponsorTerms | null = null
+      const termsRead = sponsorTerms().then((t) => void (live = t))
       const authorize = async (message: string) => {
         const tag = (await head()).number
         if (state.active) holds(key, await signerOf(key.account, tag))
@@ -1004,7 +1018,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       /**
        * The account's own test ETH first. When that falls short, whichever sponsorship the service runs, repaid in test USDC.
        */
-      function plan(make: Maker, now: AccountState): Planned {
+      async function plan(make: Maker, now: AccountState): Promise<Planned> {
         const paidBy = (payer: FeePayer) => {
           const p = make(payer, now)
           afford(now, p)
@@ -1014,6 +1028,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           return paidBy("self")
         } catch (e) {
           if (!(e instanceof FeeShort)) throw e
+          await termsRead
           if (live?.mode === "station") return paidBy("station")
           if (live?.mode === "pay") return paidBy("sponsor")
           throw needsFunds(Error(live ? SPONSOR_OFF : refusal() + TO_SEND_NOW, { cause: e }))
@@ -1034,7 +1049,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         write(key.account, history(key.account).map((a) => (a.hash === arrived.hash ? { ...a, late: false } : a)))
         throw new Changed("Your earlier transaction (" + label + ") has gone through after all, so nothing more was sent. To send it a second time, review it again.")
       }
-      function review(
+      async function review(
         intent: Review["intent"],
         make: Maker,
         opts: {
@@ -1054,7 +1069,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           )
         assertIdle(key.account)
         assertOnce(intent.kind, opts.label, opts.to)
-        const planned = plan(make, state)
+        const planned = await plan(make, state)
         const fresh = async () => {
           const now = await accountState(key.account, await head())
           holds(key, now.signer)
@@ -1074,8 +1089,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           return now
         }
         /** The same intent for what the account holds now. It never costs more test USDC, or a higher fee, than reviewed. */
-        const replan = (now: AccountState) => {
-          const p = plan(make, now)
+        const replan = async (now: AccountState) => {
+          const p = await plan(make, now)
           if (p.repay > planned.repay || p.tx.maxFee > planned.tx.maxFee)
             throw new Changed("The network fee changed. Review again.")
           return p
@@ -1120,7 +1135,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           return { ...a, raw: a.raw }
         }
         async function send() {
-          const p = replan(await fresh())
+          const p = await replan(await fresh())
           await unlocked()
           let attempt = waiting(p)
           if (!attempt) {
@@ -1163,7 +1178,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         )
 
       /** Everything the account holds that Qrypt knows how to move, to `to`, in one atomic batch. */
-      function sweep(to: Address, left: Replacement["left"]) {
+      async function sweep(to: Address, left: Replacement["left"]) {
         const heldIn = (now: AccountState): SweepAssets => ({
           eth: now.funds,
           tokens: now.holdings.map((h) => {
@@ -1190,10 +1205,10 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           }
           return { tx: s.tx, repay: s.repay, topUp: s.topUp, payer, spend, fees: s.fees, block: now.block }
         }
-        const planned = plan(make, state)
+        const planned = await plan(make, state)
         return {
           left,
-          review: review(
+          review: await review(
             {
               kind: "sweep",
               to,
@@ -1237,8 +1252,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
               " Nothing has moved. Your new phrase is kept as Account " + slot + ", so you can continue from here later."
           )
       }
-      function moving(m: Move, slot: number, others: Replacement["left"], first?: () => Promise<void>): Replacement {
-        const { left, review: ready } = sweep(m.account, others)
+      async function moving(m: Move, slot: number, others: Replacement["left"], first?: () => Promise<void>): Promise<Replacement> {
+        const { left, review: ready } = await sweep(m.account, others)
         return {
           slot,
           account: m.account,
@@ -1264,7 +1279,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         history: history(key.account),
         holdings: state.holdings,
         transfers: () => recentTransfers(key.account, state.block),
-        payment(to, value, asset) {
+        async payment(to, value, asset) {
           if (
             value <= 0n ||
             isAddressEqual(to, key.account) ||
@@ -1324,7 +1339,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             }
           )
         },
-        mint(address, value) {
+        async mint(address, value) {
           const t = token(address)
           if (value <= 0n || value > 10n ** BigInt(t.decimals + 6))
             throw Error("Choose a test amount up to one million.")
@@ -1347,7 +1362,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           if (!(state.active && (await isApproved(key.account, digest)))) {
             const settledAttempt = await settled(
               key.account,
-              await approval(digest).approve()
+              await (await approval(digest)).approve()
             )
             if (
               settledAttempt.status !== "included" ||
@@ -1421,7 +1436,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
               )
             const affordable = async () => {
               try {
-                return rotation()
+                return await rotation()
               } catch (e) {
                 if (!wantsFunds(e)) throw e
                 // Nothing, or too little, to pay the fee with: onboarding grants test USDC, which a slow node may show late.
@@ -1434,7 +1449,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 for (const end = Date.now() + 30_000; ; await sleep(3000)) {
                   Object.assign(state, await accountState(key.account, await head()))
                   try {
-                    return rotation()
+                    return await rotation()
                   } catch {
                     if (refused || Date.now() > end) throw refused ?? e
                   }

@@ -954,7 +954,7 @@ function Balance({
     }
     if (!isAddress(to.trim())) throw Error("Enter a valid Ethereum address.")
     setReview(
-      view!.payment(getAddress(to.trim()), value, selected?.address)
+      await view!.payment(getAddress(to.trim()), value, selected?.address)
     )
   }
 
