@@ -77,6 +77,7 @@ try {
   const { address } = await create(p);
   await deployed(address);
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
+  await p.getByText("100.00").first().waitFor(); // the page reads the chain once a block
   assert.equal(await ethOf(address), 0n);
   step("onboarded with 100 test USDC and no ETH", { address });
 
