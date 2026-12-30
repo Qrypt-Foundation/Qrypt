@@ -1,0 +1,41 @@
+{
+  "chainId": 702633016,
+  "genesisHash": "0x7dac4ac0870055e4944c45803ed0fedfb860324968dba9300bdc84a7cf2c94a4",
+  "startBlock": 8013,
+  "usdc": "0x6892e6c72ac3F56655631ba2e50FD42325f0808B",
+  "sponsor": "0x0EC79739d89762E4A07843805580dBD5c28A1651",
+  "onboard": "0x8Ad64056b1bA7fA663E4BFB28C76A3698AD2123A",
+  "usdcPerEth": "3000000000",
+  "tokens": [
+    {
+      "address": "0x7be2b4B4B1deA01f7543a65aB01795E1c0824931",
+      "name": "Test Euro",
+      "symbol": "tEUR",
+      "decimals": 6
+    }
+  ],
+  "uniswap": {
+    "poolManager": "0x284C6f339aEC2CAf67F67C091899A78E94d555F2",
+    "positionManager": "0xa658B830dCf36DC26085fA00e5A8000798676470",
+    "universalRouter": "0xd61e9c800B6bFabA06f8749cDD2ec2389607C68F",
+    "quoter": "0xe6b1431a6EaE17778cF810427737c99bF564B4d6",
+    "stateView": "0x89d37004AdCECdcA859cc10C17E45f8bfb615786",
+    "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+    "pools": [
+      {
+        "currency0": "0x6892e6c72ac3F56655631ba2e50FD42325f0808B",
+        "currency1": "0x7be2b4B4B1deA01f7543a65aB01795E1c0824931",
+        "fee": 500,
+        "tickSpacing": 10,
+        "hooks": "0x0000000000000000000000000000000000000000"
+      },
+      {
+        "currency0": "0x0000000000000000000000000000000000000000",
+        "currency1": "0x6892e6c72ac3F56655631ba2e50FD42325f0808B",
+        "fee": 3000,
+        "tickSpacing": 60,
+        "hooks": "0x0000000000000000000000000000000000000000"
+      }
+    ]
+  }
+}

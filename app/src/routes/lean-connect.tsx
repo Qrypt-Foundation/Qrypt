@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { ExternalLinkIcon, TriangleAlertIcon } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
@@ -19,6 +20,8 @@ import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
 import { reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
+import { AccountMoved } from "@/lib/wallet/driver"
+import { networkLabel } from "../../../packages/protocol/src/networks"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
   const [request, setRequest] = useState<QryptRequest>()
@@ -56,7 +59,7 @@ export function LeanConnect({ channel }: { channel: Channel | null }) {
           <CardTitle className="flex items-center gap-2">
             <LogoMark className="size-5" />
             Qrypt
-            <Badge variant="outline">Hegotá devnet-0</Badge>
+            <Badge variant="outline">{networkLabel}</Badge>
           </CardTitle>
           <CardDescription>
             <span className="break-all">{request.origin}</span> is asking your
@@ -129,12 +132,20 @@ function Approval({
   )
   const state = useVaultState(driver.vault)
   const [review, setReview] = useState<Reviewed & { address: string }>()
-  const [error, setError] = useState("")
+  const [error, setError] = useState<Error>()
+  const [securing, setSecuring] = useState(false)
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
-    driver
-      .refresh(() => {})
+    const open = async () => {
+      const view = await driver.refresh(() => {})
+      // A restored account moves to a fresh key before it signs anything.
+      if (!view.securing) return view
+      setSecuring(true)
+      await view.secure()
+      return driver.refresh(() => {})
+    }
+    open()
       .then(async (view) => ({
         ...(await reviewLean(request, view)),
         address: view.account.address,
@@ -143,7 +154,7 @@ function Approval({
         if (active) setReview(next)
       })
       .catch((e) => {
-        if (active) setError(e.message)
+        if (active) setError(e as Error)
       })
     return () => {
       active = false
@@ -154,10 +165,32 @@ function Approval({
       Reject
     </Button>
   )
+  // A restore takes longer than this window should stay open, so it runs in the wallet itself.
+  const restore = (
+    <Button
+      variant="ghost"
+      nativeButton={false}
+      render={
+        <a
+          href={
+            (location.protocol === "chrome-extension:" ? "wallet.html" : "/app") +
+            "?account=" +
+            number +
+            "#restore"
+          }
+          target="_blank"
+          rel="noreferrer"
+        />
+      }
+    >
+      Restore this wallet in Qrypt
+      <ExternalLinkIcon data-icon="inline-end" />
+    </Button>
+  )
   if (state === "locked")
     return (
       <>
-        <UnlockScreen vault={driver.vault} />
+        <UnlockScreen vault={driver.vault} alternative={restore} />
         {decline}
       </>
     )
@@ -166,8 +199,9 @@ function Approval({
       <>
         <Alert variant="destructive">
           <AlertTitle>This request can't be approved</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{error.message}</AlertDescription>
         </Alert>
+        {error instanceof AccountMoved && restore}
         {decline}
       </>
     )
@@ -175,7 +209,9 @@ function Approval({
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Spinner />
-        Checking account…
+        {securing
+          ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
+          : "Checking account…"}
       </div>
     )
   return (
@@ -186,6 +222,15 @@ function Approval({
       <pre className="max-h-72 overflow-auto font-sans text-sm wrap-break-word whitespace-pre-wrap">
         {review.text}
       </pre>
+      {review.warning && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>Check before you sign</AlertTitle>
+          <AlertDescription className="break-words">
+            {review.warning}
+          </AlertDescription>
+        </Alert>
+      )}
       <div className="grid grid-cols-2 gap-2">
         {decline}
         <Button disabled={busy} onClick={() => submit(review.approve)}>

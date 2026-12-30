@@ -1,7 +1,6 @@
 {
   "chainId": 705632405,
-  "rpc": "https://rpc.hegota-devnet-0.ethpandaops.io",
-  "explorer": "https://dora.hegota-devnet-0.ethpandaops.io",
+  "genesisHash": "0x5007c225d6a8656c8d3e01ec3cfa9823490b8df1f5e3835999162d7bfc48a758",
   "startBlock": 3192,
   "usdc": "0x6892e6c72ac3F56655631ba2e50FD42325f0808B",
   "sponsor": "0x0EC79739d89762E4A07843805580dBD5c28A1651",

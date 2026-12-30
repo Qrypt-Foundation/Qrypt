@@ -1,15 +1,16 @@
-// A deployed site's API, live on Hegotá devnet-0: onboard a fresh account, then a sponsored test USDC payment whose
-// sponsor signature comes from the deployment and which is submitted through its relay. Also an auth-protected
-// recovery write. QRYPT_BASE is the site (default https://www.qrypt.money); QRYPT_COOKIE passes a preview's share cookie.
+// A deployed site's API, live on the Hegotá network in networks.json: onboard a fresh v3 account, then a test USDC
+// payment sponsored the way GET /api/sponsor says (the gas station funds the signed transaction, or the sponsor co-signs
+// it) and submitted through its relay, and an auth-protected recovery write. QRYPT_BASE is the site (default
+// https://www.qrypt.money); QRYPT_COOKIE passes a preview's share cookie.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { hashMessage, sha256, toHex, type Address, type Hex } from "viem";
-import deployment from "../deployments/705632405.json" with { type: "json" };
-import { encodeHegota, hegotaHashes } from "../packages/protocol/src/hegota.ts";
-import { erc20TransferCall, fillSponsorProof, RUNTIME_V2, identityV2 } from "../packages/protocol/src/hegota-account/v2.ts";
-import { buildSponsored } from "../packages/protocol/src/hegota-account/sponsor.ts";
-import { LeanSphincs, SEED_LEN, signDigest, signHegota } from "../packages/lean/hegota/protocol.ts";
+import { sha256, toHex, type Address, type Hex } from "viem";
+import { chainIdHex, networkLabel } from "../packages/protocol/src/networks.ts";
+import { erc20TransferCall } from "../packages/protocol/src/hegota-account/index.ts";
+import { authMessage40 } from "../packages/protocol/src/hegota-account/server.ts";
+import { LeanSphincs, SEED_LEN, signDigest } from "../packages/lean/hegota/protocol.ts";
 import { recoveryMessage, type RecoveryRecord } from "../app/src/lib/recovery-format.ts";
+import { SPONSOR, USDC, accountOf, assertIncluded, leanAccount, receiptOf, sendV3, type Read } from "./lib/hegota-v3.ts";
 
 const BASE = process.env.QRYPT_BASE ?? "https://www.qrypt.money";
 const headers = { "content-type": "application/json", ...(process.env.QRYPT_COOKIE ? { cookie: process.env.QRYPT_COOKIE } : {}) };
@@ -18,7 +19,7 @@ const post = async (path: string, body: unknown) => {
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 };
 let id = 0;
-const relay = async <T = Hex>(method: string, ...params: unknown[]): Promise<T> => {
+const relay: Read = async <T = Hex>(method: string, ...params: unknown[]): Promise<T> => {
   const { body } = await post("/api/hegota", { jsonrpc: "2.0", id: ++id, method, params });
   if (body.error) throw Error(`${method}: ${JSON.stringify(body.error)}`);
   return body.result as T;
@@ -28,58 +29,53 @@ const ok = (cond: unknown, what: string) => {
   console.log("ok  ", what);
 };
 
-ok((await relay("eth_chainId")) === "0x2a0f1895", `${BASE} relays Hegotá devnet-0`);
-const signer = new LeanSphincs(randomBytes(SEED_LEN));
-const pk = toHex(signer.publicKey);
-const account = identityV2(pk).address;
+ok((await relay("eth_chainId")) === chainIdHex, `${BASE} relays ${networkLabel}`);
+const terms = await fetch(BASE + "/api/sponsor", { headers }).then((r) => r.json() as Promise<Record<string, unknown>>);
+const { mode, topUpFeeWei } = terms;
+ok(typeof terms.sponsor === "string" && terms.sponsor.toLowerCase() === SPONSOR && typeof topUpFeeWei === "string", `GET /api/sponsor returns the terms, mode ${mode}`);
+assert(mode === "station" || mode === "pay", "the deployment sponsors transactions (SPONSOR_MODE)");
+const { signer, pk, address: account } = leanAccount(randomBytes(SEED_LEN));
 
 const onboard = await post("/api/onboard", { pk });
 ok(onboard.status === 200 && onboard.body.created === true && onboard.body.account === account, `onboard deployed ${account}`);
-ok((await relay("eth_getCode", account, "latest")) === RUNTIME_V2, "the account runs RUNTIME_V2");
+const state = await accountOf(relay, account);
+ok(state.deployed && state.key === pk, "the account runs account v3 with its first key");
+ok(state.usdc === 100_000_000n && state.eth === 0n, "100 test USDC, no ETH needed");
 
-const usdc = deployment.usdc as Address;
-const balanceOf = async (a: Address) =>
-  BigInt(await relay("eth_call", { to: usdc, data: "0x70a08231" + a.slice(2).toLowerCase().padStart(64, "0") }, "latest"));
-ok((await balanceOf(account)) === 100_000_000n, "100 test USDC, no ETH needed");
-
-const head = await relay<{ baseFeePerGas: Hex }>("eth_getBlockByNumber", "latest", false);
-const tip = 50_000_000n;
-const { tx, repay } = buildSponsored(
-  {
-    pk,
-    chainId: BigInt(deployment.chainId),
-    nonce: BigInt(await relay("eth_getTransactionCount", account, "latest")),
-    active: true,
-    maxFeePerGas: BigInt(head.baseFeePerGas) * 2n + tip,
-    priorityFeePerGas: tip,
-    calls: [erc20TransferCall(usdc, "0x000000000000000000000000000000000000dEaD", 1_000_000n)],
+const sent = await sendV3({
+  read: relay,
+  signer,
+  account,
+  calls: [erc20TransferCall(USDC, "0x000000000000000000000000000000000000dEaD", 1_000_000n)],
+  payer: mode === "station" ? "station" : "sponsor",
+  topUpFeeWei: BigInt(topUpFeeWei as string),
+  fund: async (tx) => {
+    const { status, body } = await post("/api/station", { tx });
+    assert(status === 200 && (body.topUp as { sent?: boolean }).sent === true, "the gas station funded the transaction: " + JSON.stringify(body));
+    const again = await post("/api/station", { tx });
+    ok(again.status === 200 && (again.body.topUp as { sent?: boolean }).sent === false, "asking again sends nothing more");
   },
-  { sponsor: deployment.sponsor as Address, usdc, usdcPerEth: BigInt(deployment.usdcPerEth) },
-);
-const leanSigned = signHegota(tx, signer);
-const sponsor = await post("/api/sponsor", { tx: encodeHegota(leanSigned) });
-ok(sponsor.status === 200 && typeof sponsor.body.signature === "string", "the deployed sponsor co-signed");
-const signed = fillSponsorProof(leanSigned, sponsor.body.signature as Hex);
-const hash = hegotaHashes(signed).txHash;
-ok((await relay("eth_sendRawTransaction", encodeHegota(signed))) === hash, `submitted ${hash} through the relay`);
-type Receipt = { status: Hex; blockNumber: Hex; payer?: Address; frameReceipts?: { status: Hex }[] };
-let receipt: Receipt | null = null;
-for (let i = 0; i < 140 && !receipt; i++) {
-  receipt = await relay<Receipt | null>("eth_getTransactionReceipt", hash);
-  if (!receipt) await new Promise((r) => setTimeout(r, 3000));
-}
-assert(receipt, "no receipt within 7 minutes");
-ok(receipt.frameReceipts!.length > 0 && receipt.frameReceipts!.every((f) => f.status === "0x1"), `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
-ok(receipt.payer?.toLowerCase() === deployment.sponsor.toLowerCase(), `the sponsor paid the gas; the account repaid ${Number(repay) / 1e6} test USDC`);
+  cosign: async (tx) => {
+    const { status, body } = await post("/api/sponsor", { tx });
+    assert(status === 200 && typeof body.signature === "string", "the deployed sponsor co-signed: " + JSON.stringify(body));
+    return body.signature as Hex;
+  },
+});
+ok(true, `submitted ${sent.hash} through the relay`);
+const receipt = await receiptOf(relay, sent.hash);
+assertIncluded(receipt, sent.tx.frames.length);
+ok(true, `included in block ${Number(receipt.blockNumber)}, every frame succeeded`);
+const payer = (mode === "station" ? account : SPONSOR) as Address;
+ok(receipt.payer?.toLowerCase() === payer.toLowerCase(), `${mode === "station" ? "the account" : "the sponsor"} paid the gas; the account repaid ${Number(sent.repay) / 1e6} test USDC`);
 
 const rid = sha256(toHex("qrypt-deployed-check/" + toHex(randomBytes(16))));
-const record = { v: 1, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(64)), prfSalt: toHex(randomBytes(32)) } as unknown as RecoveryRecord;
+const record: RecoveryRecord = { v: 2, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) };
 const ts = Date.now();
-const auth = { pk, signature: signDigest(signer, hashMessage(recoveryMessage(rid, record, ts))) };
+const auth = { pk, signature: signDigest(signer, authMessage40(recoveryMessage(rid, record, ts))) };
 const recovery = await fetch(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth }) });
 ok(recovery.status === 200, "recovery write accepted with the account's leanSPHINCS auth");
 const wrong = new LeanSphincs(randomBytes(SEED_LEN));
-const forged = { pk: toHex(wrong.publicKey), signature: signDigest(wrong, hashMessage(recoveryMessage(rid, record, ts))) };
+const forged = { pk: toHex(wrong.publicKey), signature: signDigest(wrong, authMessage40(recoveryMessage(rid, record, ts))) };
 const refused = await fetch(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth: forged }) });
 ok(refused.status === 401, "recovery write refused for another key");
 console.log("PASS");

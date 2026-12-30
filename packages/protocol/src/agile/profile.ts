@@ -1,4 +1,5 @@
 import { keccak256, toHex, type Address, type Hex } from "viem"
+import { CREATE2_DEPLOYER_CODE_HASH } from "../create2"
 import { RUNTIME_PREFIX_BYTES, TEMPLATE_INIT } from "./template"
 
 // The same-address leanSPHINCS to Falcon-512 account from spikes/first-payment/migration. Experimental: no security
@@ -7,7 +8,7 @@ export const agileProfile = {
   id: "qrypt-agile-lean-falcon-v0",
   label: "leanSPHINCS, then Falcon-512",
   templateHash: "0x8cc5cef6d38879a06f7882288167b0159d25b5eabd3afc5f0d9fd1f9b1b19d4d",
-  deployerHash: "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+  deployerHash: CREATE2_DEPLOYER_CODE_HASH,
   leanVerifier: "0x6965c62ad830067492f1b5528aaef376a4ac4f76" as Address,
   leanVerifierHash: "0xcb1899cf8beccc7a966a04de3bdff0f24a4b32d6368fcfbb8c4d139b10b17aa9",
   falconVerifier: "0x1a6b5134731c8412c47ac88eff29a9937a9c269a" as Address,

@@ -1,15 +1,16 @@
-import { concat, keccak256, toHex, hexToBytes, type Hex } from "viem"
+import { concat, toHex, hexToBytes, type Hex } from "viem"
 import {
   LEANSPHINCS_VERIFIER,
   LeanSphincs,
   leansphincsVerifier,
   signDigest,
-  signHegota,
 } from "../../../../packages/lean/hegota/protocol"
 import {
+  encodeClaim,
   hegotaHashes,
   type HegotaTx,
 } from "../../../../packages/protocol/src/hegota"
+import { signHegota } from "../../../../packages/protocol/src/hegota-sign"
 
 export type SignerJob = { seed: Hex; tx?: HegotaTx; digest?: Hex }
 export type SignerResult =
@@ -22,28 +23,18 @@ export function runSigner(data: SignerJob): SignerResult {
   try {
     const signer = new LeanSphincs(seed)
     const pk = toHex(signer.publicKey)
-    const key = keccak256(pk)
     if (data.tx) {
       const tx = signHegota(data.tx, signer)
-      const targets = tx.frames
-        .filter((f) => f.mode === 3)
-        .map((f) => f.target?.toLowerCase())
       const mine = hegotaHashes(tx).claims.filter(
-        (c, i) =>
-          targets[i] === LEANSPHINCS_VERIFIER && c.key.toLowerCase() === key
+        (c) => c.verifier === LEANSPHINCS_VERIFIER && c.key === pk
       )
-      if (
-        !mine.length ||
-        !mine.every((c) =>
-          leansphincsVerifier(concat([c.key, c.message, c.proof]))
-        )
-      )
+      if (!mine.length || !mine.every((c) => leansphincsVerifier(c.verifierInput)))
         throw Error()
       return { pk, tx }
     }
     if (data.digest) {
       const signature = signDigest(signer, data.digest)
-      if (!leansphincsVerifier(concat([key, data.digest, pk, signature])))
+      if (!leansphincsVerifier(concat([encodeClaim({ key: pk, msg: data.digest }), signature])))
         throw Error()
       return { pk, signature }
     }

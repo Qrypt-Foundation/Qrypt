@@ -1,14 +1,17 @@
 // The wallet's background worker. Reads go to the node; approvals open the extension's own approval window, which
 // uses the Hegotá vault and answers over internal messages.
-const RPC = "https://rpc.hegota-devnet-0.ethpandaops.io"
-const CHAIN_ID_HEX = "0x2a0f1895"
+// The double-underscore tokens below are filled from packages/protocol/src/networks.json when the extension is built.
+const RPC = "__QRYPT_RPC__"
+const CHAIN_ID_HEX = "__QRYPT_CHAIN_ID_HEX__"
 const APPROVAL = new Set(["eth_requestAccounts", "eth_sendTransaction", "personal_sign", "eth_signTypedData_v4"])
 const REJECTED = { code: 4001, message: "User rejected the request." }
 
 /** rid -> { resolve, windowId }. The request lives in session storage, so the approval window can fetch it by rid. */
 const waiting = new Map()
 
-const connectedSites = async () => (await chrome.storage.local.get("hegotaConnected")).hegotaConnected ?? {}
+/** origin -> account, one list per network (app/src/lib/connect/sites.ts), so a new network starts with no site connected. */
+const CONNECTED = "connected.__QRYPT_PROFILE__"
+const connectedSites = async () => (await chrome.storage.local.get(CONNECTED))[CONNECTED] ?? {}
 
 async function read(method, params) {
   const res = await fetch(RPC, {
@@ -28,14 +31,14 @@ async function approve(origin, method, params) {
   const reply = await new Promise((resolve) => waiting.set(rid, { resolve, windowId: win.id }))
   await chrome.storage.session.remove(`req:${rid}`)
   if (method === "eth_requestAccounts" && reply.result?.[0]) {
-    await chrome.storage.local.set({ hegotaConnected: { ...(await connectedSites()), [origin]: reply.result[0] } })
+    await chrome.storage.local.set({ [CONNECTED]: { ...(await connectedSites()), [origin]: reply.result[0] } })
   }
   return reply
 }
 
 async function handle(origin, method, params) {
   if (method === "eth_chainId") return { result: CHAIN_ID_HEX }
-  if (method === "net_version") return { result: "705632405" }
+  if (method === "net_version") return { result: "__QRYPT_CHAIN_ID__" }
   if (method === "eth_accounts") {
     const account = (await connectedSites())[origin]
     return { result: account ? [account] : [] }
@@ -43,7 +46,7 @@ async function handle(origin, method, params) {
   if (method === "wallet_switchEthereumChain") {
     return params?.[0]?.chainId?.toLowerCase() === CHAIN_ID_HEX
       ? { result: null }
-      : { error: { code: 4902, message: "Qrypt only runs on the Hegotá EIP-8141 devnet (chain 705632405)." } }
+      : { error: { code: 4902, message: "Qrypt only runs on __QRYPT_NETWORK_LABEL__ (chain __QRYPT_CHAIN_ID__)." } }
   }
   if (APPROVAL.has(method)) return approve(origin, method, params)
   if (["eth_blockNumber", "eth_getBalance", "eth_getCode", "eth_getTransactionCount", "eth_getTransactionByHash", "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_gasPrice", "eth_maxPriorityFeePerGas", "eth_estimateGas", "eth_getStorageAt", "eth_call"].includes(method)) return read(method, params)

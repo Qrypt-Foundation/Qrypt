@@ -1,3 +1,5 @@
+import { chainIdHex, network, networkLabel } from "../../../../packages/protocol/src/networks"
+
 /**
  * The wallet's side of EIP-1193, shared by every way a dapp can reach it. Reads never need approval and go straight
  * to the node; these methods open the approval page.
@@ -28,8 +30,8 @@ export type PopupMessage =
   | { type: "qrypt:request"; request: Omit<QryptRequest, "origin"> }
   | { type: "qrypt:response"; response: QryptResponse }
 
+export const CHAIN_ID = Number(network.chainId)
 export const USER_REJECTED: RpcError = { code: 4001, message: "User rejected the request." }
-export const UNSUPPORTED_CHAIN: RpcError = { code: 4902, message: "Qrypt only runs on the Hegotá EIP-8141 devnet (chain 705632405)." }
+export const UNSUPPORTED_CHAIN: RpcError = { code: 4902, message: `Qrypt only runs on ${networkLabel} (chain ${CHAIN_ID}).` }
 
-export const CHAIN_ID = 705632405
-export const CHAIN_ID_HEX = "0x2a0f1895"
+export const CHAIN_ID_HEX = chainIdHex

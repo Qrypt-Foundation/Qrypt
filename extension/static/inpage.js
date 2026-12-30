@@ -1,7 +1,6 @@
 // Runs in the page's own world: the EIP-1193 provider dapps call, announced through EIP-6963.
 (() => {
-  if (window.qrypt) return
-  const CHANNEL = "qrypt-extension"
+  const CHANNEL = "qrypt-extension-__QRYPT_CHAIN_ID__"
   const ICON =
     "data:image/svg+xml;base64," +
     btoa(
@@ -32,7 +31,7 @@
         window.postMessage({ channel: CHANNEL, dir: "to-extension", id, method, params }, target)
       }).then((result) => {
         if (method === "eth_requestAccounts") {
-          emit("connect", { chainId: "0x2a0f1895" })
+          emit("connect", { chainId: "__QRYPT_CHAIN_ID_HEX__" })
           emit("accountsChanged", result)
         }
         return result
@@ -54,6 +53,7 @@
   window.addEventListener("eip6963:requestProvider", announce)
   announce()
 
+  // Also where an older Qrypt extension came first: its provider is for a network that Qrypt has left.
   window.qrypt = provider
-  if (!window.ethereum) Object.defineProperty(window, "ethereum", { value: provider, configurable: true })
+  if (!window.ethereum || window.ethereum.isQrypt) Object.defineProperty(window, "ethereum", { value: provider, configurable: true })
 })()

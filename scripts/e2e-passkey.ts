@@ -1,16 +1,17 @@
-// Passkey recovery for the Hegotá wallet, live on devnet-0, with Chromium's virtual WebAuthn authenticator (PRF) as
-// Face ID: create with Face ID, save passkey recovery, refuse a forged upload, wipe the browser and recover the same
-// account, then change the key, save recovery again, wipe, and recover the rotated key at the same address and pay.
+// Passkey recovery for the Hegotá wallet, live on the Hegotá network in networks.json, with Chromium's virtual WebAuthn authenticator (PRF) as
+// Face ID: create with Face ID, save passkey recovery (the phrase's entropy, sealed under the passkey), refuse a forged
+// upload, wipe the browser and recover the same account (the wallet finds the onchain key and secures a fresh one first),
+// then rotate the key, save recovery again, wipe, and recover once more at the same address and pay.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180 (BLOB_READ_WRITE_TOKEN from .env.local).
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright";
+import type { Address } from "viem";
+import { PK_LEN, SIG_LEN } from "../packages/lean/hegota/protocol.ts";
 import {
-  FILE_PASSWORD,
   RECIPIENT,
   SHOTS,
-  SPONSOR,
   USDC,
   WALLET,
   balanceOf,
@@ -21,6 +22,7 @@ import {
   evidence,
   faceId,
   go,
+  keyOf,
   shot,
   signAndSettle,
   step,
@@ -31,7 +33,7 @@ import {
 } from "./lib/hegota-wallet-e2e.ts";
 
 async function saveRecovery(p: Page) {
-  await go(p, "Backup");
+  await go(p, "Recovery phrase");
   const put = p.waitForResponse((r) => r.url().endsWith("/api/recovery") && r.request().method() === "PUT", { timeout: 120_000 });
   await click(p, "Save passkey recovery");
   const res = await put;
@@ -46,8 +48,11 @@ async function wipeAndRecover(p: Page) {
   });
   await p.goto(WALLET + "/app");
   await click(p, "Recover with passkey");
-  return (await button(p, "Copy wallet address").getAttribute("title", { timeout: 180_000 }))!;
+  // The restored account moves to a fresh key before the wallet opens.
+  await p.getByText("Securing your wallet").waitFor({ timeout: 300_000 });
+  return (await button(p, "Copy wallet address").getAttribute("title", { timeout: 600_000 }))!;
 }
+const keyHash = keyOf;
 async function pay(p: Page, address: `0x${string}`) {
   await go(p, "Send");
   await p.locator("#asset").getByRole("button", { name: "USDC", exact: true }).click();
@@ -75,45 +80,46 @@ try {
 
   const saved = await saveRecovery(p);
   assert.equal(saved.record.account.toLowerCase(), address.toLowerCase());
+  assert.equal((saved.record as { v?: number }).v, 2);
   step("saved passkey recovery; the record names the account", { id: saved.id });
 
-  const forged = await p.evaluate(async (record) => {
+  const forged = await p.evaluate(async ({ record, pkLen, sigLen }) => {
     const res = await fetch("/api/recovery", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: "0x" + "ab".repeat(32), record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(36), signature: "0x" + "00".repeat(5646) } }),
+      body: JSON.stringify({ id: "0x" + "ab".repeat(32), record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(pkLen), signature: "0x" + "00".repeat(sigLen) } }),
     });
     return res.status;
-  }, saved.record);
+  }, { record: saved.record, pkLen: PK_LEN, sigLen: SIG_LEN });
   assert(forged === 401 || forged === 403, "forged upload answered " + forged);
   step("a recovery upload not signed by the account's key is refused", { status: forged });
 
+  const hash0 = await keyHash(address as Address);
   assert.equal(await wipeAndRecover(p), address);
-  step("wiped all site storage and recovered the same account with Face ID", { shot: await shot(p, "p1-recovered") });
+  const hash1 = await keyHash(address as Address);
+  assert.notEqual(hash1, hash0, "recovery moved the account to the next key index");
+  step("wiped all site storage and recovered the same account with Face ID, on a fresh key", { hash0, hash1, shot: await shot(p, "p1-recovered") });
   let r = await pay(p, address);
   step("paid 0.1 test USDC from the recovered wallet", summary(r.receipt));
 
-  // Change the key: afterwards the key no longer derives the address, so recovery must carry it.
+  // Rotate key: the next index of the same phrase. Recovery saved before it would still find the key by scanning.
   await go(p, "Rotate key");
-  await click(p, "Prepare new key");
-  await p.getByLabel("Backup password").fill(FILE_PASSWORD);
-  const download = p.waitForEvent("download");
-  await click(p, "Download backup");
-  await p.getByLabel("Reopen backup file").setInputFiles(await (await download).path());
-  await click(p, "Verify backup");
-  await p.getByText("Review key change").waitFor();
+  await click(p, "Rotate to the next key");
+  await p.getByText("Review key rotation").waitFor();
   r = await signAndSettle(p, address);
-  step("changed the signing key", summary(r.receipt));
+  step("rotated to the next key index", summary(r.receipt));
   await until("the wallet to adopt the new key", async () => {
     await p.reload();
     await button(p, "Copy wallet address").waitFor();
     return (await p.getByText("This key no longer controls").count()) === 0;
   });
   await saveRecovery(p);
+  const hash2 = await keyHash(address as Address);
   assert.equal(await wipeAndRecover(p), address);
+  assert.notEqual(await keyHash(address as Address), hash2);
   r = await pay(p, address);
-  assert.equal(r.receipt.payer?.toLowerCase(), SPONSOR.toLowerCase());
-  step("saved recovery again, wiped, recovered the rotated key at the same address and paid", {
+  assert.equal(r.receipt.payer?.toLowerCase(), address.toLowerCase(), "the recovered account paid, from leftover test ETH or a top-up");
+  step("saved recovery again, wiped, recovered at the same address (the scan found the rotated key) and paid", {
     ...summary(r.receipt),
     shot: await shot(p, "p2-recovered-rotated"),
   });

@@ -14,6 +14,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { assetKey, assetSymbol, type Asset } from "@/lib/assets"
 import { payLink } from "@/lib/payment-request"
 import { short } from "@/lib/format"
+import { network } from "../../../../packages/protocol/src/networks"
 
 /** A QR code and link that asks to be paid: anyone scanning it with the iPhone camera lands in Qrypt's pay screen. */
 export function ReceiveScreen({
@@ -36,7 +37,7 @@ export function ReceiveScreen({
     to: account,
     amount: validAmount && amount ? amount : undefined,
     asset: assetSymbol(asset),
-  })
+  }, network.chainId)
 
   useEffect(() => {
     QRCode.toDataURL(link, {

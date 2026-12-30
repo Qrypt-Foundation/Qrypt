@@ -3,7 +3,6 @@ import {
   ActivityIcon,
   ArrowLeftRightIcon,
   CpuIcon,
-  DownloadIcon,
   DropletIcon,
   KeyRoundIcon,
   ChevronsUpDownIcon,
@@ -18,6 +17,7 @@ import {
   WalletIcon,
   type LucideIcon,
 } from "lucide-react"
+import { DeveloperPreview } from "@/components/brand/developer-preview"
 import { LogoMark } from "@/components/brand/logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -41,7 +41,7 @@ const WALLET_NAV: NavItem[] = [
 ]
 
 const KEY_NAV: NavItem[] = [
-  { id: "backup", label: "Backup", icon: DownloadIcon },
+  { id: "phrase", label: "Recovery phrase", icon: ShieldCheckIcon },
   { id: "rotate", label: "Rotate key", icon: KeyRoundIcon },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ]
@@ -100,7 +100,7 @@ export function DriverDashboard({
       case "send":
       case "swap":
       case "rotate":
-      case "backup":
+      case "phrase":
         return <div className="flex min-w-0 flex-col gap-6">{actions}</div>
       case "activity":
         return activity
@@ -138,20 +138,18 @@ export function DriverDashboard({
                   Account {accounts.current}
                   <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
                 </span>
-                {view.legacy ? (
-                  <Badge variant="outline">earlier</Badge>
-                ) : view.state.active ? (
+                {view.state.active ? (
                   <Badge variant="success">
                     <ShieldCheckIcon data-icon="inline-start" />
                     active
                   </Badge>
                 ) : (
-                  <Badge variant="outline">not activated</Badge>
+                  <Badge variant="outline">setting up</Badge>
                 )}
               </span>
               <span className="font-mono text-sm">{short(view.account.address, 6)}</span>
               <span className="text-sm tabular-nums">
-                {view.legacy || !lead
+                {!lead
                   ? `${units(view.state.funds, 18)} ETH`
                   : lead.balance !== null
                     ? `${units(lead.balance, lead.decimals)} ${lead.symbol}`
@@ -162,9 +160,9 @@ export function DriverDashboard({
         />
 
         <nav aria-label="Wallet" className="flex flex-col gap-1">
-          <NavList busy={busy} items={WALLET_NAV.filter((s) => !view.legacy || s.id !== "swap")} section={section} go={go} />
+          <NavList busy={busy} items={WALLET_NAV} section={section} go={go} />
           <Separator className="my-2" />
-          <NavList busy={busy} items={KEY_NAV.filter((s) => !view.legacy || s.id !== "rotate")} section={section} go={go} />
+          <NavList busy={busy} items={KEY_NAV} section={section} go={go} />
         </nav>
 
         <div className="mt-auto flex flex-col gap-3">
@@ -197,6 +195,7 @@ export function DriverDashboard({
             <header className="flex flex-wrap items-center justify-between gap-4">
               <h1 className="text-2xl font-semibold tracking-tight">{TITLES[section]}</h1>
               <div className="flex items-center gap-2">
+                <DeveloperPreview />
                 {section === "hood" && wide && pinToggle}
                 {section === "portfolio" && (
                   <Button variant="outline" size="sm" onClick={receive}>

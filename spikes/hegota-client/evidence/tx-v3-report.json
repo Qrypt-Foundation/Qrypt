@@ -1,0 +1,219 @@
+{
+  "account": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+  "newAccount": "0xf6113365b46c275f42a59908dbb5a416fb3e3d1b",
+  "sponsor": "0x6357e9140ebFB183C3a3172d19Ec45C02Ea13952",
+  "fees": "50000000",
+  "baseFee": 7,
+  "shapes": [
+    {
+      "name": "sponsored-payment",
+      "why": "[lean, secp, only_verify, pay, repay, ETH payment]: the sponsor pays gas, the account pays 1,000 wei and the repay.",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
+      "gasUsed": 463568,
+      "maxGas": "647168",
+      "maxFee": "32358400000000",
+      "prefixExecution": "41700",
+      "frameExecutionGas": [
+        23600,
+        3100,
+        4441,
+        3000,
+        29912,
+        3000
+      ],
+      "repay": "97076"
+    },
+    {
+      "name": "sponsored-usdc-transfer",
+      "why": "Sponsored, the call is MockUSDC.transfer(recipient, 5 USDC).",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
+      "gasUsed": 467920,
+      "maxGas": "565840",
+      "maxFee": "28292000000000",
+      "prefixExecution": "41700",
+      "frameExecutionGas": [
+        23600,
+        3100,
+        4441,
+        3000,
+        29912,
+        15012
+      ],
+      "repay": "84876"
+    },
+    {
+      "name": "sponsored-atomic-revert",
+      "why": "Swap-like batch: approve(router) with ATOMIC_BATCH, then a tEUR transfer that reverts. The batch unrolls the approval; the repay sits outside it and stays paid.",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0
+      ],
+      "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
+      "gasUsed": 376656,
+      "maxGas": "670416",
+      "maxFee": "33520800000000",
+      "prefixExecution": "41700",
+      "frameExecutionGas": [
+        23600,
+        3100,
+        4441,
+        3000,
+        29912,
+        14405,
+        5674
+      ],
+      "repay": "100563"
+    },
+    {
+      "name": "sponsored-rotation",
+      "why": "[lean A, lean B, secp, only_verify, pay, repay, rotate(B)]: both keys sign the same signing hash.",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
+      "gasUsed": 707216,
+      "maxGas": "805136",
+      "maxFee": "40256800000000",
+      "prefixExecution": "65300",
+      "frameExecutionGas": [
+        23600,
+        23600,
+        3100,
+        4441,
+        3000,
+        29912,
+        22108
+      ],
+      "repay": "120771"
+    },
+    {
+      "name": "old-key-after-rotation",
+      "why": "Key A after the rotation: the policy refuses it and the reference client rejects it (VERIFY reverts).",
+      "maxGas": "647040",
+      "maxFee": "32352000000000",
+      "prefixExecution": "41700"
+    },
+    {
+      "name": "station",
+      "why": "Top-up of what the account lacks from the sponsor, then [lean B, self_verify (3), repay, USDC transfer]: the account pays its gas in ETH and repays the top-up and its cost in USDC.",
+      "statuses": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+      "gasUsed": 358560,
+      "maxGas": "554400",
+      "maxFee": "27720000000000",
+      "prefixExecution": "33600",
+      "frameExecutionGas": [
+        23600,
+        4441,
+        29912,
+        15012
+      ],
+      "repay": "86910"
+    },
+    {
+      "name": "station-rotation",
+      "why": "The same for a rotation: [lean B, lean D, self_verify (3), repay, rotate(D)].",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+      "gasUsed": 695776,
+      "maxGas": "793696",
+      "maxFee": "39684800000000",
+      "prefixExecution": "57200",
+      "frameExecutionGas": [
+        23600,
+        23600,
+        4441,
+        29912,
+        22108
+      ],
+      "repay": "39645"
+    },
+    {
+      "name": "self",
+      "why": "[lean D, self_verify (3), ETH payment]: the account pays gas and value in ETH.",
+      "statuses": [
+        1,
+        1,
+        1
+      ],
+      "payer": "0xf9a9d1d45d96e7d3c6be3f887a48ddd1b9312c11",
+      "gasUsed": 347552,
+      "maxGas": "531152",
+      "maxFee": "26557600000000",
+      "prefixExecution": "33600",
+      "frameExecutionGas": [
+        23600,
+        4441,
+        3000
+      ]
+    },
+    {
+      "name": "sponsored-sweep",
+      "why": "[lean D, secp, only_verify, pay, repay, USDC (batch), tEUR (batch), ETH]: everything Qrypt knows to the new account, atomically.",
+      "statuses": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "payer": "0x6357e9140ebfb183c3a3172d19ec45c02ea13952",
+      "gasUsed": 758656,
+      "maxGas": "863424",
+      "maxFee": "43174200000000",
+      "prefixExecution": "41700",
+      "frameExecutionGas": [
+        23600,
+        3100,
+        4441,
+        3000,
+        29912,
+        15012,
+        29912,
+        3000
+      ],
+      "repay": "129523"
+    }
+  ]
+}

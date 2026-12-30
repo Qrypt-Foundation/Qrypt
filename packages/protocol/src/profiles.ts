@@ -1,4 +1,6 @@
-import { concat, isHex, keccak256, size, type Hex } from "viem";
+import { isHex, size, type Hex } from "viem";
+import { MSG_LEN, PK_LEN, SIG_LEN } from "../../lean/hegota/protocol.js";
+import { CREATE2_DEPLOYER_CODE_HASH } from "./create2.js";
 
 function bytes(input: Hex, length: number) {
   if (!isHex(input) || input.length !== 2 + length * 2 || size(input) !== length) throw Error(`Expected ${length} bytes`);
@@ -24,23 +26,21 @@ export const daisugiLean = {
   signatureBytes: 7740,
   accountTemplate: "0x3bcef2998c0ebda70119e086b7e8035b98a938431aeda5c39bcec74e3ebac569",
   verifierHash: "0xcb1899cf8beccc7a966a04de3bdff0f24a4b32d6368fcfbb8c4d139b10b17aa9",
-  deployerHash: "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+  deployerHash: CREATE2_DEPLOYER_CODE_HASH,
   message: (digest: Hex) => bytes(digest, 32),
   publicKey: (key: Hex) => bytes(key, 32),
   proof: (signature: Hex) => bytes(signature, 7740),
 } as const;
 
-// Offline encoding only. No RPC, private key, chain identity or broadcasting capability.
+// EIP-8141 at 19ca3abf, the commit hegota-devnet-1 pins, with leanSPHINCS at lean-sphincs 27c690a4.
 export const hegotaFixture = {
-  id: "hegota-devnet-0-58942c65b3",
-  envelope: "8141-proof-frames-58942c65b3",
-  signer: "lean-sphincs-e03316d",
-  message: (digest: Hex) => concat([bytes(digest, 32), "0x00000000"]),
-  proof(publicKey: Hex, digest: Hex, signature: Hex) {
-    const key = keccak256(bytes(publicKey, 36));
-    const proof = concat([publicKey, bytes(signature, 5646)]);
-    return { key, proof, verifierInput: concat([key, bytes(digest, 32), proof]) };
-  },
+  id: "hegota-devnet-1-19ca3abf",
+  envelope: "8141-shake256-40-19ca3abf",
+  signer: "lean-sphincs-27c690a4",
+  /** The sizes of packages/lean/hegota, the one definition. */
+  publicKeyBytes: PK_LEN,
+  messageBytes: MSG_LEN,
+  signatureBytes: SIG_LEN,
 } as const;
 
 export function checkNetwork(network: { chainId: bigint; genesis: Hex }, chain: Hex, genesis: Hex) {

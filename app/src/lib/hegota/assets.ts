@@ -1,11 +1,7 @@
 import { formatUnits, getAddress, isAddressEqual, type Address } from "viem"
-import deployment from "../../../../deployments/705632405.json"
-import { hegota } from "../../../../packages/protocol/src/hegota-network"
+import { deployment } from "../../../../packages/protocol/src/deployment"
 import type { UniswapDeployment } from "../uniswap-v4"
 import type { Currency } from "../wallet/intents"
-
-if (BigInt(deployment.chainId) !== hegota.chainId)
-  throw Error("Deployment network mismatch")
 
 export const usdc: Currency = {
   address: getAddress(deployment.usdc),
@@ -20,11 +16,8 @@ export const tokens: Currency[] = [
     decimals: t.decimals,
   })),
 ]
-export const sponsorTerms = {
-  sponsor: getAddress(deployment.sponsor),
-  usdc: usdc.address,
-  usdcPerEth: BigInt(deployment.usdcPerEth),
-}
+/** The only address the wallet repays, whatever the service says. */
+export const sponsor = getAddress(deployment.sponsor)
 export const uniswap = deployment.uniswap as UniswapDeployment
 /** EIP-7708: every ETH movement logs `Transfer(from, to, value)` from this address. */
 export const ETH_LOGGER: Address = "0xfffffffffffffffffffffffffffffffffffffffe"

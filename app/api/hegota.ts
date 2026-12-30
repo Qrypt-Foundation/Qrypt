@@ -2,14 +2,18 @@ import { decodeHegota } from "../../packages/protocol/src/hegota.js"
 import { chain } from "./_chain.js"
 
 /**
- * The browser's only way to the Hegotá devnet-0 RPC (the public endpoint sends no CORS headers). One fixed upstream, no
+ * The browser's only way to the active Hegotá network's RPC (the public endpoint sends no CORS headers). One fixed upstream, no
  * forwarded headers, no signing keys and no general-purpose RPC: a method allowlist with every parameter checked, and
  * `eth_sendRawTransaction` only for a well-formed type-6 frame transaction on this chain.
  */
 const endpoint = chain.rpc
 
+export const config = { maxDuration: 30 }
+
 /** A frame transaction with two leanSPHINCS proofs (rotation) is about 11.4 kB and a swap adds calldata. */
 export const MAX_TX_BYTES = 32 * 1024
+/** Calls the wallet may put in one request. Vercel counts requests, and a refresh needs about ten reads. */
+export const MAX_BATCH = 20
 /** Most `eth_getLogs` will scan in one request. */
 export const MAX_LOG_RANGE = 1_000n
 const MAX_BODY_CHARS = 2 * MAX_TX_BYTES + 4096
@@ -107,6 +111,20 @@ export function allowed(method: unknown, params: unknown): unknown[] | null {
   }
 }
 
+/** The calls of a batch, checked like single ones, or null. Sending and an open-ended log range go alone. */
+function batchOf(body: unknown[]): { jsonrpc: "2.0"; id: number; method: string; params: unknown[] }[] | null {
+  if (!body.length || body.length > MAX_BATCH) return null
+  const ids = new Set<number>()
+  const calls = body.map((c) => {
+    if (!isObj(c) || c.jsonrpc !== "2.0" || !Number.isSafeInteger(c.id) || c.method === "eth_sendRawTransaction") return null
+    const params = allowed(c.method, c.params)
+    if (!params || (c.method === "eth_getLogs" && (params[0] as Obj).toBlock === "latest")) return null
+    ids.add(c.id as number)
+    return { jsonrpc: "2.0" as const, id: c.id as number, method: c.method as string, params }
+  })
+  return calls.every((c) => c !== null) && ids.size === calls.length ? calls : null
+}
+
 export async function POST(req: Request) {
   const fail = (message: string, status: number) =>
     Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status })
@@ -119,16 +137,29 @@ export async function POST(req: Request) {
   } catch {
     return fail("Invalid JSON", 400)
   }
-  const params = body?.jsonrpc === "2.0" && Number.isSafeInteger(body.id) ? allowed(body.method, body.params) : null
-  if (!params) return fail("Unsupported Hegotá request", 400)
-  const upstream = (id: number, method: string, p: unknown[]) =>
+  const post = (payload: unknown) =>
     fetch(endpoint, {
       method: "POST",
       redirect: "error",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: p }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(12000),
     })
+  if (Array.isArray(body)) {
+    const calls = batchOf(body)
+    if (!calls) return fail("Unsupported Hegotá request", 400)
+    try {
+      const r = await post(calls)
+      const answers = r.ok ? await r.json() : null
+      if (!Array.isArray(answers)) throw Error()
+      return Response.json(answers, { headers: { "cache-control": "no-store" } })
+    } catch {
+      return fail("Hegotá RPC unavailable", 502)
+    }
+  }
+  const params = body?.jsonrpc === "2.0" && Number.isSafeInteger(body.id) ? allowed(body.method, body.params) : null
+  if (!params) return fail("Unsupported Hegotá request", 400)
+  const upstream = (id: number, method: string, p: unknown[]) => post({ jsonrpc: "2.0", id, method, params: p })
   try {
     const filter = body.method === "eth_getLogs" ? (params[0] as Obj) : null
     if (filter?.toBlock === "latest") {

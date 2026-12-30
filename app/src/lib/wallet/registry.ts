@@ -3,6 +3,7 @@ import { accountVault } from "@/lib/vault/web"
 import { keyring } from "../lean/keys"
 import { hegotaDriver } from "../hegota/driver"
 import { profile as hegotaId } from "../hegota/keys"
+import { prefix as hegotaPrefix } from "../hegota/slots"
 import type { WalletDriver } from "./driver"
 
 function savedSlots(prefix: string) {
@@ -14,10 +15,10 @@ function savedSlots(prefix: string) {
     })
     .sort((a, b) => a - b)
 }
-export const slots = () => savedSlots("qrypt.wallet." + hegotaId + ".")
+export const slots = () => savedSlots(hegotaPrefix)
 
 // Old vaults remain readable without contacting the retired chain.
-function archive(vault: WalletDriver["vault"]): WalletDriver {
+function archive(vault: WalletDriver["vault"], next: number): WalletDriver {
   const keys = keyring(vault)
   const retired = () => {
     throw Error(
@@ -31,15 +32,19 @@ function archive(vault: WalletDriver["vault"]): WalletDriver {
     archive: true,
     create: retired,
     recover: retired,
-    async restore(file, password, protection) {
-      const { record } = await keys.unpack(file, password)
-      await keys.install(record, protection)
-    },
-    backup: keys.backup,
-    async verifyBackup(file, password, target) {
-      const { account } = await keys.unpack(file, password)
-      if (account.pk !== target.keyId || account.address !== target.address)
-        throw Error("Backup belongs to another account.")
+    restore: retired,
+    addAccount: async () => next,
+    archiveBackup: {
+      async restore(file, password, protection) {
+        const { record } = await keys.unpack(file, password)
+        await keys.install(record, protection)
+      },
+      backup: keys.backup,
+      async verify(file, password, target) {
+        const { account } = await keys.unpack(file, password)
+        if (account.pk !== target.keyId || account.address !== target.address)
+          throw Error("Backup belongs to another account.")
+      },
     },
     async refresh(local) {
       const a = await keys.current()
@@ -56,8 +61,15 @@ export function openWallet(query: URLSearchParams) {
   const prefix = "qrypt.wallet." + (old ? daisugiLean.id : hegotaId) + "."
   const slots = () => savedSlots(prefix)
   const saved = slots()
-  const number = Number(query.get("account") ?? saved[0] ?? 1)
+  // With nothing saved, a bookmark to any account opens a new wallet.
+  const number = saved.length ? Number(query.get("account") ?? saved[0]) : 1
   const available = saved.length ? saved[saved.length - 1] + 1 : 1
   if (!Number.isSafeInteger(number) || number > 999999 || (!saved.includes(number) && number !== available)) return null
-  return { number, driver: (old ? archive : hegotaDriver)(accountVault(prefix + number)), slots }
+  const vaultAt = (n: number) => accountVault(prefix, n)
+  const vault = vaultAt(number)
+  return {
+    number,
+    driver: old ? archive(vault, available) : hegotaDriver(vault, { slot: number, slots, vaultAt }),
+    slots,
+  }
 }

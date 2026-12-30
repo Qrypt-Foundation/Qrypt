@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["scripts", "packages/*/src"]
+  "include": ["scripts", "packages/*/src", "spikes/hegota-client/devnet1", "spikes/hegota-live", "spikes/local-devnet1"]
 }

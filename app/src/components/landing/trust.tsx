@@ -21,7 +21,7 @@ export function Trust() {
             Read the code
           </Button>
         </div>
-        <p className="text-sm text-muted-foreground">Testnet only. The wallet and its contracts are not audited yet.</p>
+        <p className="text-sm text-muted-foreground">Developer preview on a testnet. The wallet and its contracts are not audited yet.</p>
       </div>
     </section>
   )

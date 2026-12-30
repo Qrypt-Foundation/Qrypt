@@ -15,7 +15,7 @@ Run `pnpm app` at the repository root and open [the inspector](http://localhost:
 | Command | Scope | Evidence |
 | --- | --- | --- |
 | `pnpm test:hegota` | Offline Node signer and verifier, canonical message padding, negative cases, envelope compatibility | [Signer tests](../../packages/lean/hegota/test.ts), [upstream vectors and Python cross-check](../../packages/lean/hegota/README.md) |
-| `pnpm test:hegota:client` | 18 transaction cases and five hash vectors on the pinned Python execution-specs reference implementation. Requires uv and an initial dependency download. | [Runner](../../spikes/hegota-client/README.md), [report](../../spikes/hegota-client/evidence/report.json) |
+| `pnpm test:hegota:client` (at commit `28c689a`) | 18 transaction cases and five hash vectors on the pinned Python execution-specs reference implementation. Requires uv and an initial dependency download. | [Runner](../../spikes/hegota-client/README.md), [report](../../spikes/hegota-client/evidence/report.json) |
 | `pnpm test:agile` | Nine groups including 16 lifecycle steps, restore requirements, negative proofs and byte comparisons to the migration harness | [Profile](../../packages/protocol/src/agile/README.md), [Nethermind experiment](../../spikes/first-payment/migration/README.md) |
 | `pnpm test:inspect` | Web build, local vectors, version refusal, key upgrade and read-only public examples | [Inspector](../../app/src/routes/inspect.tsx), [browser checks](../../scripts/e2e-inspector.ts) |
 
