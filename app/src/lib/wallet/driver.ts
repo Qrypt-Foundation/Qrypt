@@ -63,6 +63,8 @@ export type View = {
   holdings: (Currency & { balance: bigint | null })[]
   swap(value: bigint, input?: Address, output?: Address): Promise<Review>
   mint(token: Address, value: bigint): Review
+  /** Asks Qrypt for a little test ETH. The network's own faucet refuses accounts like these. Resolves once it is on its way. */
+  testEth(): Promise<void>
   /** Stores the phrase's entropy under this device's passkey, in Qrypt's recovery service. */
   saveRecovery(): Promise<void>
   /** The 24 words, for an owner who gives the password or passkey again. */

@@ -238,6 +238,8 @@ export const valueOf = (tx: HegotaTx) => tx.frames.reduce((s, f) => s + f.value,
 /** Qrypt's services, answering as app/api does, with a refusal to give on demand. */
 export class Services {
   chain: Chain;
+  /** Accounts that had their test ETH today. */
+  dripped = new Set<Address>();
   mode: "station" | "pay" | "off" = "station";
   /** What POST /api/station (or /api/sponsor in `pay` mode) refuses with, `times` over (once). */
   refusal: (Refusal & { times?: number }) | null = null;
@@ -271,6 +273,13 @@ export class Services {
     const path = url.pathname;
     this.asked.push(method + " " + path);
     const refuse = (r: Refusal) => ({ status: r.status, body: { error: r.error, code: r.code } });
+    if (path === "/api/faucet") {
+      const account = lower(body!.account as string) as Address;
+      if (this.dripped.has(account)) return refuse({ error: "This account already got its test ETH for today.", code: "faucet-limit", status: 429 });
+      this.dripped.add(account);
+      this.chain.fund(account, 10n ** 16n);
+      return { status: 200, body: { sent: keccak256(account), wei: String(10n ** 16n) } };
+    }
     if (path === "/api/onboard") {
       const pk = lower(body!.pk as string) as Hex;
       const account = lower(identityV3(pk).address);

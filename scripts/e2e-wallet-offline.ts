@@ -855,6 +855,24 @@ scenario("what an open wallet asks of the site", async (w) => {
   assert(services);
 });
 
+scenario("test ETH from inside the wallet", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  assert.equal(chain.ethOf(address), 0n);
+  assert.equal(await d.page.locator('a[href*="faucet"]').count(), 0, "no link to a faucet that refuses contract accounts");
+  const button = d.page.getByRole("button", { name: "Get test ETH", exact: true }).first();
+  await button.click();
+  await d.see("Test ETH is on its way");
+  assert.equal(chain.ethOf(address), 10n ** 16n);
+  await d.page.getByText(/^0\.010*( test)?( ETH)?$/).first().waitFor();
+  ok("one click, and the account holds 0.01 test ETH");
+  await button.click();
+  await d.see("This account already got its test ETH for today.");
+  ok("a second one the same day is refused in words");
+  await d.review("1", "ETH").catch(() => undefined);
+  assert.equal(await d.page.getByText("Not enough test ETH").count(), 1, "one whole ETH is more than it has");
+});
+
 scenario("a payment that fails on chain", async (w) => {
   const { chain, d } = w;
   const { address } = await funded(w);

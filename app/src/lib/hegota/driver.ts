@@ -1359,6 +1359,17 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           return key.pk
         },
         authorize,
+        async testEth() {
+          const res = await fetch(API_BASE + "/api/faucet", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ account: key.account }),
+            signal: AbortSignal.timeout(40_000),
+          }).catch(() => null)
+          if (!res) throw Error("Could not reach Qrypt for test ETH. Try again.")
+          const body = await json(res)
+          if (!res.ok) throw Error(text(body.code) ? text(body.error) : "Could not send test ETH. Try again in a moment.")
+        },
         async saveRecovery() {
           const existing = await vault.passkey()
           if (existing) {

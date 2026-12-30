@@ -227,9 +227,9 @@ The scripts create each key under `.qpay/` on first use, and print a line when t
 | --- | --- | --- | --- |
 | Deployer | `.qpay/hegota-deployer.key`, on devnet-1 `.qpay/hegota-1-deployer.key` | `scripts/deploy-hegota.ts` | Yes. Deploys, the 1 ETH in the ETH/USDC pool, and gas |
 | Sponsor | `.qpay/hegota-sponsor.key` | `/api/station` and `/api/sponsor` (`SPONSOR_KEY`) | Yes. It sends the top-ups. Keep a few days of its daily cap on it and no more: see [Fund the sponsor](#fund-the-sponsor) |
-| Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` (`ONBOARD_KEY`) | Yes. Two transactions per new account |
+| Onboard | `.qpay/hegota-onboard.key` | `/api/onboard` and `/api/faucet` (`ONBOARD_KEY`) | Yes. Two transactions per new account, and the test ETH accounts ask for |
 
-`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. When the onboard key runs dry, nobody can create a wallet. [`watch.yml`](../.github/workflows/watch.yml) looks at both once a day and fails when one is low, when the chain stands still or when it was started again. `node scripts/check-funds.mjs` does the same by hand.
+`pnpm deploy:hegota --funding` prints all three addresses and balances and sends nothing. Pass `--deployer-key`, `--sponsor-key` or `--onboard-key` to read a role from another file. When the sponsor runs dry, accounts without test ETH cannot pay. The onboard key also gives accounts their test ETH (`/api/faucet`): 0.01 each, once a day, 0.3 a day in all, and never its last 0.3. **The network's own faucet cannot do that. It refuses every address that has code, and a Qrypt account has code from its first minute.** Never link users to it. When the onboard key runs dry, nobody can create a wallet. [`watch.yml`](../.github/workflows/watch.yml) looks at both once a day and fails when one is low, when the chain stands still or when it was started again. `node scripts/check-funds.mjs` does the same by hand.
 
 ### Fund the sponsor
 
@@ -318,6 +318,7 @@ The project is on the Hobby plan.
 | Any later save | 1 | 2, or 3 on an instance's first |
 | A passkey recovery lookup | 0 | 1, 2 on an instance's first, or 0 within half a minute of the last |
 | A notification sign-up | 1 | 1 |
+| Test ETH for an account | 1 | 1 |
 | The push watcher, in a month | 0 | at most 4,464, near 0 when the cache holds |
 
 That leaves about 1,960 writes a month. A new wallet that saves passkey recovery uses three of them and one that also turns on notifications four, so about 490 to 650 such wallets. When many instances write one document at once, a write that lost the race is tried again and may count too.
@@ -421,6 +422,7 @@ The wallet shows the sentence. The API also sends a `code`.
 | `/api/station`, `/api/sponsor` | another 4xx with a reason | The policy refused the transaction. Nothing was sent. |
 | `/api/onboard` | 429 `onboard-limit` | This network address created its wallets for the day |
 | `/api/onboard` | 503 `onboard-paused` | The onboarding wallet is out of test ETH, or a node refused its transaction. Look at its balance. It tries again by itself after 1 to 30 minutes |
+| `/api/faucet` | 429 or 503 `faucet-limit` | The account, the network address or the day has had its test ETH, or the onboarding wallet is down to the 0.3 it keeps for new wallets. Fund it |
 | `/api/onboard`, `/api/sponsor` | `network-moved`, or the same sentence | A page or an extension from before devnet-1 |
 | `/api/recovery`, `/api/push` | 401 | The key did not sign the request or no longer controls the account |
 | any | 502 | The API could not read the chain |

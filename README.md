@@ -17,7 +17,7 @@ Qrypt runs on **Hegotá devnet-1** (chain 702633016). The active network is a re
 | Fees in test USDC | The [gas station](#how-a-payment-works) sends the test ETH the account is short of, and the payment repays it. From an account with no ETH that is about 0.09 test USDC. |
 | Fees in test ETH | An account that can cover its own fee pays it and does not use the station. |
 | Swap | Uniswap v4, deployed by Qrypt. USDC, tEUR and ETH. Approvals and the swap run as one atomic batch, so a price move past your minimum undoes all of it. |
-| Test-token mint | Claim test USDC or tEUR from the wallet |
+| Test assets | One click gives an account 0.01 test ETH, test USDC or tEUR. The network's public faucet cannot fund Qrypt accounts, because it refuses contracts. |
 | Rotate key | Moves the account to the next key of the same phrase. The address stays the same, and the old key stops working. |
 | Replace recovery phrase | Creates a new phrase and a new account, and moves test ETH, test USDC and tEUR to it in one atomic transaction |
 | Restore | From the 24 words, or from a passkey that keeps an encrypted copy of the phrase on our server. The wallet then rotates to the next key before it pays. One device at a time can use an account: the other one says so and can take it back. |
@@ -83,7 +83,7 @@ The live suites send real devnet transactions and need the keys. The [runbook](d
 | Path | What |
 | --- | --- |
 | `app/` | The site: landing page, `/app` wallet, `/connect`, `/dapp`, `/pay`, `/inspect` |
-| `app/api/` | Vercel functions: `hegota` (RPC relay), `onboard`, `sponsor`, `station`, `recovery`, `push` |
+| `app/api/` | Vercel functions: `hegota` (RPC relay), `onboard`, `faucet`, `sponsor`, `station`, `recovery`, `push` |
 | `app/src/lib/hegota/` | The Hegotá wallet driver, recovery phrase, keys, RPC client and signing worker |
 | `packages/protocol/src/hegota-account/` | Account v3, its transactions, the sponsor policy and the API authorization. See its [README](packages/protocol/src/hegota-account/README.md). |
 | `packages/lean/hegota/` | The leanSPHINCS signer |
