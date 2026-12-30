@@ -120,6 +120,38 @@ test("a key at its signing limit still signs a rotation, several times over, and
   await assert.rejects(store.sign(key, tx, next), /every signature it safely can/);
 });
 
+test("a signature the WebAssembly hashes got wrong is made again within the same counted request", async () => {
+  const { store, key } = await at(0);
+  const digest = (keccak256("0x01") + "0011223344556677") as Hex;
+  const counter = profile + ".usage." + keccak256(key.pk);
+  const count = () => Number(localStorage.getItem(counter));
+  localStorage.setItem(counter, "0");
+  const signature = await store.signDigest(key, digest);
+  const each = count();
+  const Real = WebAssembly.Instance;
+  let countedFirst = 0;
+  // Right for as long as the key is generated and checked, wrong from the first hash chain of the signature on.
+  WebAssembly.Instance = function (module: WebAssembly.Module) {
+    countedFirst = count();
+    const real = new Real(module).exports as unknown as { mem: WebAssembly.Memory; chain(block: number, start: number, stop: number): void };
+    let chains = 0;
+    const chain = (block: number, start: number, stop: number) => {
+      real.chain(block, start, stop);
+      if (++chains > (1024 + 2) * 40) new Uint8Array(real.mem.buffer)[block + 42] ^= 1;
+    };
+    return { exports: { ...real, chain } };
+  } as unknown as typeof WebAssembly.Instance;
+  derived = 0;
+  try {
+    assert.equal(await store.signDigest(key, digest), signature, "the same bytes, so the key has signed one message once more, not two");
+  } finally {
+    WebAssembly.Instance = Real;
+  }
+  assert.equal(derived, 2, "one warning for the missing worker, one for the signature made again");
+  assert.equal(countedFirst, 2 * each, "counted before the signer started");
+  assert.equal(count(), 2 * each, "and not again for the second try");
+});
+
 test("the record of an earlier test build says how to get the wallet back (L4)", async () => {
   const vault = memoryVault();
   await at(0, false, vault);

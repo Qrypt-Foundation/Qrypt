@@ -5,7 +5,8 @@
  * packages/protocol. Offline only: no RPC, no key storage, no submission.
  */
 import { bytesToHex, hexToBytes, type Address, type Hex } from "viem";
-import { LeanSphincs, MSG_LEN, PK_LEN, SIG_LEN, verify } from "./scheme.js";
+import { MSG_LEN, PK_LEN, SIG_LEN, verify } from "./scheme.js";
+import { LeanSphincs } from "./signer.js";
 
 /** Provisional devnet address of the verifier. */
 export const LEANSPHINCS_VERIFIER: Address = "0x00000000000000000000000000000000000081a3";
@@ -26,7 +27,6 @@ export const signDigest = (signer: LeanSphincs, message: Hex): Hex => bytesToHex
 
 export {
   AUTOMATED_SIGNING_LIMIT,
-  LeanSphincs,
   MSG_LEN,
   PK_LEN,
   PROFILES,
@@ -37,3 +37,4 @@ export {
   verify,
   type Profile,
 } from "./scheme.js";
+export { LeanSphincs };
