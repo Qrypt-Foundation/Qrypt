@@ -19,6 +19,7 @@ const UNIT = [
   "pnpm test:release",
   "tsx --test scripts/check-shares.ts",
   "pnpm check:api",
+  "tsx scripts/check-api-bundle.ts",
 ];
 const BROWSER: Record<string, string[]> = {
   "Browser: inspector and extension": ["tsx scripts/e2e-inspector.ts", "tsx scripts/e2e-extension-offline.ts", "tsx scripts/check-extension-zip.ts"],
