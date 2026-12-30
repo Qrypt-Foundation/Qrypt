@@ -17,8 +17,8 @@ type World = { chain: Chain; services: Services; d: Device };
 const scenarios: [string, (w: World) => Promise<void>][] = [];
 const scenario = (name: string, run: (w: World) => Promise<void>) => void scenarios.push([name, run]);
 const ok = (text: string) => console.log("  ok  " + text);
-const wait = async (what: string, done: () => boolean, ms = 60_000) => {
-  for (const end = Date.now() + ms; !done(); await new Promise((r) => setTimeout(r, 200))) if (Date.now() > end) assert.fail("timed out waiting for " + what);
+const wait = async (what: string, done: () => boolean | Promise<boolean>, ms = 60_000) => {
+  for (const end = Date.now() + ms; !(await done()); await new Promise((r) => setTimeout(r, 200))) if (Date.now() > end) assert.fail("timed out waiting for " + what);
 };
 const UNIT = 1_000_000n;
 const spent = (w: World, account: Address, nonce: bigint) => w.chain.mined.filter((m) => lower(m.tx.sender) === account && m.tx.nonce === nonce);
@@ -883,23 +883,77 @@ scenario("an account that begins with its first payment", async (w) => {
   ok("a restore finds both accounts by what they hold, and still creates neither");
 
   services.onboardRefuses = () => true;
-  await other.review("1");
-  await other.see("Qrypt creates the account on the network first");
-  await other.sign();
-  await other.alert(/Too many new wallets from this network today\. Nothing was sent\./);
+  await d.visit("", 1);
+  await d.page.locator("#unlock-password").fill(PASSWORD);
+  await d.click("Unlock with password");
+  await d.address();
+  await d.review("1");
+  await d.see("Qrypt creates the account on the network first");
+  await d.sign();
+  await d.alert(/Too many new wallets from this network today\. Nothing was sent\./);
   assert.equal(chain.offered.length, 0);
   services.onboardRefuses = null;
-  await other.review("1");
-  await other.sign();
-  const paid = await other.settled(address, (e) => e.status === "included");
+  await d.review("1");
+  await d.sign();
+  const paid = await d.settled(address, (e) => e.status === "included");
   assert.equal(paid.nonce, "1");
   assert(chain.code.has(address));
   assert.equal(chain.held(USDC, RECIPIENT), UNIT);
   ok("the first payment creates the account and pays, and a refusal before that sends nothing");
-  await other.visit();
-  await other.see("99.00");
-  assert.equal(await other.page.locator('a[href*="faucet"]').count(), 0);
+  await d.visit("", 1);
+  await d.see("99.00");
+  assert.equal(await d.page.locator('a[href*="faucet"]').count(), 0);
   ok("from then on nothing points to the faucet, which would refuse the address");
+  await other.context.close();
+});
+
+scenario("two devices before the first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  // A token that cannot be read says nothing about an account, and must not stop the restore.
+  chain.unreadable.add(TEUR);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  assert.equal(await other.address(), address);
+  assert(!chain.code.has(address), "a restore alone creates nothing, so the faucet still works");
+  chain.unreadable.clear();
+  ok("restored although a token could not be read");
+  await other.review("1");
+  await other.see("This wallet was restored before its first payment.");
+  await other.sign();
+  await other.see("Securing your wallet");
+  await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
+  assert.equal(chain.held(USDC, RECIPIENT), 0n, "nothing is paid with a key another device may hold");
+  await other.visit();
+  await other.address();
+  await other.review("1");
+  await other.sign();
+  await wait("the payment", () => chain.held(USDC, RECIPIENT) === UNIT);
+  ok("the restored device moves the account to a fresh key, then pays");
+  await d.page.reload();
+  await d.see("This account moved to another device");
+  ok("and the first device is told");
+  await other.context.close();
+});
+
+scenario("test ETH that arrives while the account is created", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC/);
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a: Parameters<typeof deploy>) => {
+    chain.fund(address, 10n ** 18n);
+    return deploy(...a);
+  };
+  await d.sign();
+  await d.alert(/The network fee changed\. Review again\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  ok("a fee reviewed in test USDC is not taken in test ETH without asking");
 });
 
 scenario("test ETH from inside the wallet", async (w) => {

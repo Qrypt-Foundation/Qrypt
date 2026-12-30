@@ -798,13 +798,22 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   check((await drip({ account: dave.address })).status === 400 && (await drip({ account: dave.address, pk: alice.pk })).status === 400 && (await drip({ account: dave.address, pk: dave.pk })).status === 200, "and gets test ETH with its first key as proof");
   const first = await step(true);
   check(first.status === 200 && first.body.created === true && node.code.has(dave.address) && node.usdc.get(dave.address) === 100_000_000n && count() === 1, "the first payment creates it, without a second grant and without using up one of the network's new wallets");
-  let more = 0;
+  // An account funded with test ETH alone is no new wallet, even once the network has used up those.
+  for (let i = 0; i < 4; i++) await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const spent = await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const eth = ("0x" + randomBytes(40).toString("hex")) as Hex;
+  node.eth.set(identityV3(eth).address, 7n * 10n ** 18n);
+  const own = await call(onboard.POST, "POST", { pk: eth, deploy: true }, { ip: "198.18.0.30" });
+  check(is(spent, 429, "onboard-limit") && own.status === 200 && node.code.has(identityV3(eth).address) && !node.usdc.get(identityV3(eth).address), "an account with only test ETH is created without a grant, although the network has had its five");
+  let more = 1;
   for (let i = 0; i < 16; i++) {
     const pk = ("0x" + randomBytes(40).toString("hex")) as Hex;
     node.usdc.set(identityV3(pk).address, 100_000_000n);
     if ((await call(onboard.POST, "POST", { pk, deploy: true }, { ip: "198.18.0.30" })).status === 200) more++;
   }
   check(more === 14, `one network can create fifteen funded accounts a day (${more + 1})`);
+  const again = await costOf(() => call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: true }, { ip: "198.18.0.30" }));
+  check(is(again.result, 429, "onboard-limit") && again.advanced + again.simple === 0, "and asking after that costs the store nothing");
 }
 {
   const { admit, cleanRecord, MAX_RECORDS } = recovery;

@@ -159,10 +159,10 @@ export async function bookGrant(ip: string, account: Address, hash: Hex, replace
     doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
     return { next: doc, result: "booked" }
   })
-  if (result === "limit" && kind === "ips") refusedToday.take(ip)
+  if (result === "limit") refusedToday.take(kind + ip)
   return result
 }
-export const knownFull = (ip: string) => refusedToday.full(ip)
+export const knownFull = (ip: string, kind: "ips" | "deploys") => refusedToday.full(kind + ip)
 
 /** Takes a grant that was never sent off the count. */
 export const dropGrant = (ip: string, account: Address, hash: Hex, kind: "ips" | "deploys" = "ips"): Promise<void> =>

@@ -111,8 +111,8 @@ try {
   await click(rp, /switch account/);
   await rp.getByRole("menuitem", { name: /Account 2/ }).click();
   await unlock(rp);
-  await rp.getByText("Securing your wallet").waitFor({ timeout: 300_000 });
   assert.equal(await openedWallet(rp), second);
+  assert(await faucetTakes(second), "Account 2 has never paid, so restoring it creates nothing");
   step("restoring the phrase again found both accounts", { shot: await shot(rp, "w5-both-accounts") });
   await again.close();
 

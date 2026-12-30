@@ -493,14 +493,18 @@ function holds(key: Key, signer: Hex | null) {
 
 /** The account exists, or holds something at its address before its first payment creates it. */
 async function inUse(account: Address, tag: Hex) {
-  const [code, wei, held] = await Promise.all([
-    read<Hex>("eth_getCode", account, tag),
-    read<Hex>("eth_getBalance", account, tag),
-    holdings(account, tag),
-  ])
-  if (code === "0x" && held.some((h) => h.balance === null))
-    throw Error("Could not read the accounts of this phrase. Try again in a moment.")
-  return code !== "0x" || BigInt(wei) > 0n || held.some((h) => h.balance! > 0n)
+  for (let tries = 0; ; tries++) {
+    const [code, wei, held] = await Promise.all([
+      read<Hex>("eth_getCode", account, tag),
+      read<Hex>("eth_getBalance", account, tag),
+      holdings(account, tag),
+    ])
+    if (code !== "0x" || BigInt(wei) > 0n || held.some((h) => (h.balance ?? 0n) > 0n)) return true
+    // Every account begins with test USDC, so another token that cannot be read says nothing and must not stop a restore.
+    if (held.some((h) => isAddressEqual(h.address, usdc.address) && h.balance !== null)) return false
+    if (tries === 3) throw Error("Could not read the accounts of this phrase. Try again in a moment.")
+    await sleep(1500)
+  }
 }
 
 /** A key controls its account: the onchain key, or the counterfactual address while undeployed. */
@@ -533,11 +537,12 @@ const securingNow = new Map<Address, Promise<void>>()
 /** A service limit, such as onboarding's daily count: retrying today will not help, so nothing retries it on its own. */
 class Limited extends Error {}
 /**
- * `POST /api/onboard`: grants test USDC at the address of the account's first key, and with `deploy` creates the account there.
+ * `POST /api/onboard`: `deploy` false grants test USDC at the address of the
+ * account's first key, true creates the account there, and undefined does both.
  * A new wallet stays without code until its first payment, because the public faucet refuses addresses that have any. Idempotent. A refusal
  * comes back as the service's own sentence.
  */
-async function onboard(pk: Hex, deploy: boolean) {
+async function onboard(pk: Hex, deploy: boolean | undefined) {
   const res = await fetch(API_BASE + "/api/onboard", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -676,9 +681,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     const known = most > 4 ? await rotations(w.address, Number(tag), most) : 0
     return store.locate(w.entropy, w.path, current, nonce, known)
   }
-  /** `first`, an account at its first key, as the chain has it: on the key it holds now, due to move to a fresh one. */
-  async function follow(first: Wallet, code: Hex, tag: Hex): Promise<Wallet> {
-    if (code === "0x") return first
+  /**
+   * `first`, an account at its first key, as the chain has it: on the key it holds now, due to move to a fresh one. One that
+   * does not exist yet is due too when it is `taken`, since another device may hold the same key. It moves once it exists.
+   */
+  async function follow(first: Wallet, code: Hex, tag: Hex, taken: boolean): Promise<Wallet> {
+    if (code === "0x") return { ...first, securing: taken }
     if (!isAccountCode(code))
       throw Error("Unexpected code at an account of this phrase.")
     const pk = await signerOf(first.address, tag)
@@ -733,7 +741,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     }
     const found: Wallet[] = []
     for (const [path, first] of candidates.slice(0, last + 1).entries())
-      found.push(await follow(first, codes[path], tip.number))
+      found.push(await follow(first, codes[path], tip.number, true))
     return found
   }
 
@@ -814,7 +822,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       await securingNow.get(wallet.address)?.catch(() => undefined)
       const tip = await head()
       const code = await read<Hex>("eth_getCode", wallet.address, tip.number)
-      await store.save(await follow(wallet, code, tip.number))
+      await store.save(await follow(wallet, code, tip.number, wallet.securing))
     },
     removal() {
       const accounts = siblings()
@@ -891,7 +899,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       if (!(await inUse(previous, tip.number)))
         throw Error("Account " + path + " of this phrase is still being set up. Open it and finish that first.")
       // It may exist already, on a key another device moved it to.
-      const next = await follow(account, await read<Hex>("eth_getCode", account.address, tip.number), tip.number)
+      const next = await follow(
+        account,
+        await read<Hex>("eth_getCode", account.address, tip.number),
+        tip.number,
+        await inUse(account.address, tip.number)
+      )
       const slot = nextSlot()
       const shared = await store.share()
       await store.adopt(ctx.vaultAt(slot), shared, next)
@@ -1067,7 +1080,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       ) {
         if (!ready)
           throw Error("Your account is still being set up. Try again in a moment.")
-        if (securing && !opts.next)
+        // Not before the account exists. Until then approving creates it, and then it secures first.
+        if (securing && state.active && !opts.next)
           throw Error(
             "Your wallet is moving to a fresh key. Try again in a moment."
           )
@@ -1092,12 +1106,21 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             throw new Changed("Account or fees changed. Review again.")
           return now
         }
-        /** The same intent for what the account holds now. It never costs more test USDC, or a higher fee, than reviewed. */
+        /** The same intent for what the account holds now. It never costs more test USDC, more test ETH or a higher fee than reviewed. */
         const replan = (now: AccountState) => {
           const p = plan(make, now)
-          if (p.repay > planned.repay || p.tx.maxFee > planned.tx.maxFee)
+          // Test ETH that has come in since must not pay a fee that was reviewed in test USDC.
+          const own = (x: Planned) => (x.payer === "sponsor" ? 0n : x.tx.maxFee - x.topUp)
+          if (p.repay > planned.repay || p.tx.maxFee > planned.tx.maxFee || own(p) > own(planned))
             throw new Changed("The network fee changed. Review again.")
           return p
+        }
+        /** Waits, right after the account was created, for the nodes that are a block behind and do not show it yet. */
+        const settledIn = async () => {
+          for (const end = Date.now() + 30_000; Date.now() < end; await sleep(2000)) {
+            const seen = await Promise.all([1, 2, 3].map(async () => (await accountState(key.account, await head())).active))
+            if (seen.every(Boolean)) return
+          }
         }
         const unlocked = async () => {
           if (
@@ -1155,7 +1178,10 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         }
         async function approve() {
           await unlocked()
-          await exist(key.account, key.pk, "Nothing was sent.")
+          const created = await exist(key.account, key.pk, "Nothing was sent.")
+          if (securing && !opts.next)
+            throw new Changed("Your account is on the network now. This wallet was restored, so Qrypt moves the account to a fresh key before it pays. Nothing was sent. Review it again in a minute.")
+          if (created) await settledIn()
           try {
             return await send()
           } catch (e) {
@@ -1243,19 +1269,23 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       if (unfinished && (movingTo === undefined || history(key.account).some((a) => a.status === "included" && sweptTo(unfinished)(a))))
         clearMove(ctx.slot)
       const move = readMove(ctx.slot)
-      /** Has the service create an account that has no code yet, `pk` being its first key. A refusal ends with `sorry`. */
-      async function exist(account: Address, pk: Hex, sorry: string) {
+      /**
+       * Has the service create an account that has no code yet, `pk` being its first key, and with `grant` its test USDC too.
+       * True if it did not exist before. A refusal ends with `sorry`.
+       */
+      async function exist(account: Address, pk: Hex, sorry: string, grant = false) {
         const live = async () => isAccountCode(await read<Hex>("eth_getCode", account, (await head()).number))
-        if (await live()) return
+        if (await live()) return false
         let failure: unknown
         for (let tries = 0; tries < 4; tries++) {
-          failure = await onboard(pk, true).then(() => null, (e) => e)
+          failure = await onboard(pk, grant ? undefined : true).then(() => null, (e) => e)
           if (failure instanceof Limited) break
           for (const end = Date.now() + 20_000; Date.now() < end && !failure; await sleep(2000))
             // Twice, since the RPC asks several nodes and one may be a block behind.
-            if ((await live()) && (await live())) return
+            if ((await live()) && (await live())) return true
         }
         if (!(await live())) throw Error(message(failure, "Your account is not on the network yet.") + " " + sorry)
+        return true
       }
       function moving(m: Move, slot: number, others: Replacement["left"], first?: () => Promise<void>): Replacement {
         const { left, review: ready } = sweep(m.account, others)
@@ -1268,7 +1298,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             approve: async () => {
               await first?.()
               // It exists before anything moves to it, so a refusal by onboarding leaves everything where it is.
-              await exist(m.account, m.pk, "Nothing has moved. Your new phrase is kept as Account " + slot + ", so you can continue from here later.")
+              await exist(m.account, m.pk, "Nothing has moved. Your new phrase is kept as Account " + slot + ", so you can continue from here later.", true)
               return ready.approve()
             },
           },
@@ -1276,7 +1306,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       }
       return {
         account: display(key.account, key.pk),
-        state: { active: ready, deployed: state.active, funds: state.funds, block: state.block },
+        state: { active: ready, deployed: state.active, restored: securing && !state.active, funds: state.funds, block: state.block },
         setup,
         attempt: attempt && {
           ...attempt,
@@ -1412,7 +1442,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           await vault.addPasskey(passkey)
           await shareProtection()
         },
-        securing,
+        securing: securing && state.active,
         phrase: (unlock) => store.phrase(unlock),
         rotateSoon: store.rotateSoon(key),
         async rotate() {

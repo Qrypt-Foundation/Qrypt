@@ -26,10 +26,12 @@ const gasFor = async (from: Address, call: Omit<Call, "gas">, floor: bigint): Pr
   return { ...call, gas: estimate > floor ? estimate : floor }
 }
 
-/** What `account` still lacks. With `deploy` it must exist, and without it test USDC is enough. */
-async function lacks(account: Address, deploy: boolean) {
+/** What was asked for: `usdc` alone at sign-up, `account` alone before the first payment, or `both`. */
+type Want = "usdc" | "account" | "both"
+/** What `account` still lacks of it, or null. */
+async function lacks(account: Address, want: Want) {
   const [deployed, usdc] = await Promise.all([hasCode(account), usdcOf(account)])
-  const need = { deploy: deploy && !deployed, usdc: usdc < REGRANT_BELOW }
+  const need = { deploy: want !== "usdc" && !deployed, usdc: want !== "account" && usdc < REGRANT_BELOW }
   return need.deploy || need.usdc ? need : null
 }
 
@@ -64,12 +66,12 @@ type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit" | "paused"
  * is counted before it goes out and taken off again if the node refuses it. Both transactions go out together and usually
  * share a block; the mint is harmless if the deploy loses a race (open test token).
  */
-async function grant(key: Hex, account: Address, pk: Hex, ip: string, deploy: boolean): Promise<Sent> {
-  const need = await lacks(account, deploy)
+async function grant(key: Hex, account: Address, pk: Hex, ip: string, want: Want): Promise<Sent> {
+  const need = await lacks(account, want)
   if (!need) return "ready"
   const kind = need.usdc ? "ips" : "deploys"
   let last = granted.get(account)
-  if (!last && need.usdc && knownFull(ip)) return "limit"
+  if (!last && knownFull(ip, kind)) return "limit"
   if (!last && Date.now() < paused.until) return "paused"
   last ??= await counted(grantOf(account))
   if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
@@ -119,9 +121,9 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string, deploy: bo
 /** The grant is out and the network is slow. */
 class Late extends Error {}
 /** Waits until the account lacks nothing it was asked for. `hash` is the deployment's, if this request sent one. */
-async function landed(account: Address, deploy: boolean, hash: Hex | null, until: number): Promise<void> {
+async function landed(account: Address, want: Want, hash: Hex | null, until: number): Promise<void> {
   for (;;) {
-    if (!(await lacks(account, deploy))) return
+    if (!(await lacks(account, want))) return
     if (hash && !(await hasCode(account))) {
       const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [hash] })
       if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${hash})`)
@@ -136,7 +138,7 @@ async function landed(account: Address, deploy: boolean, hash: Hex | null, until
  *
  * A new wallet asks with `deploy: false` and gets test USDC at an address that has no code yet. The network's public faucet
  * refuses addresses with code, so until its first payment the user can fund the account there. Right before that payment the
- * wallet asks again without it, and the account is deployed.
+ * wallet asks with `deploy: true` and the account is deployed, whatever it holds. Without the field it does both.
  *
  * The v3 account's address is fixed by its first key (CREATE2 through the Arachnid deployer, `identityV3`), so the wallet
  * already knows it. This deploys it with a plain EIP-1559 transaction (the devnet-1 public mempool admits no deploy frame)
@@ -163,11 +165,11 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   let pk: unknown
-  let deploy = true
+  let want: Want = "both"
   try {
     const body = (await request.json()) as { pk?: unknown; deploy?: unknown } | null
     pk = body?.pk
-    deploy = body?.deploy !== false
+    want = body?.deploy === false ? "usdc" : body?.deploy === true ? "account" : "both"
   } catch {
     return json({ error: "expected a JSON body" }, 400)
   }
@@ -177,12 +179,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const { address: account } = identityV3(pk)
   try {
-    if (!(await lacks(account, deploy))) return json({ account, created: false })
+    if (!(await lacks(account, want))) return json({ account, created: false })
     // One at a time per instance, since they share the EOA's nonce. The wait for the chain is outside the queue.
-    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request), deploy))
+    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request), want))
     if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
     if (sent === "paused") return limited(PAUSED_MESSAGE, "onboard-paused", 503)
-    if (sent !== "ready") await landed(account, deploy, typeof sent === "object" ? sent.deploy : null, until)
+    if (sent !== "ready") await landed(account, want, typeof sent === "object" ? sent.deploy : null, until)
     return json({ account, created: typeof sent === "object" && sent.deploy !== null })
   } catch (err) {
     if (err instanceof Paused) return json({ error: err.message }, 503)

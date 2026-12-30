@@ -55,9 +55,10 @@ export type View = {
   account: Account
   /**
    * `active`: it can pay, since it holds test assets or exists. `deployed`: it exists on the network, from its first payment
-   * on. Until then its address has no code, which the public faucet asks for.
+   * on. Until then its address has no code, which the public faucet asks for. `restored`: it was restored before that payment,
+   * so once it exists it moves to a fresh key before it pays.
    */
-  state: { active: boolean; deployed: boolean; funds: bigint; block: number }
+  state: { active: boolean; deployed: boolean; restored: boolean; funds: bigint; block: number }
   /** Set until the account can pay: whether onboarding is running, and why it last failed. */
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   attempt: Activity | null

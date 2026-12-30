@@ -156,6 +156,7 @@ export async function PUT(request: Request): Promise<Response> {
   if (!authorized.ok) return json({ error: authorized.error }, authorized.status)
 
   const save = async (): Promise<Response> => {
+    if (recordsPerIp.full(clientIp(request)) || recordsPerAccount.full(record.account.toLowerCase())) return json({ error: RECORDS_LIMIT_MESSAGE }, 429)
     // A key without an account costs nothing, so its reads have a budget.
     // An account that holds test USDC cost a transaction, even before its first payment creates it.
     const standing = await stands(record.account, authorized.deployed)

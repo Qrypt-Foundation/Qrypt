@@ -1326,8 +1326,9 @@ function Balance({
       <ReviewCard review={review} />
       {!state.deployed && (
         <p className="text-sm text-muted-foreground">
-          This is the first transaction of your account, so Qrypt creates the
-          account on the network first. That takes about 15 seconds more.
+          {state.restored
+            ? "This wallet was restored before its first payment. When you approve, Qrypt creates the account on the network and moves it to a fresh key. Then you review this again."
+            : "This is the first transaction of your account, so Qrypt creates the account on the network first. That takes about 15 seconds more."}
         </p>
       )}
     </>
