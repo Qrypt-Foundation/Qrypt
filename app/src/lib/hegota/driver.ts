@@ -1080,10 +1080,11 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       ) {
         if (!ready)
           throw Error("Your account is still being set up. Try again in a moment.")
-        // Not before the account exists. Until then approving creates it, and then it secures first.
-        if (securing && state.active && !opts.next)
+        if (securing && !opts.next)
           throw Error(
-            "Your wallet is moving to a fresh key. Try again in a moment."
+            state.active
+              ? "Your wallet is moving to a fresh key. Try again in a moment."
+              : "Finish restoring this wallet first."
           )
         assertIdle(key.account)
         assertOnce(intent.kind, opts.label, opts.to)
@@ -1117,10 +1118,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         }
         /** Waits, right after the account was created, for the nodes that are a block behind and do not show it yet. */
         const settledIn = async () => {
-          for (const end = Date.now() + 30_000; Date.now() < end; await sleep(2000)) {
-            const seen = await Promise.all([1, 2, 3].map(async () => (await accountState(key.account, await head())).active))
-            if (seen.every(Boolean)) return
+          let seen = 0
+          for (const end = Date.now() + 45_000; Date.now() < end; await sleep(seen ? 500 : 2000)) {
+            seen = (await accountState(key.account, await head())).active ? seen + 1 : 0
+            if (seen === 3) return
           }
+          throw Error("Your account was created, but the network does not show it everywhere yet. Nothing was sent. Try again in a moment.")
         }
         const unlocked = async () => {
           if (
@@ -1162,12 +1165,17 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           return { ...a, raw: a.raw }
         }
         async function send() {
-          const p = replan(await fresh())
+          const at = await fresh()
+          const p = replan(at)
           await unlocked()
           let attempt = waiting(p)
           if (!attempt) {
             let signed = await store.sign(key, p.tx, opts.next)
-            afford(await fresh(), p)
+            const now = await fresh()
+            afford(now, p)
+            // The station pays only what is missing, so test ETH that came in while this was signed would pay the fee twice.
+            if (p.payer === "station" && now.funds > at.funds)
+              throw new Changed("Test ETH has just arrived, so the network fee changed. Nothing was sent. Review again.")
             if (p.payer === "sponsor") signed = await cosign(signed)
             await unlocked()
             attempt = record(signed, p)
@@ -1179,8 +1187,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         async function approve() {
           await unlocked()
           const created = await exist(key.account, key.pk, "Nothing was sent.")
-          if (securing && !opts.next)
-            throw new Changed("Your account is on the network now. This wallet was restored, so Qrypt moves the account to a fresh key before it pays. Nothing was sent. Review it again in a minute.")
           if (created) await settledIn()
           try {
             return await send()
@@ -1304,10 +1310,34 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           },
         }
       }
+      /** What the move to a fresh key costs. Any 40-byte key prices it, so no new one is derived for this. */
+      function moveFee() {
+        try {
+          const { calls, extraProofs } = rotationCallsV3(key.pk)
+          const p = plan(callsMaker(calls, { eth: 0n }, false, extraProofs), state)
+          return p.payer === "self"
+            ? "up to " + formatEther(p.tx.maxFee).slice(0, 8) + " test ETH"
+            : "about " + (Number(p.repay) / 1e6).toFixed(2) + " test USDC"
+        } catch {
+          return undefined
+        }
+      }
+      const restore: View["restore"] =
+        securing && !state.active && ready
+          ? {
+              fee: moveFee(),
+              finish: () =>
+                exclusive(async () => {
+                  if ((await vault.state()) !== "unlocked") throw Error("Unlock the wallet first.")
+                  await exist(key.account, key.pk, "Nothing was sent.")
+                }),
+            }
+          : null
       return {
         account: display(key.account, key.pk),
-        state: { active: ready, deployed: state.active, restored: securing && !state.active, funds: state.funds, block: state.block },
+        state: { active: ready, deployed: state.active, funds: state.funds, block: state.block },
         setup,
+        restore,
         attempt: attempt && {
           ...attempt,
           gone: attempt.kind === "sweep" && !!attempt.to && slotOf(attempt.to) === undefined,
@@ -1487,7 +1517,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                   try {
                     return rotation()
                   } catch {
-                    if (refused || Date.now() > end) throw refused ?? e
+                    if (refused || Date.now() > end) throw refused instanceof Error ? needsFunds(refused) : e
                   }
                 }
               }

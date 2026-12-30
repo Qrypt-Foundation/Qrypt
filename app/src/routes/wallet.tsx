@@ -1046,6 +1046,40 @@ function Balance({
       )}
     </Card>
   )
+  const restoring = view.restore && (
+    <Card>
+      <CardHeader>
+        <CardTitle>Finish restoring this wallet</CardTitle>
+        <CardDescription>
+          Another device may still have this account's key. Before you pay from
+          here, Qrypt creates the account on the network and moves it to a fresh
+          key.
+          {view.restore.fee &&
+            " The move has a network fee of " + view.restore.fee + "."}{" "}
+          Want more test ETH? Use the {network.label} faucet first, since it
+          refuses the address afterwards.
+        </CardDescription>
+      </CardHeader>
+      <CardFooter>
+        <Button
+          disabled={locked}
+          onClick={() =>
+            void run(async () => {
+              await view.restore!.finish()
+              await refresh()
+            })
+          }
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <KeyRound data-icon="inline-start" />
+          )}
+          Finish restoring
+        </Button>
+      </CardFooter>
+    </Card>
+  )
   const testTokens = holdings.length > 0 && (
     <Card>
       <CardHeader>
@@ -1103,6 +1137,7 @@ function Balance({
         onSwap={() => switchTo("swap")}
       />
       {settingUp}
+      {restoring}
       <Card>
         <CardHeader>
           <CardTitle>Assets</CardTitle>
@@ -1326,15 +1361,16 @@ function Balance({
       <ReviewCard review={review} />
       {!state.deployed && (
         <p className="text-sm text-muted-foreground">
-          {state.restored
-            ? "This wallet was restored before its first payment. When you approve, Qrypt creates the account on the network and moves it to a fresh key. Then you review this again."
-            : "This is the first transaction of your account, so Qrypt creates the account on the network first. That takes about 15 seconds more."}
+          This is the first transaction of your account, so Qrypt creates the
+          account on the network first. That takes about 15 seconds more.
         </p>
       )}
     </>
   )
   const actions = (
     <div className="mx-auto grid w-full max-w-xl gap-4">
+      {restoring}
+      {!(view.restore && (tab === "send" || swapping || tab === "rotate")) && (
       <Card>
         <CardContent className="flex flex-col gap-4">
           {review ? (
@@ -1593,6 +1629,7 @@ function Balance({
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   )
   const details = (

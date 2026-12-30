@@ -10,6 +10,6 @@ Sign-up gives an address 100 test USDC and nothing else. Qrypt's server creates 
 
 ## Consequences
 
-The first payment takes about one block longer and needs Qrypt's server, which any payment without test ETH needs anyway. From then on the faucet refuses the address, and the wallet stops pointing to it. A wallet that is restored before its first payment may share its key with another device, so ADR 0002 still holds: once the user approves something, Qrypt creates the account and moves it to a fresh key first, and the user reviews the payment again. A restore alone creates nothing. An account can hold assets before it exists, so "is it deployed" and "can it pay" are two questions in the code (`state.deployed` and `state.active`). Accounts made before 31 December 2026 were deployed at sign-up and stay contracts.
+The first payment takes about one block longer and needs Qrypt's server, which any payment without test ETH needs anyway. From then on the faucet refuses the address, and the wallet stops pointing to it. A wallet that is restored before its first payment may share its key with another device, so ADR 0002 still holds: it cannot pay until the user presses "Finish restoring", which names the fee, creates the account and moves it to a fresh key. A restore alone creates nothing. An account can hold assets before it exists, so "is it deployed" and "can it pay" are two questions in the code (`state.deployed` and `state.active`). Accounts made before 31 December 2026 were deployed at sign-up and stay contracts.
 
 Decided 31 December 2026.

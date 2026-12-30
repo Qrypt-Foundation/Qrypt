@@ -164,23 +164,36 @@ scenario("the sponsor's pay frame, where the server runs it", async (w) => {
 scenario("a stale answer rebuilds once", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);
+  services.refusal = { error: "a node was behind", code: "stale", status: 409, times: 1 };
+  await d.review("1");
+  await d.sign();
+  assert.equal((await d.settled(address)).status, "included");
+  assert.equal(services.stationTxs.length, 2, "asked again, once");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("asked again on its own, and paid once");
+
+  // Test ETH that has come in changes who pays what, and that is for the user to see.
+  chain.eth.set(address, 0n);
+  chain.head++;
   services.refusal = { error: "the balance moved", code: "stale", status: 409, times: 1 };
   services.before = () => chain.fund(address, 10_000_000_000_000n);
   await d.review("1");
   const reviewed = (await d.feeLine()).match(/fee ([0-9.]+) test/)![1];
   await d.sign();
-  const entry = await d.settled(address);
-  assert.equal(entry.status, "included");
-  assert.equal(services.stationTxs.length, 2, "built and asked again, once");
-  assert.notEqual(services.stationTxs[0], services.stationTxs[1]);
-  assert(parseFloat(entry.fee!) < parseFloat(reviewed), "it never costs more test USDC than reviewed");
-  ok("rebuilt for the new balance: " + entry.fee + " against " + reviewed + " reviewed");
+  await d.alert("The network fee changed. Review again.");
+  services.before = undefined as never;
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  await d.review("1");
+  const now = (await d.feeLine()).match(/fee ([0-9.]+) test/)![1];
+  assert(parseFloat(now) < parseFloat(reviewed), "less test USDC, since the account pays a part");
+  ok("a changed balance asks for a new review: " + now + " against " + reviewed);
+  const asked = services.stationTxs.length;
 
   services.refusal = { error: "stale", code: "stale", status: 409, times: 2 };
   await d.review("1");
   await d.sign();
   await d.alert("Account or fees changed. Review again.");
-  assert.equal(services.stationTxs.length, 4);
+  assert.equal(services.stationTxs.length, asked + 2);
   assert.equal(chain.mined.length, 1);
   ok("a second stale answer stops and asks for a new review");
 });
@@ -918,14 +931,16 @@ scenario("two devices before the first payment", async (w) => {
   assert(!chain.code.has(address), "a restore alone creates nothing, so the faucet still works");
   chain.unreadable.clear();
   ok("restored although a token could not be read");
-  await other.review("1");
-  await other.see("This wallet was restored before its first payment.");
-  await other.sign();
-  await other.see("Securing your wallet");
+  await other.visit("#send");
+  await other.see(/The move has a network fee of about 0\.\d\d test USDC\./);
+  assert.equal(await other.page.locator("#asset").count(), 0, "no payment before that");
+  await other.click("Finish restoring");
   await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
   assert.equal(chain.held(USDC, RECIPIENT), 0n, "nothing is paid with a key another device may hold");
   await other.visit();
   await other.address();
+  const [move] = await other.journal(address);
+  assert(Math.abs(parseFloat(move.fee!) - 0.12) < 0.02, "the fee it named: " + move.fee);
   await other.review("1");
   await other.sign();
   await wait("the payment", () => chain.held(USDC, RECIPIENT) === UNIT);
@@ -933,6 +948,40 @@ scenario("two devices before the first payment", async (w) => {
   await d.page.reload();
   await d.see("This account moved to another device");
   ok("and the first device is told");
+  await other.context.close();
+});
+
+scenario("a dapp request to a wallet restored before its first payment", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [RECIPIENT, UNIT] });
+  const popup = other.page.waitForEvent("popup");
+  const answer = other.page.evaluate(
+    ([from, to, data]) =>
+      new Promise<{ result?: string; error?: { message: string } }>((resolve) => {
+        const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
+        window.addEventListener("message", (e) => {
+          if (e.source !== w) return;
+          if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method: "eth_sendTransaction", params: [{ from, to, data }] } }, location.origin);
+          if (e.data.type === "qrypt:response") resolve(e.data.response);
+        });
+      }),
+    [address, USDC, data],
+  );
+  const p = await popup;
+  await p.getByText(/The move has a network fee of about 0\.\d\d test USDC\./).waitFor();
+  assert.equal(await p.getByRole("button", { name: "Sign and send" }).count(), 0);
+  await p.getByRole("button", { name: "Finish restoring" }).click();
+  await p.getByRole("button", { name: "Sign and send" }).waitFor({ timeout: 120_000 });
+  assert.equal(chain.keys.get(address), await pkOf(phrase, 0, 1));
+  assert.equal(chain.held(USDC, RECIPIENT), 0n);
+  await p.getByRole("button", { name: "Sign and send" }).click();
+  assert((await answer).result, "the dapp gets its answer from the same request");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  ok("one popup: finish the restore, named with its fee, then the request itself");
   await other.context.close();
 });
 

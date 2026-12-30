@@ -71,10 +71,14 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string, want: Want
   if (!need) return "ready"
   const kind = need.usdc ? "ips" : "deploys"
   let last = granted.get(account)
-  if (!last && knownFull(ip, kind)) return "limit"
+  const onItsWay = async (g?: Grant) => !!g && Date.now() - g.at < RESEND_MS && !(await hasReceipt(g.hash))
+  if (await onItsWay(last)) return "pending"
+  if (knownFull(ip, kind)) return "limit"
   if (!last && Date.now() < paused.until) return "paused"
-  last ??= await counted(grantOf(account))
-  if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
+  if (!last) {
+    last = await counted(grantOf(account))
+    if (await onItsWay(last)) return "pending"
+  }
 
   const from = privateKeyToAccount(key).address
   const mint = { to: chain.usdc, data: encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] }) }
