@@ -1,5 +1,5 @@
 {
-  "active": "devnet-0",
+  "active": "devnet-1",
   "networks": {
     "devnet-0": {
       "chainId": 705632405,
@@ -12,9 +12,9 @@
       "deploymentFile": "deployments/705632405.json"
     },
     "devnet-1": {
-      "plannedChainId": 705537178,
-      "chainId": null,
-      "genesisHash": null,
+      "plannedChainId": 702633016,
+      "chainId": 702633016,
+      "genesisHash": "0x7dac4ac0870055e4944c45803ed0fedfb860324968dba9300bdc84a7cf2c94a4",
       "rpc": "https://rpc.hegota-devnet-1.ethpandaops.io",
       "explorer": "https://dora.hegota-devnet-1.ethpandaops.io",
       "faucet": "https://faucet.hegota-devnet-1.ethpandaops.io/",

@@ -69,8 +69,8 @@ pnpm set-network devnet-1
 
 The first run fills `chainId` and `genesisHash` from the RPC. It refuses an RPC that serves another network we know, and compares what the RPC serves with two outside sources:
 
-- **The announced chain ID**, `plannedChainId` in the record. Devnet-1's comes from an infrastructure pull request that was still open on 23 December ([hegota-devnets #9](https://github.com/ethpandaops/hegota-devnets/pull/9)), so it can change. If the operators confirm another one, pass `--chain-id`.
-- **The published config**, `published` in the record: the chain ID and the genesis hash in the operators' repository. If it is not there yet, ask them for the genesis hash and pass `--genesis`.
+- **The announced chain ID**, `plannedChainId` in the record. A plan can change: devnet-1 launched as 702633016, not the 705537178 of its first infrastructure pull request. If the operators confirm another one, pass `--chain-id`. Their checkpoint sync host names it as `DEPOSIT_CHAIN_ID` under `/eth/v1/config/spec`.
+- **The published config**, `published` in the record: the chain ID and the genesis hash in the operators' repository. If it is not there yet, take the genesis hash from the consensus side and pass `--genesis`: it is `parent_block_hash` in `/eth/v2/beacon/blocks/genesis` on the checkpoint sync host.
 
 If the RPC, explorer or faucet URL differs from the record, edit the record or pass `--rpc`. After a relaunch, run it with `--refill`. The old deployment file is then ignored, even if the chain ID is the same, and the next deploy sets a new start block.
 

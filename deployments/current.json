@@ -1,7 +1,7 @@
 {
-  "chainId": 705632405,
-  "genesisHash": "0x5007c225d6a8656c8d3e01ec3cfa9823490b8df1f5e3835999162d7bfc48a758",
-  "startBlock": 3192,
+  "chainId": 702633016,
+  "genesisHash": "0x7dac4ac0870055e4944c45803ed0fedfb860324968dba9300bdc84a7cf2c94a4",
+  "startBlock": 8013,
   "usdc": "0x6892e6c72ac3F56655631ba2e50FD42325f0808B",
   "sponsor": "0x0EC79739d89762E4A07843805580dBD5c28A1651",
   "onboard": "0x8Ad64056b1bA7fA663E4BFB28C76A3698AD2123A",
@@ -15,11 +15,11 @@
     }
   ],
   "uniswap": {
-    "poolManager": "0x256a5106Db1Bd7Cc957f982291dE029cAA909156",
-    "positionManager": "0xd83bdFF89C520520Cbf5500ea3d3bfC6bCa4A419",
-    "universalRouter": "0x315635298C7530bbab993feB02fcAc595a51a062",
-    "quoter": "0x6D8F31a70ACcf0D74fc33794e0E9b95a4987DDe0",
-    "stateView": "0xdAD107bc01eC43E299f64c7F285FEd0EE5C1356B",
+    "poolManager": "0x284C6f339aEC2CAf67F67C091899A78E94d555F2",
+    "positionManager": "0xa658B830dCf36DC26085fA00e5A8000798676470",
+    "universalRouter": "0xd61e9c800B6bFabA06f8749cDD2ec2389607C68F",
+    "quoter": "0xe6b1431a6EaE17778cF810427737c99bF564B4d6",
+    "stateView": "0x89d37004AdCECdcA859cc10C17E45f8bfb615786",
     "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
     "pools": [
       {
