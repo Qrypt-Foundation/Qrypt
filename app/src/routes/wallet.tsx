@@ -85,6 +85,7 @@ import { renewPush, silencePush } from "@/lib/push"
 import { openWallet } from "@/lib/wallet/registry"
 import {
   AccountMoved,
+  FeeChanged,
   type Account,
   type Activity,
   type Replacement,
@@ -889,13 +890,14 @@ function Balance({
               )}
               <Button
                 onClick={() => {
+                  if (securingError instanceof FeeChanged) securingError.accept()
                   setSecuringError(undefined)
                   // Read the balances again first: the account may have been funded since the view loaded.
                   void refresh().then(() => setSecuringRun((n) => n + 1))
                 }}
               >
                 <RefreshCw data-icon="inline-start" />
-                Try again
+                {securingError instanceof FeeChanged ? "Accept this fee" : "Try again"}
               </Button>
             </>
           ) : (
@@ -1054,18 +1056,19 @@ function Balance({
           Another device may still have this account's key. Before you pay from
           here, Qrypt creates the account on the network and moves it to a fresh
           key.
-          {view.restore.fee &&
-            " The move has a network fee of " + view.restore.fee + "."}{" "}
+          {" " +
+            (view.restore.problem ?? "The move costs this. " + view.restore.fee)}{" "}
           Want more test ETH? Use the {network.label} faucet first, since it
           refuses the address afterwards.
         </CardDescription>
       </CardHeader>
       <CardFooter>
         <Button
-          disabled={locked}
+          disabled={locked || view.restore.problem !== undefined}
           onClick={() =>
             void run(async () => {
-              await view.restore!.finish()
+              if (view.restore?.problem === undefined)
+                await view.restore?.finish()
               await refresh()
             })
           }
@@ -1097,7 +1100,7 @@ function Balance({
           <Button
             key={t.address}
             variant="outline"
-            disabled={locked}
+            disabled={locked || !!view.restore}
             onClick={() =>
               show(() => view.mint(t.address, parseUnits("100", t.decimals)))
             }

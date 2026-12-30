@@ -3,6 +3,14 @@ import type { Unlock, VaultApi } from "../vault/core"
 
 /** Another device moved the account to a key this device does not hold. Only a restore brings it back here. */
 export class AccountMoved extends Error {}
+/** Finishing a restore now costs more, or another currency, than the user agreed to. Only `accept`, on a click, agrees to it. */
+export class FeeChanged extends Error {
+  accept: () => void
+  constructor(message: string, accept: () => void) {
+    super(message)
+    this.accept = accept
+  }
+}
 
 // Presentation gets a bound approval operation. Raw seeds, transaction encodings,
 // nonce rules and signing digests stay behind the driver.
@@ -62,9 +70,9 @@ export type View = {
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   /**
    * Set after a restore of an account that does not exist yet. Another device may hold its key, so before it pays, `finish`
-   * creates it, and the next refresh reports `securing`, which moves it to a fresh key for `fee`. The user agrees first.
+   * creates it, and the next refresh reports `securing`, which moves it to a fresh key for `fee` at most. The user agrees first.
    */
-  restore: { fee?: string; finish(): Promise<void> } | null
+  restore: { fee: string; problem?: undefined; finish(): Promise<void> } | { problem: string } | null
   attempt: Activity | null
   history: Activity[]
   transfers(): Promise<{ id: string; hash: Hex; block: number; other: Address; outgoing: boolean; label: string }[]>

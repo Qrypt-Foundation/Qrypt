@@ -18,9 +18,9 @@ import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { reviewLean, type Reviewed } from "@/lib/connect/lean"
+import { checkAccount, reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
-import { AccountMoved, type View } from "@/lib/wallet/driver"
+import { AccountMoved, FeeChanged, type View } from "@/lib/wallet/driver"
 import { networkLabel } from "../../../packages/protocol/src/networks"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
@@ -142,6 +142,9 @@ function Approval({
     let active = true
     const open = async () => {
       const view = await driver.refresh(() => {})
+      if (!active) return null
+      setReview(undefined)
+      checkAccount(request, view)
       // A restored account moves to a fresh key before it signs anything.
       if (!view.securing) {
         const signs = request.method !== "eth_requestAccounts"
@@ -206,10 +209,23 @@ function Approval({
     return (
       <>
         <Alert variant="destructive">
-          <AlertTitle>This request can't be approved</AlertTitle>
+          <AlertTitle>
+            {error instanceof FeeChanged ? "The fee has changed" : "This request can't be approved"}
+          </AlertTitle>
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
         {error instanceof AccountMoved && restoreInWallet}
+        {error instanceof FeeChanged && (
+          <Button
+            onClick={() => {
+              error.accept()
+              setError(undefined)
+              setRound((n) => n + 1)
+            }}
+          >
+            Accept this fee
+          </Button>
+        )}
         {decline}
       </>
     )
@@ -222,13 +238,15 @@ function Approval({
             Another device may still have this account's key, so it moves to a
             fresh one before it signs for an app. Qrypt creates the account on
             the network first.
-            {restore.fee && " The move has a network fee of " + restore.fee + "."}
+            {" " + (restore.problem ?? "The move costs this. " + restore.fee)}
           </AlertDescription>
         </Alert>
         <div className="grid grid-cols-2 gap-2">
           {decline}
           <Button
+            disabled={restore.problem !== undefined}
             onClick={() => {
+              if (restore.problem !== undefined) return
               setRestore(null)
               setSecuring(true)
               restore.finish().then(

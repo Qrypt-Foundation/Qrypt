@@ -932,7 +932,7 @@ scenario("two devices before the first payment", async (w) => {
   chain.unreadable.clear();
   ok("restored although a token could not be read");
   await other.visit("#send");
-  await other.see(/The move has a network fee of about 0\.\d\d test USDC\./);
+  await other.see(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
   assert.equal(await other.page.locator("#asset").count(), 0, "no payment before that");
   await other.click("Finish restoring");
   await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
@@ -948,6 +948,33 @@ scenario("two devices before the first payment", async (w) => {
   await d.page.reload();
   await d.see("This account moved to another device");
   ok("and the first device is told");
+  await other.context.close();
+});
+
+scenario("the fee of a restore changes while it is finished", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a: Parameters<typeof deploy>) => {
+    chain.fund(address, 10n ** 18n);
+    return deploy(...a);
+  };
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.equal(chain.offered.length, 0);
+  // Opening the wallet again is no yes either.
+  await other.page.reload();
+  await other.see("has changed, and nothing was charged");
+  assert.equal(chain.offered.length, 0);
+  await other.click("Accept this fee");
+  await wait("the fresh key", async () => chain.keys.get(address) === (await pkOf(phrase, 0, 1)));
+  assert.equal(chain.held(USDC, address), 100n * UNIT);
+  ok("a fee agreed in test USDC is not taken in test ETH without another yes");
   await other.context.close();
 });
 
@@ -972,7 +999,7 @@ scenario("a dapp request to a wallet restored before its first payment", async (
     [address, USDC, data],
   );
   const p = await popup;
-  await p.getByText(/The move has a network fee of about 0\.\d\d test USDC\./).waitFor();
+  await p.getByText(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/).waitFor();
   assert.equal(await p.getByRole("button", { name: "Sign and send" }).count(), 0);
   await p.getByRole("button", { name: "Finish restoring" }).click();
   await p.getByRole("button", { name: "Sign and send" }).waitFor({ timeout: 120_000 });
