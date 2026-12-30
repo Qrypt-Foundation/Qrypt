@@ -236,6 +236,9 @@ async function look(address: Address, attempt: Attempt, at: number, nonce: bigin
         fee: formatEther(BigInt(r.gasUsed) * BigInt(r.effectiveGasPrice)) + " ETH",
       }),
   }
+  // Whichever view sees it first: a move that was agreed to and failed needs another yes before another one.
+  if (outcome.status === "failed" && attempt.kind === "rotate" && localStorage.getItem(agreedKey(address)))
+    localStorage.setItem(agreedKey(address), FAILED)
   write(address, history(address).map((a) => (a.hash === attempt.hash ? { ...a, ...outcome } : a)))
 }
 
@@ -443,7 +446,8 @@ async function askSponsor(path: string, tx: Hex) {
   if (code === "stale") throw new Stale("The gas station does not fund this transaction any more, so it has not gone out. Review it again.")
   if (code === "sponsor-off") terms = undefined
   const reason = refusal(code, text(body.error))
-  if (!res) throw Error(reason)
+  // No answer, or one that says the transaction may be funded: like any lost answer, someone may hold it now.
+  if (!res || code === "unsure") throw Error(reason)
   if (!code && res.status >= 500) throw new Answered(reason)
   throw code ? needsFunds(new Refused(reason)) : new Refused(reason)
 }
@@ -1570,8 +1574,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 }
             }
             const done = await settled(key.account, underway() ?? (await send()))
-            if (done.status !== "included" && localStorage.getItem(agreedKey(key.account)))
-              localStorage.setItem(agreedKey(key.account), FAILED)
             if (done.status !== "included")
               throw Error("Securing your wallet did not go through. Try again.")
             // An upstream behind the one that answered the receipt may still report the old key for a few blocks.

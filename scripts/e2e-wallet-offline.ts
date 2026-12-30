@@ -985,6 +985,24 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.context.close();
 });
 
+scenario("a station that cannot tell whether it paid", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { error: "The gas station could not tell whether its test ETH went out.", code: "unsure", status: 502, times: 3 };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/Your transaction may still arrive\. Check Activity before you send it again\./);
+  assert.equal((await d.journal(address))[0].status, "delayed");
+  // Its test ETH does arrive: these bytes are the ones it paid for.
+  chain.fund(address, 10n ** 14n);
+  chain.head++;
+  await d.visit();
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
+  assert.equal(new Set(chain.offered).size, 1);
+  ok("the signed payment is kept, and goes out once the test ETH is there");
+});
+
 scenario("a restore whose move fails on chain", async (w) => {
   const { chain, services, d } = w;
   const { address, phrase } = await funded(w);
@@ -994,11 +1012,16 @@ scenario("a restore whose move fails on chain", async (w) => {
   await other.visit("#send");
   chain.failing = true;
   await pkOf(phrase, 0, 1);
+  // The tab closes before the receipt is seen, so another view is the first to learn that it failed.
+  const rpc = chain.rpc.bind(chain);
+  let hidden = true;
+  chain.rpc = (method, params) => (hidden && method === "eth_getTransactionReceipt" ? null : rpc(method, params));
   await other.click("Finish restoring");
-  await other.see("Securing your wallet did not go through.");
-  chain.failing = false;
+  await wait("the move", () => chain.mined.length === 1);
+  await other.page.goto("about:blank");
+  hidden = chain.failing = false;
   const sent = chain.offered.length;
-  await other.page.reload();
+  await other.visit();
   await other.see(/did not go through, and its network fee may have been charged\. To try again costs this\. /);
   assert.equal(chain.offered.length, sent, "a reload charges nothing");
   await other.click("Accept this fee");

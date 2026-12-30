@@ -265,7 +265,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   node.next = "take-and-hang-up";
   const lost = await askStation(tx);
   const after = await askStation(tx);
-  check(lost.status === 502 && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
+  check(is(lost, 502, "unsure") && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
 }
 {
   reset();
