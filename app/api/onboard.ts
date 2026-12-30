@@ -323,7 +323,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   let pk: unknown
-  let want: Want = "both"
+  let want: Want
   try {
     const body = (await request.json()) as { pk?: unknown; deploy?: unknown } | null
     pk = body?.pk
