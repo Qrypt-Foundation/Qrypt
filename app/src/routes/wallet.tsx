@@ -92,6 +92,7 @@ import {
   type Review,
   type WalletDriver,
 } from "@/lib/wallet/driver"
+import { BLOCK_MS, untilNext, type LastRead } from "@/lib/wallet/poll"
 import { attemptOf, feeLine, wantsFunds } from "@/lib/hegota/payment"
 import { short, shortFee } from "@/lib/format"
 
@@ -123,7 +124,6 @@ const statusLabel = (a: Activity) =>
  * The wallet reads the chain once a block while someone uses it, once a minute when it only lies open, and not at all in a
  * hidden tab. Every read is a request to the site's host, whose free plan has a million a month.
  */
-const BLOCK_MS = 12_000
 const IDLE_AFTER_MS = 2 * 60_000
 const IDLE_EVERY_MS = 55_000
 /** A pay link (/pay?to=…) opens the wallet with the payment filled in. */
@@ -510,6 +510,12 @@ function Balance({
   const [copied, setCopied] = useState(false)
   const pay = useRef(payRequest())
   const last = useRef(0)
+  const chain = useRef<LastRead>({ asked: 0, misses: 0, pending: false })
+  /** Whether something is on its way, so that the next block matters even to a user who only watches. */
+  const moving = useRef(true)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** Sets the timer for the next read of the chain, while this screen is open. */
+  const plan = useRef(() => {})
   /** Fills the send form from a pay link or a scanned code. */
   const fill = useCallback(
     (req: PaymentRequest, holdings: View["holdings"]) => {
@@ -543,11 +549,21 @@ function Balance({
   )
   const refresh = useCallback(async () => {
     const request = ++last.current
+    // The timer never starts a second read beside this one, however long it takes.
+    clearTimeout(timer.current)
+    const read = chain.current
+    read.asked = Date.now()
     try {
       const snapshot = await driver.refresh((a) => {
         if (request === last.current) setLocal(a)
       })
       if (request === last.current) {
+        const { active, time } = snapshot.state
+        const status = snapshot.attempt?.status
+        read.misses = read.block !== undefined && time - read.block < BLOCK_MS / 2 ? read.misses + 1 : 0
+        read.block = time
+        read.pending = status === "pending"
+        moving.current = !active || snapshot.securing || read.pending || status === "delayed"
         setView(snapshot)
         setNetworkError("")
         setMoved(false)
@@ -561,19 +577,13 @@ function Balance({
       }
     } catch (e) {
       if (request !== last.current) return
+      read.misses++
       setNetworkError(message(e))
       setMoved(e instanceof AccountMoved)
+    } finally {
+      if (request === last.current) plan.current()
     }
   }, [driver, fill])
-  /** Whether something is on its way, so that the next block matters even to a user who only watches. */
-  const moving = useRef(true)
-  useEffect(() => {
-    moving.current =
-      !view?.state.active ||
-      view.securing ||
-      view.attempt?.status === "pending" ||
-      view.attempt?.status === "delayed"
-  }, [view])
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (view) return
@@ -582,31 +592,36 @@ function Balance({
   }, [view])
   useEffect(() => {
     let used = Date.now()
-    let asked = 0
-    const ask = () => {
-      asked = Date.now()
-      void refresh()
+    const wake = (read: LastRead) => {
+      timer.current = setTimeout(() => {
+        const now = Date.now()
+        const idle = !moving.current && now - used > IDLE_AFTER_MS
+        // A turn without a read counts from now, or the block it let pass would be due at once.
+        if (document.hidden || (idle && now - chain.current.asked <= IDLE_EVERY_MS)) wake({ ...chain.current, asked: now })
+        else void refresh()
+      }, untilNext(read, Date.now()))
     }
+    plan.current = () => wake(chain.current)
     const touch = () => {
       used = Date.now()
     }
     const back = () => {
       if (document.hidden) return
       touch()
-      ask()
+      void refresh()
     }
-    const timer = setTimeout(ask, 0)
-    const id = setInterval(() => {
-      if (document.hidden) return
-      const idle = !moving.current && Date.now() - used > IDLE_AFTER_MS
-      if (!idle || Date.now() - asked > IDLE_EVERY_MS) ask()
-    }, BLOCK_MS)
+    const online = () => {
+      if (!document.hidden) void refresh()
+    }
+    timer.current = setTimeout(() => void refresh(), 0)
+    window.addEventListener("online", online)
     document.addEventListener("visibilitychange", back)
     window.addEventListener("pointerdown", touch)
     window.addEventListener("keydown", touch)
     return () => {
-      clearTimeout(timer)
-      clearInterval(id)
+      plan.current = () => {}
+      clearTimeout(timer.current)
+      window.removeEventListener("online", online)
       document.removeEventListener("visibilitychange", back)
       window.removeEventListener("pointerdown", touch)
       window.removeEventListener("keydown", touch)

@@ -53,8 +53,11 @@ export type Auth = { pk: Hex; signature: Hex }
 export type Replacement = { slot: number; account: Address; review: Review; left: Left[] }
 export type View = {
   account: Account
-  /** `active`: the account is deployed, which onboarding does. Nothing can be sent before. */
-  state: { active: boolean; funds: bigint; block: number }
+  /**
+   * `active`: the account is deployed, which onboarding does. Nothing can be sent before. `time`: when `block` was made, by
+   * this device's clock.
+   */
+  state: { active: boolean; funds: bigint; block: number; time: number }
   /** Set until the account is deployed: whether onboarding is running, and why it last failed. */
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   attempt: Activity | null

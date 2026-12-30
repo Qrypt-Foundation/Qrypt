@@ -819,8 +819,57 @@ scenario("a receipt without its frames", async (w) => {
   ok("after 25 blocks it says so, and still corrects itself once a node has the whole receipt");
 });
 
+scenario("services slower than a block", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let slow = 6_500;
+  let terms = Promise.resolve();
+  await d.context.route("**/api/hegota", async (route) => {
+    await pause(slow);
+    await route.fallback();
+  });
+  await d.context.route("**/api/sponsor", async (route) => {
+    await terms;
+    await route.fallback();
+  });
+  // One refresh takes two requests after each other, so more than the twelve seconds between two of them.
+  await d.visit();
+  await d.see("100.00", 40_000);
+  ok("a refresh that takes longer than a block still shows the balance");
+
+  slow = 0;
+  let answer = () => {};
+  terms = new Promise((r) => (answer = r));
+  await d.visit();
+  await d.see("100.00", 5_000);
+  ok("the balance does not wait for the sponsor's terms");
+  await d.review("1");
+  await pause(2_000);
+  assert.equal(await d.page.getByRole("button", { name: "Sign and send" }).count(), 0, "nothing to sign before the terms are known");
+  assert.equal(await d.page.getByRole("alert").count(), 0);
+  answer();
+  assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
+  await d.sign();
+  const entry = await d.settled(address);
+  assert.deepEqual([entry.status, entry.via], ["included", "station"]);
+  ok("a review that needs them does, and then pays through the station");
+
+  chain.fund(address, 10n ** 16n);
+  terms = new Promise(() => {});
+  await d.review("1");
+  await d.page.getByText(/^Maximum network fee [0-9.]+ test ETH\.$/).waitFor({ timeout: 5_000 });
+  ok("an account that pays its own fee needs no terms");
+});
+
 scenario("what an open wallet asks of the site", async (w) => {
   const { chain, services, d } = w;
+  // Blocks every twelve seconds, as on the network.
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => {
+    const r = rpc(method, params);
+    return method === "eth_getBlockByNumber" ? { ...(r as object), timestamp: toHex(Math.floor(Date.now() / 12_000) * 12) } : r;
+  };
   await funded(w);
   const during = async (ms: number) => {
     const before = chain.requests;
@@ -843,6 +892,12 @@ scenario("what an open wallet asks of the site", async (w) => {
   await hide(false);
   await wait("a refresh on coming back", () => chain.requests > before, 5_000);
   ok("and at once when the user comes back");
+  await d.context.setOffline(true);
+  await during(1_000);
+  const offline = chain.requests;
+  await d.context.setOffline(false);
+  await wait("a refresh once the connection is back", () => chain.requests > offline, 2_000);
+  ok("and when the connection does");
   // Two minutes without a touch, by the page's clock.
   await d.page.evaluate(() => {
     const now = Date.now.bind(Date);

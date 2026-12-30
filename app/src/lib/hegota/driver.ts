@@ -61,7 +61,7 @@ import { keys, exclusive, phraseId, profile, KEY_LIMIT, type Key, type Wallet } 
 import { phraseToEntropy } from "./phrase"
 import { readMeta, removeSlot, writeMeta } from "./slots"
 import { forgetSites } from "../connect/sites"
-import { read, RpcRejection } from "./rpc"
+import { ahead, read, RpcRejection } from "./rpc"
 import { keep } from "../storage"
 import { amount, sponsor, token, uniswap, usdc } from "./assets"
 import {
@@ -1270,7 +1270,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       }
       return {
         account: display(key.account, key.pk),
-        state: { active: state.active, funds: state.funds, block: state.block },
+        state: { active: state.active, funds: state.funds, block: state.block, time: Number(tip.timestamp) * 1000 + ahead },
         setup,
         attempt: attempt && {
           ...attempt,
