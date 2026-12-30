@@ -540,29 +540,21 @@ const MAX_ACCOUNTS = 10
 const ACCOUNT_GAP = 3
 
 const agreedKey = (account: Address) => profile + ".agreed." + account
-const moves = (account: Address) => history(account).filter((a) => a.kind === "rotate")
 /**
- * Notes the fee the user agreed to for finishing a restore, until the move to the fresh key has landed. One yes is good for one
- * move that uses up a nonce, so the note names the moves there were before it.
+ * Notes the fee the user agreed to for finishing a restore, until the move to the fresh key has landed. It is good for one nonce.
+ * Only one transaction can ever land there, so one yes never pays two fees, however a move ends and whether anyone saw it end.
  */
-const agree = (account: Address, fee: Fee) =>
-  keep(
-    localStorage,
-    agreedKey(account),
-    JSON.stringify({ eth: String(fee.maximumFee), usdc: String(fee.sponsorFee ?? 0n), before: moves(account).map((a) => a.hash) })
-  )
-/**
- * Stops a move that was not agreed to: it would cost more or another currency, or the yes was used up by one that is over.
- * That is read from the journal, so it holds however the last one ended and whichever tab saw it: failed, dropped or unknown.
- */
-function withinAgreed(account: Address, now: Review): Review {
+const agree = (account: Address, nonce: bigint, fee: Fee) =>
+  keep(localStorage, agreedKey(account), JSON.stringify([nonce, fee.maximumFee, fee.sponsorFee ?? 0n].map(String)))
+/** Stops a move that was not agreed to: it is another one, or it would cost more or another currency. */
+function withinAgreed(account: Address, nonce: bigint, now: Review): Review {
   const stored = localStorage.getItem(agreedKey(account))
   if (!stored) return now
-  const agreed = JSON.parse(stored) as { eth: string; usdc: string; before: Hex[] }
-  const again = () => agree(account, now)
-  if (moves(account).some((a) => !agreed.before.includes(a.hash) && !unsettled(a) && a.status !== "rejected"))
+  const [at, eth, usdc] = (JSON.parse(stored) as string[]).map(BigInt)
+  const again = () => agree(account, nonce, now)
+  if (nonce !== at)
     throw new FeeChanged("The last move to a fresh key did not go through, or the network has not confirmed it, and its fee may have been charged. To try again costs this. " + feeLine(now), again)
-  if (now.maximumFee > BigInt(agreed.eth) || (now.sponsorFee ?? 0n) > BigInt(agreed.usdc))
+  if (now.maximumFee > eth || (now.sponsorFee ?? 0n) > usdc)
     throw new FeeChanged("The fee for the move to a fresh key has changed, and nothing was charged. " + feeLine(now), again)
   return now
 }
@@ -1369,7 +1361,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 finish: () =>
                   exclusive(async () => {
                     if ((await vault.state()) !== "unlocked") throw Error("Unlock the wallet first.")
-                    agree(key.account, quote.fee)
+                    agree(key.account, state.nonce, quote.fee)
                     if (await exist(key.account, key.pk, "Nothing was sent.")) await everywhere()
                   }),
               }
@@ -1538,6 +1530,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             const rotation = () =>
               withinAgreed(
                 key.account,
+                state.nonce,
                 review(
                   { kind: "rotate" },
                   callsMaker(calls, { eth: 0n }, false, extraProofs),

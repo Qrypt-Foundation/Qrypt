@@ -985,7 +985,7 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.context.close();
 });
 
-scenario("a restore whose move failed and has no receipt", async (w) => {
+scenario("a restore whose late move fails and has no receipt", async (w) => {
   const { chain, services, d } = w;
   const { address, phrase } = await funded(w);
   const other = await Device.open(d.context.browser()!, chain, services);
@@ -993,24 +993,30 @@ scenario("a restore whose move failed and has no receipt", async (w) => {
   await other.address();
   await other.visit("#send");
   await pkOf(phrase, 0, 1);
-  chain.failing = true;
+  chain.holding = true;
+  await other.click("Finish restoring");
+  await wait("the move", () => chain.pool.length === 1);
+  await other.page.goto("about:blank");
+  chain.head += LATE_BLOCKS + 1;
+  await other.visit();
+  await other.settled(address, (e) => e.status === "delayed");
+  await other.page.goto("about:blank");
+  // It lands and fails, and no node has its receipt. The wallet calls it delayed for some blocks more.
   const rpc = chain.rpc.bind(chain);
   chain.rpc = (method, params) => (method === "eth_getTransactionReceipt" ? null : rpc(method, params));
-  await other.click("Finish restoring");
-  await wait("the move", () => chain.mined.length === 1);
-  await other.page.goto("about:blank");
-  await other.visit();
-  await other.page.getByRole("button", { name: "Lock wallet" }).or(other.page.getByText("Securing your wallet")).first().waitFor();
-  chain.head += FINAL_BLOCKS + 1;
+  chain.failing = true;
+  chain.include(chain.pool[0]);
+  chain.holding = false;
   const sent = chain.offered.length;
   await other.visit();
   await other.see(/the network has not confirmed it, and its fee may have been charged/, 240_000);
-  assert.equal(chain.offered.length, sent, "nothing goes out while nobody knows how the last one ended");
+  assert.equal((await other.journal(address))[0].status, "delayed");
+  assert.equal(chain.offered.length, sent, "nothing goes out at the next nonce without another yes");
   chain.rpc = rpc;
   chain.failing = false;
   await other.click("Accept this fee");
   await freshKey(chain, address, phrase);
-  ok("an unknown outcome uses up the yes as well");
+  ok("one yes pays for one nonce, even while the wallet does not know how it ended");
   await other.context.close();
 });
 
