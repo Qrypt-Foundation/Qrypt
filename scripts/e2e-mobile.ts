@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, devices, type Page } from "playwright";
 import { parsePaymentRequest } from "../app/src/lib/payment-request.ts";
+import { network } from "../packages/protocol/src/networks.ts";
 import {
   RECIPIENT,
   SHOTS,
@@ -55,7 +56,7 @@ try {
   await p.locator("#request-amount").fill("0.25");
   await click(p, "Copy link");
   const link = await p.evaluate(() => navigator.clipboard.readText());
-  assert.deepEqual(parsePaymentRequest(link), { to: address, amount: "0.25", asset: undefined });
+  assert.deepEqual(parsePaymentRequest(link), { to: address, amount: "0.25", asset: undefined, link: true, chain: network.chainId });
   step("Receive builds a pay link", { link, shot: await shot(p, "m2-receive") });
   await p.keyboard.press("Escape");
 
