@@ -93,7 +93,6 @@ import {
   otherHoldings,
   receipt,
   recentTransfers,
-  rotations,
   signerOf,
   type AccountState,
 } from "./chain"
@@ -640,7 +639,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const path = wallets.findIndex((w) => isAddressEqual(w.address, r.account))
       if (path < 0) continue
       const code = await read<Hex>("eth_getCode", r.account, tip.number)
-      const index = isAccountCode(code) ? await keyIndex(wallets[path], await signerOf(r.account, tip.number), tip.number) : 0
+      const index = isAccountCode(code) ? await store.locate(entropy, path, await signerOf(r.account, tip.number)) : 0
       if (index === null) continue
       return { account: r.account, auth: await store.signAs(entropy, path, index, authMessage40(message)) }
     }
@@ -653,21 +652,13 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       if (slot !== ctx.slot) await ctx.vaultAt(slot).adoptProtection(shared)
   }
 
-  /** The index of the key a deployed account holds now, or null when no key a restore can reach matches. */
-  async function keyIndex(w: Wallet, current: Hex, tag: Hex) {
-    const nonce = BigInt(await read<Hex>("eth_getTransactionCount", w.address, tag))
-    // Onboarding leaves the nonce at 1. A handful of keys is quicker to try than to look up.
-    const most = Number(nonce) - 1
-    const known = most > 4 ? await rotations(w.address, Number(tag), most) : 0
-    return store.locate(w.entropy, w.path, current, nonce, known)
-  }
   /** `first`, an account at its first key, as the chain has it: on the key it holds now, due to move to a fresh one. */
   async function follow(first: Wallet, code: Hex, tag: Hex): Promise<Wallet> {
     if (code === "0x") return first
     if (!isAccountCode(code))
       throw Error("Unexpected code at an account of this phrase.")
     const pk = await signerOf(first.address, tag)
-    const index = await keyIndex(first, pk, tag)
+    const index = await store.locate(first.entropy, first.path, pk)
     if (index === null)
       throw Error(
         "Account " + (first.path + 1) + " of this phrase uses a key that is not among its first " + KEY_LIMIT + ", so Qrypt cannot restore it. Your words are right."

@@ -3,9 +3,9 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
-import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, type Address, type Hex } from "viem";
 import { decodeHegota, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
-import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
+import { LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
@@ -996,23 +996,12 @@ scenario("notifications of a removed wallet (R8)", async (w) => {
   ok("removing one account ends its notifications, and the other's start again when it opens");
 });
 
-scenario("restore at key index 12 (W7)", async (w) => {
+scenario("restore at key index 200 (W7)", async (w) => {
   const { chain, d } = w;
   const phrase = generatePhrase();
   const account = chain.deploy(await pkOf(phrase, 0, 0));
-  chain.keys.set(account, await pkOf(phrase, 0, 12));
-  chain.nonce.set(account, 20n);
-  chain.head = 432_000;
-  let searches = 0;
-  const rpc = chain.rpc.bind(chain);
-  chain.rpc = (method, params) => {
-    const { address, topics, fromBlock, toBlock } = (params[0] ?? {}) as { address?: Address; topics?: Hex[]; fromBlock?: Hex; toBlock?: Hex };
-    if (method !== "eth_getLogs" || topics?.[0] !== EVENT_V3.SignerRotated) return rpc(method, params);
-    searches++;
-    assert.equal(lower(address!), account);
-    assert(Number(toBlock) - Number(fromBlock) < 1000, "the relay's range limit");
-    return Array.from({ length: 12 }, (_, i) => 430_000 - 2_000 * i).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
-  };
+  chain.keys.set(account, await pkOf(phrase, 0, 200));
+  chain.nonce.set(account, 210n);
   let workers = 0;
   let live = 0;
   let most = 0;
@@ -1024,10 +1013,9 @@ scenario("restore at key index 12 (W7)", async (w) => {
   const start = Date.now();
   await d.restore(phrase);
   assert.equal(await d.address(), account);
-  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 13));
+  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 201));
   assert(workers <= 9, workers + " signer workers");
   assert(most <= 4, most + " at once");
-  assert(searches <= 80, searches + " log reads on a two month old chain");
   ok(`${workers} signer workers, at most ${most} at once, ${Math.round((Date.now() - start) / 1000)} s with the securing rotation`);
   workers = 0;
   await d.page.reload();
