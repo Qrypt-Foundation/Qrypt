@@ -20,13 +20,18 @@ const DAPP = "https://dapp.example";
 const API = "https://www.qrypt.money";
 const CONNECTED = "connected." + profile;
 
+/** While set, the approval window waits for this before the chain answers it. */
+let held: Promise<void> | undefined;
+
 const { context, id, worker } = await launchWithExtension(["--host-resolver-rules=MAP * ~NOTFOUND"]);
 const errors: string[] = [];
 context.setDefaultTimeout(60_000);
 context.on("page", (p) => p.on("pageerror", (e) => errors.push(e.message)));
-await context.route(/^https?:/, (route) => {
+await context.route(/^https?:/, async (route) => {
   const { origin } = new URL(route.request().url());
   if (origin === DAPP) return route.fulfill({ contentType: "text/html", body: "<title>dapp</title>" });
+  // A request of the service worker has no frame, and asking for it throws.
+  if (held && !route.request().serviceWorker() && route.request().frame().url().includes("approve.html")) await held;
   if (origin === API || origin === new URL(network.rpc).origin) return answer(route, chain, services);
   errors.push("Unexpected request " + route.request().url());
   return route.abort();
@@ -52,11 +57,22 @@ try {
   await dapp.goto(DAPP);
   assert.deepEqual(await ask(dapp, "eth_accounts"), []);
   const approval = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
+  let release = () => {};
+  held = new Promise((resolve) => (release = resolve));
   const connecting = ask(dapp, "eth_requestAccounts");
-  await button(await approval, "Connect").click();
+  const connect = await approval;
+  await button(connect, "Connect").click();
+  await connect.getByText(DAPP).waitFor();
+  await connect.getByText(new RegExp(address, "i")).waitFor();
+  await button(connect, /Connect$/).getByRole("status").waitFor();
+  await connect.waitForTimeout(500);
+  assert.deepEqual(await ask(dapp, "eth_accounts"), [], "nothing leaves before the account is checked");
+  release();
+  held = undefined;
   assert.equal(lower((await connecting)[0]), address);
   assert.equal(lower((await ask(dapp, "eth_accounts"))[0]), address);
   assert.deepEqual(Object.keys((await sites()) ?? {}), [DAPP]);
+  console.log("ok   the request can be read before the chain answers, and Connect waits for the check");
   console.log("ok   connected sites are kept per network; an earlier network's site is not connected");
 
   // What the approval window says about a Permit2 message, and that rejecting it signs nothing (W10).

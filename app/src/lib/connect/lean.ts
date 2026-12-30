@@ -24,6 +24,9 @@ const calls = parseAbi(["function transfer(address,uint256)", "function mint(add
 /** What the approval page shows and does. `approve` returns the JSON-RPC result. */
 export type Reviewed = { title: string; text: string; warning?: string; approve: () => Promise<unknown> }
 
+/** What a request to connect says. None of it comes from the chain, so it can be read while the account is checked. */
+export const CONNECT = { title: "Connect", text: "Share this address with the site." }
+
 const printable = (text: string) =>
   [...text].every((c) => {
     const n = c.charCodeAt(0)
@@ -75,7 +78,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
   }
   const [first, second] = req.params
   if (req.method === "eth_requestAccounts")
-    return { title: "Connect", text: "Share this address with the site.", approve: async () => [address] }
+    return { ...CONNECT, approve: async () => [address] }
   if (req.method === "personal_sign") {
     check(second)
     if (typeof first !== "string") throw Error("Invalid message.")

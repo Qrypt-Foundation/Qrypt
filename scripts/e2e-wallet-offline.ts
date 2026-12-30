@@ -579,28 +579,85 @@ scenario("swap through the station", async (w) => {
   ok("the repay runs first, outside the swap's atomic batch");
 });
 
+/** Opens the approval popup for a dapp's request, once `button` is there to press. `answers` is all the dapp has been told. */
+async function ask(d: Device, button: string, method: string, params: unknown[] = []) {
+  type Answer = { result?: string | string[]; error?: { message: string } };
+  const answers: Answer[] = [];
+  const heard = "heard" + Math.random();
+  const answer = new Promise<Answer>((resolve) => void d.page.exposeFunction(heard, (a: Answer) => (answers.push(a), resolve(a))));
+  const popup = d.page.waitForEvent("popup");
+  await d.page.evaluate(
+    ([heard, method, params]) => {
+      const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
+      window.addEventListener("message", (e) => {
+        if (e.source !== w) return;
+        if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method, params } }, location.origin);
+        if (e.data.type === "qrypt:response") (window as unknown as Record<string, (a: unknown) => void>)[heard as string](e.data.response);
+      });
+    },
+    [heard, method, params] as const,
+  );
+  const p = await popup;
+  await p.getByRole("button", { name: button }).waitFor();
+  return { p, answer, answers };
+}
+
+scenario("a dapp asks to connect", async (w) => {
+  const { chain, d } = w;
+  const { address, phrase } = await funded(w);
+  const own = chain.keys.get(address)!;
+  /** Lets the chain's answers through to the popup. Until then, what it shows and does is without them. */
+  let release = () => {};
+  /** The popup, with Connect pressed while nothing has been read from the chain. */
+  const early = async () => {
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await d.context.route("**/api/**", async (route) => {
+      if (route.request().frame().url().includes("/connect")) await held;
+      return route.fallback();
+    });
+    const asked = await ask(d, "Connect", "eth_requestAccounts");
+    await asked.p.getByText(new RegExp(address, "i")).waitFor();
+    await asked.p.getByText("localhost").waitFor();
+    const connect = asked.p.getByRole("button", { name: "Connect" });
+    await connect.click();
+    await connect.getByRole("status").waitFor();
+    assert(await connect.isDisabled());
+    await asked.p.waitForTimeout(500);
+    assert.deepEqual(asked.answers, [], "nothing leaves before the check");
+    return asked;
+  };
+
+  chain.keys.set(address, await pkOf(phrase, 0, 1));
+  const moved = await early();
+  release();
+  await moved.p.getByRole("alert").filter({ hasText: "Another device moved this account to a new key. Restore it here to keep using it on this device." }).waitFor();
+  await moved.p.getByText("Restore this wallet in Qrypt").waitFor();
+  await moved.p.waitForTimeout(500);
+  assert.deepEqual(moved.answers, [], "the dapp does not learn the address");
+  await moved.p.getByRole("button", { name: "Reject" }).click();
+  assert.equal((await moved.answer).error!.message, "User rejected the request.");
+  ok("Connect pressed before the check waits for it, and refuses an account another device moved");
+
+  chain.keys.set(address, own);
+  const rejected = await early();
+  // The popup stays up for a moment after its answer, time enough for the check to finish.
+  await rejected.p.getByRole("button", { name: "Reject" }).click();
+  release();
+  await rejected.p.waitForEvent("close");
+  assert.deepEqual(rejected.answers.map((a) => a.error?.message ?? a.result), ["User rejected the request."]);
+  ok("rejecting while it waits is the only answer the dapp gets");
+
+  const connected = await early();
+  release();
+  assert.equal(lower((await connected.answer).result![0]), address);
+  ok("on an account this device holds, the early press connects once the check is done");
+});
+
 scenario("a dapp asks for a payment", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);
   const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [RECIPIENT, UNIT] });
-  const request = async () => {
-    const popup = d.page.waitForEvent("popup");
-    const answer = d.page.evaluate(
-      ([from, to, data]) =>
-        new Promise<{ result?: string; error?: { message: string } }>((resolve) => {
-          const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
-          window.addEventListener("message", (e) => {
-            if (e.source !== w) return;
-            if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method: "eth_sendTransaction", params: [{ from, to, data }] } }, location.origin);
-            if (e.data.type === "qrypt:response") resolve(e.data.response);
-          });
-        }),
-      [address, USDC, data],
-    );
-    const p = await popup;
-    await p.getByRole("button", { name: "Sign and send" }).waitFor();
-    return { p, answer };
-  };
+  const request = () => ask(d, "Sign and send", "eth_sendTransaction", [{ from: address, to: USDC, data }]);
   const paid = await request();
   await paid.p.getByText(/Network fee [0-9.]+ test USDC, repaid to Qrypt's gas sponsor\./).waitFor();
   await paid.p.getByRole("button", { name: "Sign and send" }).click();

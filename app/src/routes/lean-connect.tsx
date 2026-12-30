@@ -18,7 +18,7 @@ import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { reviewLean, type Reviewed } from "@/lib/connect/lean"
+import { CONNECT, reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
 import { AccountMoved } from "@/lib/wallet/driver"
 import { networkLabel } from "../../../packages/protocol/src/networks"
@@ -131,14 +131,19 @@ function Approval({
     () => openWallet(new URLSearchParams({ account: String(number) }))!.driver
   )
   const state = useVaultState(driver.vault)
-  const [review, setReview] = useState<Reviewed & { address: string }>()
+  const [address, setAddress] = useState("")
+  const [review, setReview] = useState<Reviewed>()
+  /** Connect was pressed before the account was checked. */
+  const [held, setHeld] = useState(false)
   const [error, setError] = useState<Error>()
   const [securing, setSecuring] = useState(false)
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
     const open = async () => {
-      const view = await driver.refresh(() => {})
+      const view = await driver.refresh((account) => {
+        if (active) setAddress(account.address)
+      })
       // A restored account moves to a fresh key before it signs anything.
       if (!view.securing) return view
       setSecuring(true)
@@ -146,10 +151,7 @@ function Approval({
       return driver.refresh(() => {})
     }
     open()
-      .then(async (view) => ({
-        ...(await reviewLean(request, view)),
-        address: view.account.address,
-      }))
+      .then((view) => reviewLean(request, view))
       .then((next) => {
         if (active) setReview(next)
       })
@@ -158,8 +160,12 @@ function Approval({
       })
     return () => {
       active = false
+      setHeld(false)
     }
   }, [state, driver, request])
+  useEffect(() => {
+    if (held && review && !busy && state === "unlocked") submit(review.approve)
+  }, [held, review, busy, state, submit])
   const decline = (
     <Button variant="outline" disabled={busy} onClick={reject}>
       Reject
@@ -205,37 +211,45 @@ function Approval({
         {decline}
       </>
     )
-  if (state !== "unlocked" || !review)
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner />
-        {securing
-          ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
-          : "Checking account…"}
-      </div>
-    )
+  const checking = (
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <Spinner />
+      {securing
+        ? "Securing your wallet: this account moves to a fresh key first. It takes about a minute."
+        : "Checking account…"}
+    </div>
+  )
+  // Only a request to connect can be read before the account is checked. Its address still waits for the check.
+  const shown: Omit<Reviewed, "approve"> | undefined =
+    review ??
+    (address && request.method === "eth_requestAccounts" ? CONNECT : undefined)
+  if (state !== "unlocked" || !shown) return checking
   return (
     <>
       <p className="font-mono text-xs break-all text-muted-foreground">
-        {review.address}
+        {address}
       </p>
       <pre className="max-h-72 overflow-auto font-sans text-sm wrap-break-word whitespace-pre-wrap">
-        {review.text}
+        {shown.text}
       </pre>
-      {review.warning && (
+      {shown.warning && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
           <AlertTitle>Check before you sign</AlertTitle>
           <AlertDescription className="break-words">
-            {review.warning}
+            {shown.warning}
           </AlertDescription>
         </Alert>
       )}
+      {!review && securing && checking}
       <div className="grid grid-cols-2 gap-2">
         {decline}
-        <Button disabled={busy} onClick={() => submit(review.approve)}>
-          {busy && <Spinner data-icon="inline-start" />}
-          {review.title}
+        <Button
+          disabled={busy || held}
+          onClick={() => (review ? submit(review.approve) : setHeld(true))}
+        >
+          {(busy || held) && <Spinner data-icon="inline-start" />}
+          {shown.title}
         </Button>
       </div>
     </>
