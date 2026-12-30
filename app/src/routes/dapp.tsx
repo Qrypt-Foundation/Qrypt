@@ -204,10 +204,11 @@ export default function DappPage() {
           method: "eth_getTransactionReceipt",
           params: [hash],
         })) as { status: Hex; blockNumber: Hex; frameReceipts?: { status: Hex }[] } | null
-        if (receipt) {
-          const frames = receipt.frameReceipts
+        // A node may leave the frames out, and the status it adds is not reliable. Ask again.
+        const frames = receipt?.frameReceipts
+        if (receipt && frames?.length) {
           setTipped(
-            (frames?.length ? frames.every((f) => f.status === "0x1") : receipt.status === "0x1")
+            frames.every((f) => f.status === "0x1")
               ? `Tip included in block ${BigInt(receipt.blockNumber)}.`
               : "The tip transaction failed."
           )

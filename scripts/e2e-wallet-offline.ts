@@ -790,6 +790,34 @@ scenario("a receipt that arrives late (R5)", async (w) => {
   ok("dropped for want of a receipt, and included once a node had it");
 });
 
+scenario("a receipt without its frames", async (w) => {
+  const { chain, d } = w;
+  const { address } = await funded(w);
+  chain.fund(address, 10n ** 16n);
+  let asked = 0;
+  let bare = true;
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => {
+    const r = rpc(method, params);
+    if (!bare || !r || method !== "eth_getTransactionReceipt") return r;
+    asked++;
+    return { ...(r as object), frameReceipts: undefined, status: "0x0" };
+  };
+  await d.review("25");
+  await d.sign();
+  await wait("two such answers", () => asked >= 2);
+  assert.equal((await d.journal(address))[0].status, "pending");
+  ok("the wallet asks again and does not judge");
+  chain.head += LATE_BLOCKS + 1;
+  await d.page.reload();
+  await d.settled(address, (e) => e.status === "unconfirmed");
+  await d.see("Not confirmed yet. Check the explorer before trying again.");
+  bare = false;
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), 25n * UNIT);
+  ok("after 25 blocks it says so, and still corrects itself once a node has the whole receipt");
+});
+
 scenario("a full browser storage (R7)", async (w) => {
   const { chain, d } = w;
   await funded(w);

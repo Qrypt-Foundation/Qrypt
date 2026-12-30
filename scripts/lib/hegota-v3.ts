@@ -123,7 +123,8 @@ export async function receiptOf(read: Read, hash: Hex, timeoutMs = 420_000) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const r = await read<ReceiptV3 | null>("eth_getTransactionReceipt", hash);
-    if (r) return r;
+    // Some nodes behind the public RPC leave the frames out now and then.
+    if (r?.frameReceipts) return r;
     await new Promise((res) => setTimeout(res, 3000));
   }
   throw Error(`no receipt for ${hash} within ${timeoutMs / 1000} s`);

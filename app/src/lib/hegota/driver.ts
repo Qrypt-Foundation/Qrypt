@@ -73,6 +73,7 @@ import {
   standing,
   type Fees,
   type SponsorTerms,
+  LATE_BLOCKS,
   STATION_SILENT,
   TO_SEND_NOW,
   about,
@@ -187,8 +188,11 @@ const DOUBT_BLOCKS = 7200
  */
 async function settle(address: Address, at: number, nonce: bigint): Promise<Activity | null> {
   const instead = (a: Attempt) => history(address).find((b) => b.nonce === a.nonce && landed(b))
+  const doubted = (a: Attempt) =>
+    (a.status === "dropped" && at - (a.passed ?? 0) < DOUBT_BLOCKS && !instead(a)) ||
+    (a.status === "unconfirmed" && at - (a.block ?? 0) < DOUBT_BLOCKS)
   for (const a of history(address))
-    if (unsettled(a) || (a.status === "dropped" && at - (a.passed ?? 0) < DOUBT_BLOCKS && !instead(a)))
+    if (unsettled(a) || doubted(a))
       await look(address, a, at, nonce)
   for (const a of history(address))
     if (unsettled(a) && instead(a)) update(address, a.hash, () => ({ status: "dropped", passed: at }))
@@ -212,6 +216,8 @@ async function look(address: Address, attempt: Attempt, at: number, nonce: bigin
   // A frame receipt has no transaction-level status (EIP-8141), and the devnet's upstreams disagree on the one the RPC
   // adds, so the outcome is the frames' outcome.
   const frames = r.frameReceipts
+  // A node of another client may leave the frames out, so the next answer decides.
+  if (frames?.length !== attempt.frames && at - Number(r.blockNumber) < LATE_BLOCKS) return
   const outcome: Partial<Attempt> = {
     status:
       frames?.length !== attempt.frames
