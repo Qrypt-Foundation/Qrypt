@@ -85,6 +85,7 @@ import { renewPush, silencePush } from "@/lib/push"
 import { openWallet } from "@/lib/wallet/registry"
 import {
   AccountMoved,
+  FeeChanged,
   type Account,
   type Activity,
   type Replacement,
@@ -558,12 +559,13 @@ function Balance({
         if (request === last.current) setLocal(a)
       })
       if (request === last.current) {
-        const { active, time } = snapshot.state
+        const { setup, state } = snapshot
         const status = snapshot.attempt?.status
-        read.misses = read.block !== undefined && time - read.block < BLOCK_MS / 2 ? read.misses + 1 : 0
-        read.block = time
+        read.misses = read.block !== undefined && state.time - read.block < BLOCK_MS / 2 ? read.misses + 1 : 0
+        read.block = state.time
         read.pending = status === "pending"
-        moving.current = !active || snapshot.securing || read.pending || status === "delayed"
+        // An account that does not exist yet waits for its user. One that setup refused waits for nothing either.
+        moving.current = (!!setup && !setup.error) || snapshot.securing || read.pending || status === "delayed"
         setView(snapshot)
         setNetworkError("")
         setMoved(false)
@@ -904,13 +906,14 @@ function Balance({
               )}
               <Button
                 onClick={() => {
+                  if (securingError instanceof FeeChanged) securingError.accept()
                   setSecuringError(undefined)
                   // Read the balances again first: the account may have been funded since the view loaded.
                   void refresh().then(() => setSecuringRun((n) => n + 1))
                 }}
               >
                 <RefreshCw data-icon="inline-start" />
-                Try again
+                {securingError instanceof FeeChanged ? "Accept this fee" : "Try again"}
               </Button>
             </>
           ) : (
@@ -1009,7 +1012,7 @@ function Balance({
       <CardHeader>
         <CardTitle>Setting up your account</CardTitle>
         <CardDescription>
-          Qrypt creates your account on {network.label} and adds 100 test USDC,
+          Qrypt gives your account 100 test USDC on {network.label},
           so the network fee can be paid in it and you need no ETH. It takes
           about a minute.
         </CardDescription>
@@ -1026,7 +1029,7 @@ function Balance({
         ) : (
           <p role="status" className="flex items-center gap-2 text-sm">
             <Spinner />
-            Creating your account…
+            Getting your test USDC…
           </p>
         )}
         <InputGroup>
@@ -1061,6 +1064,41 @@ function Balance({
       )}
     </Card>
   )
+  const restoring = view.restore && (
+    <Card>
+      <CardHeader>
+        <CardTitle>Finish restoring this wallet</CardTitle>
+        <CardDescription>
+          Another device may still have this account's key. Before you pay from
+          here, Qrypt creates the account on the network and moves it to a fresh
+          key.
+          {" " +
+            (view.restore.problem ?? "The move costs this. " + view.restore.fee)}{" "}
+          Want more test ETH? Use the {network.label} faucet first, since it
+          refuses the address afterwards.
+        </CardDescription>
+      </CardHeader>
+      <CardFooter>
+        <Button
+          disabled={locked || view.restore.problem !== undefined}
+          onClick={() =>
+            void run(async () => {
+              if (view.restore?.problem === undefined)
+                await view.restore?.finish()
+              await refresh()
+            })
+          }
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <KeyRound data-icon="inline-start" />
+          )}
+          Finish restoring
+        </Button>
+      </CardFooter>
+    </Card>
+  )
   const testTokens = holdings.length > 0 && (
     <Card>
       <CardHeader>
@@ -1078,7 +1116,7 @@ function Balance({
           <Button
             key={t.address}
             variant="outline"
-            disabled={locked}
+            disabled={locked || !!view.restore}
             onClick={() =>
               show(() => view.mint(t.address, parseUnits("100", t.decimals)))
             }
@@ -1088,6 +1126,23 @@ function Balance({
           </Button>
         ))}
       </CardContent>
+      {!state.deployed && (
+        <CardFooter>
+          <p className="text-sm text-muted-foreground">
+            Need more test ETH? Paste your address into the{" "}
+            <a
+              className="font-medium text-foreground underline underline-offset-4"
+              href={network.faucet}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {network.label} faucet
+            </a>{" "}
+            before your first payment. After it, that faucet no longer accepts
+            the address.
+          </p>
+        </CardFooter>
+      )}
     </Card>
   )
 
@@ -1101,6 +1156,7 @@ function Balance({
         onSwap={() => switchTo("swap")}
       />
       {settingUp}
+      {restoring}
       <Card>
         <CardHeader>
           <CardTitle>Assets</CardTitle>
@@ -1319,9 +1375,21 @@ function Balance({
       ))}
     </ToggleGroup>
   )
-  const reviewed = review && <ReviewCard review={review} />
+  const reviewed = review && (
+    <>
+      <ReviewCard review={review} />
+      {!state.deployed && (
+        <p className="text-sm text-muted-foreground">
+          This is the first transaction of your account, so Qrypt creates the
+          account on the network first. That takes about 15 seconds more.
+        </p>
+      )}
+    </>
+  )
   const actions = (
     <div className="mx-auto grid w-full max-w-xl gap-4">
+      {restoring}
+      {!(view.restore && (tab === "send" || swapping || tab === "rotate")) && (
       <Card>
         <CardContent className="flex flex-col gap-4">
           {review ? (
@@ -1580,6 +1648,7 @@ function Balance({
           )}
         </CardContent>
       </Card>
+      )}
     </div>
   )
   const details = (
@@ -1598,7 +1667,7 @@ function Balance({
         {account.address}
       </a>
       <p>
-        {active ? "Account deployed" : "Setting up"}{" "}
+        {state.deployed ? "Account on the network" : active ? "Goes on the network with your first payment" : "Setting up"}{" "}
         · {formatEther(state.funds)} test ETH
       </p>
       <a

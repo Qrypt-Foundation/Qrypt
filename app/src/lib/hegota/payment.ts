@@ -53,6 +53,8 @@ export const SPONSOR_OFF = "Qrypt is not covering network fees right now." + TO_
 /** An attempt the station never took and nobody holds. */
 export const STATION_SILENT =
   "The gas station is not answering, so this has not gone out. Qrypt keeps it signed and offers it again while this wallet is open."
+/** Test ETH has come in for an attempt that nobody took, so the account can pay by itself, with other bytes. */
+export const HAS_ETH = "This has not gone out. The account has test ETH for the network fee now, so review it again to pay with that."
 /** The station funds a replacement only up to one and a half times today's price (app/api/_sponsor.ts). */
 export const TOO_DEAR =
   "Earlier versions of this transaction are still waiting on the network, and the gas station does not pay more to replace them again. Wait until one goes through." + TO_SEND_NOW

@@ -18,7 +18,7 @@ import {
   button,
   click,
   create,
-  deployed,
+  faucetTakes,
   evidence,
   faceId,
   go,
@@ -72,7 +72,7 @@ try {
   await p.goto(WALLET + "/app");
   await faceId(p);
   const { address } = await create(p, { passkey: true });
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   const vault = await p.evaluate(() => Object.entries(localStorage).find(([k]) => k.endsWith(".vault"))?.[1] ?? "");
   assert(vault.includes('"byTouchId"') && !vault.includes('"byPassword":{'), "the vault is passkey-only");
@@ -94,6 +94,8 @@ try {
   assert(forged === 401 || forged === 403, "forged upload answered " + forged);
   step("a recovery upload not signed by the account's key is refused", { status: forged });
 
+  // The account exists from its first payment on, and a recovery after that moves it to a fresh key.
+  step("first payment", summary((await pay(p, address as `0x${string}`)).receipt));
   const hash0 = await keyHash(address as Address);
   assert.equal(await wipeAndRecover(p), address);
   const hash1 = await keyHash(address as Address);

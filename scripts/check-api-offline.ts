@@ -265,7 +265,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   node.next = "take-and-hang-up";
   const lost = await askStation(tx);
   const after = await askStation(tx);
-  check(lost.status === 502 && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
+  check(is(lost, 502, "unsure") && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
 }
 {
   reset();
@@ -785,6 +785,36 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   const ts = Date.now();
   return call(push.POST, "POST", { record, ts, auth: authFor(who, pushMessage(record, ts)) }, { ip });
 };
+{
+  // Funded at sign-up, created at the first payment.
+  reset();
+  const dave = key();
+  const step = (deploy: boolean, ip = "198.18.0.30") => call(onboard.POST, "POST", { pk: dave.pk, deploy }, { ip });
+  const signup = await step(false);
+  check(signup.status === 200 && signup.body.created === false && node.usdc.get(dave.address) === 100_000_000n && !node.code.has(dave.address) && count() === 1, "a new wallet gets its test USDC and no code, so the public faucet still takes its address");
+  check((await step(false)).status === 200 && count() === 1, "asking again changes nothing");
+  check((await save(toHex(randomBytes(32)), dave)).status === 200 && (await subscribe(dave, "early")).status === 200, "it can save its recovery and its notifications before the account exists");
+  const drip = (body: object) => call(faucet.POST, "POST", body, { ip: "198.18.0.31" });
+  check((await drip({ account: dave.address })).status === 400 && (await drip({ account: dave.address, pk: alice.pk })).status === 400 && (await drip({ account: dave.address, pk: dave.pk })).status === 200, "and gets test ETH with its first key as proof");
+  const first = await step(true);
+  check(first.status === 200 && first.body.created === true && node.code.has(dave.address) && node.usdc.get(dave.address) === 100_000_000n && count() === 1, "the first payment creates it, without a second grant and without using up one of the network's new wallets");
+  // An account funded with test ETH alone is no new wallet, even once the network has used up those.
+  for (let i = 0; i < 4; i++) await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const spent = await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const eth = ("0x" + randomBytes(40).toString("hex")) as Hex;
+  node.eth.set(identityV3(eth).address, 7n * 10n ** 18n);
+  const own = await call(onboard.POST, "POST", { pk: eth, deploy: true }, { ip: "198.18.0.30" });
+  check(is(spent, 429, "onboard-limit") && own.status === 200 && node.code.has(identityV3(eth).address) && !node.usdc.get(identityV3(eth).address), "an account with only test ETH is created without a grant, although the network has had its five");
+  let more = 1;
+  for (let i = 0; i < 16; i++) {
+    const pk = ("0x" + randomBytes(40).toString("hex")) as Hex;
+    node.usdc.set(identityV3(pk).address, 100_000_000n);
+    if ((await call(onboard.POST, "POST", { pk, deploy: true }, { ip: "198.18.0.30" })).status === 200) more++;
+  }
+  check(more === 14, `one network can create fifteen funded accounts a day (${more + 1})`);
+  const again = await costOf(() => call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: true }, { ip: "198.18.0.30" }));
+  check(is(again.result, 429, "onboard-limit") && again.advanced + again.simple === 0, "and asking after that costs the store nothing");
+}
 {
   const { admit, cleanRecord, MAX_RECORDS } = recovery;
   const r = recordOf(alice.address);
