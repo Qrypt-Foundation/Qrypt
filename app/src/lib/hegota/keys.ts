@@ -22,7 +22,7 @@ import { AccountMoved } from "../wallet/driver"
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import type { HegotaTx } from "../../../../packages/protocol/src/hegota"
 import { identityV3 } from "../../../../packages/protocol/src/hegota-account"
-import { STANDARD_SIGNING_LIMIT } from "../../../../packages/lean/hegota/protocol"
+import { STANDARD_SIGNING_LIMIT, publicKeyPrefix } from "../../../../packages/lean/hegota/protocol"
 import { entropyToPhrase, phraseDeriver } from "./phrase"
 import { profile } from "./profile"
 
@@ -49,11 +49,11 @@ const ROTATE_SOON = 1000
  */
 export const KEY_LIMIT = 256
 const RESTORE_RESERVE = 32
-/** Keys derived at once: a phone has few fast cores, and a restore that knows where to look needs only a handful. */
+/** Keys derived at once: a phone has few fast cores, and a restore needs only a handful. */
 const PARALLEL = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
 
 /** Runs `fn` over `items` in order, `PARALLEL` at a time, until all are done or one returns true. */
-async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
+export async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
   let next = 0
   let stop = false
   await Promise.all(
@@ -62,6 +62,9 @@ async function pool<T>(items: T[], fn: (item: T) => Promise<boolean | void>) {
     })
   )
 }
+
+/** Lets the page draw and answer before the next piece of work on its thread. */
+const pause = () => new Promise((r) => setTimeout(r))
 
 const lower = (a: string) => a.toLowerCase() as Address
 export type Key = {
@@ -81,7 +84,7 @@ type Job = { tx?: HegotaTx; digest?: Hex }
 /** Visible time a signer worker gets to answer. A key and a signature take a few seconds even on a phone. */
 const STALL_MS = 30000
 
-function inWorker(seed: Hex, job: Job, signal?: AbortSignal) {
+function inWorker(seed: Hex, job: Job) {
   return new Promise<SignerResult | "stalled">((resolve) => {
     let w: Worker
     try {
@@ -101,14 +104,11 @@ function inWorker(seed: Hex, job: Job, signal?: AbortSignal) {
       last = now
       if (visible >= STALL_MS) done("stalled")
     }, 1000)
-    const cancel = () => done({ error: "Cancelled." })
     const done = (r: SignerResult | "stalled") => {
       clearInterval(tick)
-      signal?.removeEventListener("abort", cancel)
       w.terminate()
       resolve(r)
     }
-    signal?.addEventListener("abort", cancel)
     w.onerror = () => done("stalled")
     w.onmessage = ({ data }) => done(data)
     w.postMessage({ seed, ...job })
@@ -123,11 +123,10 @@ function inWorker(seed: Hex, job: Job, signal?: AbortSignal) {
 async function derive(
   seed: Hex,
   job: Job = {},
-  { signal, request }: { signal?: AbortSignal; request?: () => void } = {}
+  { request }: { request?: () => void } = {}
 ): Promise<Signed> {
-  signal?.throwIfAborted()
   request?.()
-  let r = await inWorker(seed, job, signal)
+  let r = await inWorker(seed, job)
   if (r === "stalled") {
     request?.()
     console.warn("Hegotá signer worker did not answer; signing on the main thread.")
@@ -192,11 +191,11 @@ export const phraseId = (entropy: Hex) =>
 
 export function keys(vault: VaultApi) {
   const cache = new Map<Hex, Hex>()
-  async function publicKey(seed: Hex, signal?: AbortSignal) {
+  async function publicKey(seed: Hex) {
     const id = keccak256(seed)
     let pk = cache.get(id)
     if (!pk) {
-      pk = (await derive(seed, {}, { signal })).pk.toLowerCase() as Hex
+      pk = (await derive(seed)).pk.toLowerCase() as Hex
       cache.set(id, pk)
     }
     return pk
@@ -309,34 +308,22 @@ export function keys(vault: VaultApi) {
     adopt: (target: VaultApi, shared: SharedProtection, w: Wallet, replace = false) =>
       write(target, replace, () => target.createShared(shared, encodeWallet(w))),
     /**
-     * The index of the key the account holds on-chain (`signer()`'s raw key), or null past KEY_LIMIT. `rotations` is how
-     * often the chain says the account has rotated, at least, which is where the key is unless something else rotated it.
-     * After that, each rotation is a transaction, so the account's `nonce` bounds the index.
+     * The index of the key the account holds on-chain (`signer()`'s raw key), or null past KEY_LIMIT. One hash of a seed
+     * gives the first half of its public key, so only the key that matches there is derived, and then compared in full.
      */
-    async locate(entropy: Hex, path: number, onchain: Hex, nonce: bigint, rotations = 0) {
+    async locate(entropy: Hex, path: number, onchain: Hex) {
+      await pause()
       const d = await phraseDeriver(fromHex(entropy))
-      const found = new AbortController()
-      let index: number | null = null
-      const look = (from: number, to: number) =>
-        pool(Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i), async (i) => {
-          try {
-            if ((await publicKey(d.at(path, i), found.signal)) !== onchain) return
-          } catch (e) {
-            if (found.signal.aborted) return
-            throw e
-          }
-          index = i
-          found.abort()
-          return true
-        })
-      const likely = nonce < BigInt(KEY_LIMIT) ? Number(nonce) : KEY_LIMIT
       try {
-        const from = Math.min(rotations, KEY_LIMIT)
-        for (const [a, b] of [[from, from + 1], [0, 1], [from + 1, likely], [1, from], [Math.max(from + 1, likely), KEY_LIMIT]])
-          if (index === null) await look(a, Math.min(b, KEY_LIMIT))
-        return index
+        const prefix = slice(onchain, 0, 20)
+        for (let i = 0; i < KEY_LIMIT; i++) {
+          // All of them in one go would hold up the page on a slow phone.
+          if (i % 64 === 0) await pause()
+          const seed = d.at(path, i)
+          if (toHex(publicKeyPrefix(fromHex(seed))) === prefix && (await publicKey(seed)) === onchain) return i
+        }
+        return null
       } finally {
-        found.abort()
         d.wipe()
       }
     },

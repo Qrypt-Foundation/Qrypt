@@ -3,10 +3,11 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
-import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
-import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
+import { LEANSPHINCS_VERIFIER, SIGNER_CALLDATA, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
+import { profile } from "../app/src/lib/hegota/profile.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
@@ -1450,23 +1451,12 @@ scenario("notifications of a removed wallet (R8)", async (w) => {
   ok("removing one account ends its notifications, and the other's start again when it opens");
 });
 
-scenario("restore at key index 12 (W7)", async (w) => {
+scenario("restore at key index 200 (W7)", async (w) => {
   const { chain, d } = w;
   const phrase = generatePhrase();
   const account = chain.deploy(await pkOf(phrase, 0, 0));
-  chain.keys.set(account, await pkOf(phrase, 0, 12));
-  chain.nonce.set(account, 20n);
-  chain.head = 432_000;
-  let searches = 0;
-  const rpc = chain.rpc.bind(chain);
-  chain.rpc = (method, params) => {
-    const { address, topics, fromBlock, toBlock } = (params[0] ?? {}) as { address?: Address; topics?: Hex[]; fromBlock?: Hex; toBlock?: Hex };
-    if (method !== "eth_getLogs" || topics?.[0] !== EVENT_V3.SignerRotated) return rpc(method, params);
-    searches++;
-    assert.equal(lower(address!), account);
-    assert(Number(toBlock) - Number(fromBlock) < 1000, "the relay's range limit");
-    return Array.from({ length: 12 }, (_, i) => 430_000 - 2_000 * i).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
-  };
+  chain.keys.set(account, await pkOf(phrase, 0, 200));
+  chain.nonce.set(account, 210n);
   let workers = 0;
   let live = 0;
   let most = 0;
@@ -1478,16 +1468,52 @@ scenario("restore at key index 12 (W7)", async (w) => {
   const start = Date.now();
   await d.restore(phrase);
   assert.equal(await d.address(), account);
-  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 13));
+  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 201));
   assert(workers <= 9, workers + " signer workers");
   assert(most <= 4, most + " at once");
-  assert(searches <= 80, searches + " log reads on a two month old chain");
   ok(`${workers} signer workers, at most ${most} at once, ${Math.round((Date.now() - start) / 1000)} s with the securing rotation`);
   workers = 0;
   await d.page.reload();
   await d.address();
   assert.equal(workers, 0);
   ok("and a page load derives nothing (R9)");
+});
+
+scenario("restore several accounts, some at keys no restore can reach", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const accounts: Address[] = [];
+  for (const path of [0, 1, 2, 3]) {
+    const pk = await pkOf(phrase, path, 0);
+    // Account 2 has not paid yet, so it holds its test USDC at an address without code.
+    if (path === 1) chain.give(USDC, identityV3(pk).address, 100n * UNIT);
+    else chain.deploy(pk);
+    accounts.push(lower(identityV3(pk).address));
+  }
+  const vaults = () => d.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length);
+  const lost = pad("0x05", { size: 40 });
+  chain.keys.set(accounts[2], lost);
+  chain.keys.set(accounts[3], lost);
+  await d.restore(phrase);
+  await d.see("Account 3 of this phrase uses a key that is not among its first 256");
+  assert.equal(await vaults(), 0);
+  ok("the first account with a problem is the one named, and nothing is stored");
+  chain.keys.set(accounts[2], await pkOf(phrase, 2, 1));
+  chain.keys.set(accounts[3], await pkOf(phrase, 3, 0));
+  const signerOf = chain.signerOf;
+  chain.signerOf = (account) => (lower(account) === accounts[3] ? "0x" : signerOf.call(chain, account));
+  await d.restore(phrase);
+  await d.see("Could not read the account's signing key.");
+  assert.equal(await vaults(), 0);
+  ok("one key that cannot be read stops the restore, and says so");
+  chain.signerOf = signerOf;
+  const read: number[] = [];
+  d.page.on("request", (r) => void read.push((r.postData() ?? "").split(SIGNER_CALLDATA).length - 1));
+  await d.restore(phrase);
+  await d.page.waitForFunction(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length === 4);
+  assert.equal(read.find(Boolean), 3, "the keys of the accounts that exist are read in one request");
+  assert.deepEqual(await d.page.evaluate((prefix) => [1, 2, 3, 4].map((n) => JSON.parse(localStorage.getItem(prefix + n + ".meta")!).address.toLowerCase()), `qrypt.wallet.${profile}.`), accounts);
+  ok("then each account has its own place, in order");
 });
 
 scenario("securing while the station is down (R10)", async (w) => {
