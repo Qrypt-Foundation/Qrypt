@@ -18,9 +18,9 @@ import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { reviewLean, type Reviewed } from "@/lib/connect/lean"
+import { checkAccount, reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
-import { AccountMoved } from "@/lib/wallet/driver"
+import { AccountMoved, FeeChanged, type View } from "@/lib/wallet/driver"
 import { networkLabel } from "../../../packages/protocol/src/networks"
 
 export function LeanConnect({ channel }: { channel: Channel | null }) {
@@ -134,23 +134,34 @@ function Approval({
   const [review, setReview] = useState<Reviewed & { address: string }>()
   const [error, setError] = useState<Error>()
   const [securing, setSecuring] = useState(false)
+  const [restore, setRestore] = useState<View["restore"]>(null)
+  /** Counts up once a restore was finished here, to look at the account again. */
+  const [round, setRound] = useState(0)
   useEffect(() => {
     if (state !== "unlocked") return
     let active = true
     const open = async () => {
       const view = await driver.refresh(() => {})
+      if (!active) return null
+      setReview(undefined)
+      checkAccount(request, view)
       // A restored account moves to a fresh key before it signs anything.
-      if (!view.securing) return view
+      if (!view.securing) {
+        const signs = request.method !== "eth_requestAccounts"
+        setRestore(signs ? view.restore : null)
+        return signs && view.restore ? null : view
+      }
       setSecuring(true)
       await view.secure()
       return driver.refresh(() => {})
     }
     open()
-      .then(async (view) => ({
-        ...(await reviewLean(request, view)),
-        address: view.account.address,
-      }))
-      .then((next) => {
+      .then(async (view) => {
+        if (!view) return
+        const next = {
+          ...(await reviewLean(request, view)),
+          address: view.account.address,
+        }
         if (active) setReview(next)
       })
       .catch((e) => {
@@ -159,14 +170,14 @@ function Approval({
     return () => {
       active = false
     }
-  }, [state, driver, request])
+  }, [state, driver, request, round])
   const decline = (
     <Button variant="outline" disabled={busy} onClick={reject}>
       Reject
     </Button>
   )
   // A restore takes longer than this window should stay open, so it runs in the wallet itself.
-  const restore = (
+  const restoreInWallet = (
     <Button
       variant="ghost"
       nativeButton={false}
@@ -190,7 +201,7 @@ function Approval({
   if (state === "locked")
     return (
       <>
-        <UnlockScreen vault={driver.vault} alternative={restore} />
+        <UnlockScreen vault={driver.vault} alternative={restoreInWallet} />
         {decline}
       </>
     )
@@ -198,11 +209,55 @@ function Approval({
     return (
       <>
         <Alert variant="destructive">
-          <AlertTitle>This request can't be approved</AlertTitle>
+          <AlertTitle>
+            {error instanceof FeeChanged ? "The fee has changed" : "This request can't be approved"}
+          </AlertTitle>
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
-        {error instanceof AccountMoved && restore}
+        {error instanceof AccountMoved && restoreInWallet}
+        {error instanceof FeeChanged && (
+          <Button
+            onClick={() => {
+              error.accept()
+              setError(undefined)
+              setRound((n) => n + 1)
+            }}
+          >
+            Accept this fee
+          </Button>
+        )}
         {decline}
+      </>
+    )
+  if (restore)
+    return (
+      <>
+        <Alert>
+          <AlertTitle>Finish restoring this wallet</AlertTitle>
+          <AlertDescription>
+            Another device may still have this account's key, so it moves to a
+            fresh one before it signs for an app. Qrypt creates the account on
+            the network first.
+            {" " + (restore.problem ?? "The move costs this. " + restore.fee)}
+          </AlertDescription>
+        </Alert>
+        <div className="grid grid-cols-2 gap-2">
+          {decline}
+          <Button
+            disabled={restore.problem !== undefined}
+            onClick={() => {
+              if (restore.problem !== undefined) return
+              setRestore(null)
+              setSecuring(true)
+              restore.finish().then(
+                () => setRound((n) => n + 1),
+                (e) => setError(e as Error)
+              )
+            }}
+          >
+            Finish restoring
+          </Button>
+        </div>
       </>
     )
   if (state !== "unlocked" || !review)

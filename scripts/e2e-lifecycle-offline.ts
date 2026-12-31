@@ -70,6 +70,9 @@ const checks: Record<string, () => Promise<void>> = {
     for (const name of ["Restore with recovery phrase", "Recover with passkey", "Remove this wallet from this device"]) await item(p, name).waitFor();
     await shot(p, "menu-desktop");
     await p.keyboard.press("Escape");
+    // The account exists from its first payment on.
+    await pay(p);
+    for (const end = Date.now() + 60_000; !chain.keys.has(address) || !chain.mined.length; await new Promise((r) => setTimeout(r, 200))) assert(Date.now() < end, "the first payment");
 
     const second = await restoreOn(await device(), phrase);
     assert.equal(await opened(second), address);
@@ -279,7 +282,8 @@ const checks: Record<string, () => Promise<void>> = {
     const account = chain.deploy(await pkOf(phrase, 0, 0));
     chain.holding = chain.apart = true;
     const [a, b] = await Promise.all([restoreOn(await device(), phrase), restoreOn(await device(), phrase)]);
-    while (chain.pool.length < 2) await a.waitForTimeout(500);
+    for (const end = Date.now() + 180_000; chain.pool.length < 2; await a.waitForTimeout(500))
+      assert(Date.now() < end, "both devices sent their move: " + (await Promise.all([a, b].map((p) => p.locator("main").innerText()))).join(" | "));
     const [mineA, mineB] = [await attempts(a, account), await attempts(b, account)];
     assert.notEqual(mineA[0].hash, mineB[0].hash, "each device sent its own transaction");
     chain.holding = chain.apart = false;
@@ -394,8 +398,8 @@ const checks: Record<string, () => Promise<void>> = {
     await p.locator("#send-amount").fill("1");
     await button(p, "Review payment").click();
     await button(p, "Sign and send").waitFor();
+    chain.deploy(key, 0n);
     chain.keys.set(address, await pkOf(phrase, 0, 1));
-    chain.nonce.set(address, 1n);
     const [before, sent] = [await used(), chain.mined.length];
     await button(p, "Sign and send").click();
     await moved(p);

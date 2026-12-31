@@ -128,7 +128,7 @@ const swap3 = () => Array.from({ length: 6 }, () => erc20TransferCall(USDC, DEAD
 const sign = (tx: HegotaTx, ...signers: Key[]) => (signers.length ? signers : [alice]).reduce((t, k) => signHegota(t, k.signer), tx);
 let turn = 0;
 /** A network of its own per request unless a test names one, so that only the limit under test applies. */
-const askStation = (tx: HegotaTx, ip = `203.0.113.${++turn % 250}`) => call(station.POST, "POST", { tx: encodeHegota(tx) }, { ip });
+const askStation = (tx: HegotaTx, ip = `203.0.113.${++turn % 250}`, held?: unknown) => call(station.POST, "POST", { tx: encodeHegota(tx), held }, { ip });
 const askSponsor = (tx: HegotaTx, ip = `198.51.100.${++turn % 250}`) => call(sponsor.POST, "POST", { tx: encodeHegota(tx) }, { ip });
 const is = (r: { status: number; body: Record<string, unknown> }, status: number, code?: string) => r.status === status && r.body.code === code;
 const told = (r: { status: number; body: Record<string, unknown> }) => `${r.status}${r.body.code ? " " + r.body.code : ""}: ${r.body.error ?? JSON.stringify(r.body)}`;
@@ -207,6 +207,40 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
 }
 {
   reset();
+  const tx = sign(buildV3(params()).tx);
+  for (const eth of [1n, tx.maxFee + 1n]) {
+    node.eth.set(alice.address, eth);
+    const r = await askStation(tx, undefined, "0");
+    check(is(r, 409, "richer") && !node.accepted.length, `an account that holds ${eth} wei more than the wallet priced for is not funded, so its own test ETH never pays a fee it also repays`);
+  }
+  node.eth.set(alice.address, 0n);
+  node.showsPending = true;
+  const deposit = { to: alice.address, value: 10n ** 13n };
+  node.pool.push({ ...deposit, hash: "0x01", nonce: 0 } as never);
+  const pending = await askStation(tx, undefined, "0");
+  check(is(pending, 409, "richer") && !node.accepted.length, `and neither is one with other test ETH on its way (${told(pending)})`);
+  node.pool = [];
+  node.showsPending = false;
+  check((await askStation(tx, undefined, "-1")).status === 400 && (await askStation(tx, undefined, 5)).status === 400, "held is a decimal string or nothing");
+  node.eth.set(alice.address, 0n);
+  check((await askStation(tx, undefined, "0")).body.topUp?.sent === true && node.eth.get(alice.address) === tx.maxFee, "and it is funded when the balance is the one it was priced for");
+  // The next payment. The top-up of this one landed, so its booking explains nothing about a new deposit.
+  node.nonce.set(alice.address, 2);
+  node.eth.set(alice.address, 5n);
+  node.showsPending = true;
+  node.pool.push({ ...deposit, hash: "0x02", nonce: 0 } as never);
+  const next = await askStation(sign(buildV3(params({ nonce: 2n, payment: stationTerms(5n) })).tx), undefined, "5");
+  check(is(next, 409, "richer"), `a top-up of an earlier payment does not hide test ETH on its way (${told(next)})`);
+  node.pool = [];
+  node.showsPending = false;
+  node.nonce.set(alice.address, 1);
+  node.eth.set(alice.address, tx.maxFee);
+  budget.forget();
+  const again = await askStation(tx, undefined, "0");
+  check(again.status === 200 && again.body.topUp.sent === false, "asked again after a lost answer, another instance knows its own top-up by the exact amount");
+}
+{
+  reset();
   node.auto = false;
   const tx = sign(buildV3(params()).tx);
   const together = await Promise.all([askStation(tx), askStation(tx), askStation(tx)]);
@@ -265,7 +299,7 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   node.next = "take-and-hang-up";
   const lost = await askStation(tx);
   const after = await askStation(tx);
-  check(lost.status === 502 && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
+  check(is(lost, 502, "unsure") && (await spentToday()) > 0n && after.body.topUp.sent === false && node.accepted.length === 1, "a top-up whose answer was lost stays counted and is not sent twice");
 }
 {
   reset();
@@ -785,6 +819,36 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   const ts = Date.now();
   return call(push.POST, "POST", { record, ts, auth: authFor(who, pushMessage(record, ts)) }, { ip });
 };
+{
+  // Funded at sign-up, created at the first payment.
+  reset();
+  const dave = key();
+  const step = (deploy: boolean, ip = "198.18.0.30") => call(onboard.POST, "POST", { pk: dave.pk, deploy }, { ip });
+  const signup = await step(false);
+  check(signup.status === 200 && signup.body.created === false && node.usdc.get(dave.address) === 100_000_000n && !node.code.has(dave.address) && count() === 1, "a new wallet gets its test USDC and no code, so the public faucet still takes its address");
+  check((await step(false)).status === 200 && count() === 1, "asking again changes nothing");
+  check((await save(toHex(randomBytes(32)), dave)).status === 200 && (await subscribe(dave, "early")).status === 200, "it can save its recovery and its notifications before the account exists");
+  const drip = (body: object) => call(faucet.POST, "POST", body, { ip: "198.18.0.31" });
+  check((await drip({ account: dave.address })).status === 400 && (await drip({ account: dave.address, pk: alice.pk })).status === 400 && (await drip({ account: dave.address, pk: dave.pk })).status === 200, "and gets test ETH with its first key as proof");
+  const first = await step(true);
+  check(first.status === 200 && first.body.created === true && node.code.has(dave.address) && node.usdc.get(dave.address) === 100_000_000n && count() === 1, "the first payment creates it, without a second grant and without using up one of the network's new wallets");
+  // An account funded with test ETH alone is no new wallet, even once the network has used up those.
+  for (let i = 0; i < 4; i++) await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const spent = await call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: false }, { ip: "198.18.0.30" });
+  const eth = ("0x" + randomBytes(40).toString("hex")) as Hex;
+  node.eth.set(identityV3(eth).address, 7n * 10n ** 18n);
+  const own = await call(onboard.POST, "POST", { pk: eth, deploy: true }, { ip: "198.18.0.30" });
+  check(is(spent, 429, "onboard-limit") && own.status === 200 && node.code.has(identityV3(eth).address) && !node.usdc.get(identityV3(eth).address), "an account with only test ETH is created without a grant, although the network has had its five");
+  let more = 1;
+  for (let i = 0; i < 16; i++) {
+    const pk = ("0x" + randomBytes(40).toString("hex")) as Hex;
+    node.usdc.set(identityV3(pk).address, 100_000_000n);
+    if ((await call(onboard.POST, "POST", { pk, deploy: true }, { ip: "198.18.0.30" })).status === 200) more++;
+  }
+  check(more === 14, `one network can create fifteen funded accounts a day (${more + 1})`);
+  const again = await costOf(() => call(onboard.POST, "POST", { pk: "0x" + randomBytes(40).toString("hex"), deploy: true }, { ip: "198.18.0.30" }));
+  check(is(again.result, 429, "onboard-limit") && again.advanced + again.simple === 0, "and asking after that costs the store nothing");
+}
 {
   const { admit, cleanRecord, MAX_RECORDS } = recovery;
   const r = recordOf(alice.address);
