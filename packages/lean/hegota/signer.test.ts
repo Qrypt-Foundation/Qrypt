@@ -127,6 +127,24 @@ test("random keys and messages give the reference's bytes, and a changed signatu
 // The real 2^20 leaves take the reference about 40 minutes.
 test("the automated profile gives the reference's bytes too, over a small tree", () => depth("automated", 8, () => same("automated", 2)));
 
+test("the signer keeps its own copy of the seed, also of a Node Buffer", small(() => {
+  for (const Signer of [LeanSphincs, Reference]) {
+    const seed = Buffer.from(new Uint8Array(32).fill(7));
+    const signer = new Signer(seed);
+    const m = new Uint8Array(MSG_LEN).fill(1);
+    seed.fill(0);
+    assert(verify(signer.publicKey, m, signer.sign(m)));
+  }
+}));
+
+test("an input that does not fit the page with its padding is refused", () => {
+  const wasm = new WasmHashes(new Uint8Array(20));
+  const slow = new Hashes(new Uint8Array(20));
+  const most = new Uint8Array(65_143).fill(5);
+  assert.deepEqual(wasm.hash(most), slow.hash(most));
+  for (const more of [1, 136, 400]) assert.throws(() => wasm.hash(new Uint8Array(65_143 + more)), RangeError);
+});
+
 test("wrong lengths throw at once, without a fallback", () => {
   const key = new LeanSphincs(SEED);
   assert.equal(

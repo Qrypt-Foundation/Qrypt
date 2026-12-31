@@ -247,7 +247,7 @@ export class LeanSphincs {
   constructor(seed: Uint8Array, profile: Profile = "standard", hashes = (P: Uint8Array) => new Hashes(P)) {
     checkLen("seed", seed, SEED_LEN);
     const b = PROFILES[profile].b;
-    const S = seed.slice();
+    const S = new Uint8Array(seed);
     const o = shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(b), adrs(0, 0, KEYS), S), N + 32);
     const h = hashes(o.slice(0, N));
     const node = h.treeNode(2, 0);

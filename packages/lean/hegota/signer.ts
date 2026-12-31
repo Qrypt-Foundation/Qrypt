@@ -27,7 +27,8 @@ export class LeanSphincs {
 
   constructor(seed: Uint8Array, profile: Profile = "standard") {
     checkLen("seed", seed, SEED_LEN);
-    const S = seed.slice();
+    // Not `slice`, which shares its memory with the caller where the seed is a Node Buffer.
+    const S = new Uint8Array(seed);
     let wasm: WasmHashes | undefined;
     let key: Reference | undefined;
     try {

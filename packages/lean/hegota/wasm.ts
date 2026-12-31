@@ -60,6 +60,8 @@ export class WasmHashes extends Hashes {
       at += part.length;
     }
     const end = INPUT + RATE * (Math.floor((at - INPUT) / RATE) + 1);
+    // `set` refuses a part that does not fit, but `fill` would cut off the padding in silence.
+    if (end > this.#bytes.length) throw RangeError("too long for the page");
     this.#bytes.fill(0, at, end);
     this.#bytes[at] = suffix;
     this.#bytes[end - 1] |= 0x80;
