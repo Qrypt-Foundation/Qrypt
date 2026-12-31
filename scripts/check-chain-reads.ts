@@ -109,6 +109,37 @@ test("a token that hangs the request it shares costs the others nothing", async 
   }
 });
 
+test("a node that cannot answer is not a contract that refuses", async () => {
+  // Nodes that lag, miss state, or do not take the call, in the words and codes they use.
+  for (const error of [
+    { code: -32000, message: "header not found" },
+    { code: -32000, message: "missing trie node 5f1c (path 0a)" },
+    { code: -32000, message: "request timed out" },
+    { code: -32001, message: "block not found: 0x64" },
+    { code: -32600, message: "batch limit exceeded" },
+    { code: -32602, message: "invalid block tag" },
+  ])
+    for (const kind of [BALANCE, DECIMALS]) {
+      strangers(3, { 1: (k) => (k === kind ? { error } : undefined) });
+      assert.deepEqual(await otherHoldings(ME, 100), [held(0), unread(1), held(2)], error.message);
+      let failures = 1;
+      strangers(3, { 1: (k) => (k === kind && failures-- > 0 ? { error } : undefined) });
+      assert.deepEqual(await otherHoldings(ME, 100), range(0, 3).map(held), error.message + ", once");
+    }
+});
+
+test("a node that refuses the whole batch loses no token", async () => {
+  strangers(12);
+  broken = (_, asks) => (asks.length > 1 ? Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "batch too large" } }) : null);
+  assert.deepEqual(await otherHoldings(ME, 100), range(0, 12).map(held));
+});
+
+test("unlisted tokens are read at the block their transfers were searched up to", async () => {
+  strangers(2);
+  await otherHoldings(ME, 100);
+  assert.deepEqual([...new Set(calls().map((a) => (a.params as unknown[])[1]))], [toHex(100)]);
+});
+
 const u = deployment.uniswap as UniswapDeployment;
 const route = findRoute(u, deployment.usdc as Address, deployment.tokens[0].address as Address)!;
 const uints = (...n: bigint[]) => ({ result: encodeAbiParameters(n.map(() => ({ type: "uint256" })), n) });
@@ -116,11 +147,11 @@ const pools = ({ params: [p] }: Ask): Answer => (p.to.toLowerCase() === u.quoter
 const asked = () => calls().filter((a) => a.params[0].to.toLowerCase() === u.quoter.toLowerCase()).length;
 const get = () => quote(client as never, u, route, 5_000_000n);
 
-test("a quote and its prices take one round", async () => {
+test("a quote and its prices take one request", async () => {
   respond = pools;
   const q = await get();
   assert.deepEqual([q.amountOut, q.amountAtMid], [4_980_000n, 5_000_000n]);
-  assert.equal(rounds, 1);
+  assert.equal(requests.length, 1);
 });
 
 test("a quote that reverts is not asked again, whichever code the node gives a revert", async () => {

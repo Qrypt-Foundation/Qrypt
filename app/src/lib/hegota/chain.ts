@@ -25,7 +25,7 @@ import {
   decodeSigner,
   isValidSignatureCalldata,
 } from "../../../../packages/protocol/src/hegota-account"
-import { endpoint, read, RpcRejection } from "./rpc"
+import { endpoint, read } from "./rpc"
 import { ETH_LOGGER, amount, token, tokens } from "./assets"
 import type { Left } from "../wallet/intents"
 
@@ -303,23 +303,19 @@ export async function otherHoldings(address: Address, head: number) {
   const unread = (contract: Address): Left => ({ address: contract, symbol: "token", decimals: 0, balance: null })
   let turn: Promise<unknown> = Promise.resolve()
   /**
-   * What a contract answers: "0x" when it refuses, null when no answer came. One that hangs fails the request its read
-   * shares with the others, so a read without an answer goes once more, alone.
+   * What a contract answers: "0x" when it reverts, null when no answer came. Any other error is the node's, such as one that
+   * lags, and taking it for the contract's would leave a token out unseen. One that hangs fails the request its read shares
+   * with the others, so a read without an answer goes once more, alone.
    */
   const ask = async (contract: Address, data: Hex) => {
-    const once = () =>
-      call(contract, data).catch((e) => (e instanceof RpcRejection || reverted(e) ? "0x" : null))
+    const once = () => call(contract, data, toHex(head)).catch((e) => (reverted(e) ? "0x" : null))
     const answer = await once()
     if (answer !== null) return answer
     const again = turn.then(once)
     turn = again
     return again
   }
-  const look = async (contract: Address): Promise<Left | null> => {
-    const balance = await ask(
-      contract,
-      encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
-    )
+  const look = async (contract: Address, balance: Hex | null): Promise<Left | null> => {
     if (balance === null) return unread(contract)
     if (!/^0x[0-9a-f]{64}$/i.test(balance) || BigInt(balance) === 0n) return null
     const [name, places] = await Promise.all(
@@ -343,6 +339,9 @@ export async function otherHoldings(address: Address, head: number) {
       balance: BigInt(balance),
     }
   }
-  const looked = await Promise.all(contracts.slice(0, MAX_OTHERS).map(look))
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
+  // All of them before any name is asked for, or a balance read again would share its request with those.
+  const balances = await Promise.all(contracts.slice(0, MAX_OTHERS).map((contract) => ask(contract, data)))
+  const looked = await Promise.all(balances.map((balance, i) => look(contracts[i], balance)))
   return [...looked.filter((t) => t !== null), ...contracts.slice(MAX_OTHERS).map(unread)]
 }
