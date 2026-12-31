@@ -8,6 +8,7 @@ import {
   getAddress,
   keccak256,
   pad,
+  RpcRequestError,
   slice,
   toHex,
   type Address,
@@ -17,14 +18,13 @@ import { hegota } from "../../../../packages/protocol/src/hegota-network"
 import { checkNetwork } from "../../../../packages/protocol/src/profiles"
 import {
   ERC1271_MAGIC,
-  EVENT_V3,
   LEANSPHINCS_VERIFIER,
   RUNTIME_V3,
   SIGNER_CALLDATA,
   decodeSigner,
   isValidSignatureCalldata,
 } from "../../../../packages/protocol/src/hegota-account"
-import { read, RpcRejection } from "./rpc"
+import { endpoint, read } from "./rpc"
 import { ETH_LOGGER, amount, token, tokens } from "./assets"
 import type { Left } from "../wallet/intents"
 
@@ -134,11 +134,19 @@ export async function accountState(address: Address, tip: Block) {
 }
 export type AccountState = Awaited<ReturnType<typeof accountState>>
 
-/** viem reads (swap quotes) through the same relay as everything else. */
+const reverted = (e: Error) => /revert/i.test(e.message)
+
+/**
+ * viem reads (swap quotes) through the same relay as everything else. viem asks again after an error without a code, which
+ * suits a lost request. A revert is the node's answer, so it gets the code that viem takes as final.
+ */
 export const client = createPublicClient({
   transport: custom({
     request: ({ method, params }) =>
-      read(method, ...((params as unknown[]) ?? [])),
+      read(method, ...((params as unknown[]) ?? [])).catch((e: Error) => {
+        if (!reverted(e)) throw e
+        throw new RpcRequestError({ body: { method, params }, error: { code: 3, message: e.message }, url: endpoint })
+      }),
   }),
 })
 
@@ -211,35 +219,6 @@ export async function recentTransfers(address: Address, head: number) {
     .slice(0, 50)
 }
 
-/**
- * How often an account has rotated its key, at least: its `SignerRotated` events, newest first, until `most` are found, the
- * chain ends, `ms` pass, or it has looked back about eleven days. Every read is a call to the relay. A read that fails ends
- * it too, since this only says where to look first.
- */
-const MAX_BATCHES = 10
-export async function rotations(address: Address, head: number, most: number, ms = 15_000) {
-  const end = Date.now() + ms
-  let found = 0
-  const batch = 8 * LOG_WINDOW
-  const oldest = Math.max(0, head - MAX_BATCHES * batch + 1)
-  for (let to = head; to >= oldest && found < most && Date.now() < end; to -= batch) {
-    const windows = Array.from({ length: 8 }, (_, i) => to - i * LOG_WINDOW).filter((n) => n >= 0)
-    const logs = await Promise.all(
-      windows.map((n) =>
-        read<Log[]>("eth_getLogs", {
-          address,
-          topics: [EVENT_V3.SignerRotated],
-          fromBlock: toHex(Math.max(0, n - LOG_WINDOW + 1)),
-          toBlock: toHex(n),
-        })
-      )
-    ).catch(() => null)
-    if (!logs) break
-    found += logs.flat().filter((l) => !l.removed).length
-  }
-  return found
-}
-
 /** execution-apis #907. Clients that predate it report only `status`. */
 export type FrameOutcome = "succeeded" | "rolledBack" | "failed" | "skipped"
 export type Receipt = {
@@ -290,35 +269,49 @@ export async function otherHoldings(address: Address, head: number) {
       !known.some((k) => isAddressEqual(k, log.address))
     )
       seen.set(log.address.toLowerCase(), getAddress(log.address))
-  const found: Left[] = []
   const contracts = [...seen.values()]
   const unread = (contract: Address): Left => ({ address: contract, symbol: "token", decimals: 0, balance: null })
-  for (const contract of contracts.slice(0, MAX_OTHERS)) {
-    const answer = await call(
-      contract,
-      encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
-    ).catch((e) => (e instanceof RpcRejection || /revert/i.test(e.message) ? "0x" : null))
-    if (answer === null) {
-      found.push(unread(contract))
-      continue
+  let turn: Promise<unknown> = Promise.resolve()
+  /**
+   * What a contract answers: "0x" when it reverts, null when no answer came. Any other error is the node's, such as one that
+   * lags, and taking it for the contract's would leave a token out unseen. One that hangs fails the request its read shares
+   * with the others, so a read without an answer goes once more, alone.
+   */
+  const ask = async (contract: Address, data: Hex) => {
+    const once = () => call(contract, data, toHex(head)).catch((e) => (reverted(e) ? "0x" : null))
+    const answer = await once()
+    if (answer !== null) return answer
+    const again = turn.then(once)
+    turn = again
+    return again
+  }
+  const look = async (contract: Address, balance: Hex | null): Promise<Left | null> => {
+    if (balance === null) return unread(contract)
+    if (!/^0x[0-9a-f]{64}$/i.test(balance) || BigInt(balance) === 0n) return null
+    const [name, places] = await Promise.all(
+      (["symbol", "decimals"] as const).map((functionName) =>
+        ask(contract, encodeFunctionData({ abi: erc20Abi, functionName }))
+      )
+    )
+    // Without its decimals the balance would read as another amount.
+    if (places === null) return unread(contract)
+    let symbol = ""
+    try {
+      symbol = decodeAbiParameters([{ type: "string" }], name ?? "0x")[0]
+    } catch {
+      /* Not a string: it goes without a name. */
     }
-    if (!/^0x[0-9a-f]{64}$/i.test(answer) || BigInt(answer) === 0n) continue
-    const balance = BigInt(answer)
-    const text = async (name: "symbol" | "decimals") =>
-      call(contract, encodeFunctionData({ abi: erc20Abi, functionName: name }))
-    const symbol = await text("symbol")
-      .then((r) => decodeAbiParameters([{ type: "string" }], r)[0])
-      .catch(() => "")
-    const decimals = await text("decimals")
-      .then((r) => Number(BigInt(r)))
-      .catch(() => 18)
-    found.push({
+    const decimals = Number(places)
+    return {
       address: contract,
       symbol: symbol.slice(0, 12) || "token",
       decimals: Number.isSafeInteger(decimals) && decimals <= 36 ? decimals : 18,
-      balance,
-    })
+      balance: BigInt(balance),
+    }
   }
-  found.push(...contracts.slice(MAX_OTHERS).map(unread))
-  return found
+  const data = encodeFunctionData({ abi: erc20Abi, functionName: "balanceOf", args: [address] })
+  // All of them before any name is asked for, or a balance read again would share its request with those.
+  const balances = await Promise.all(contracts.slice(0, MAX_OTHERS).map((contract) => ask(contract, data)))
+  const looked = await Promise.all(balances.map((balance, i) => look(contracts[i], balance)))
+  return [...looked.filter((t) => t !== null), ...contracts.slice(MAX_OTHERS).map(unread)]
 }

@@ -210,6 +210,16 @@ function checkLen(name: string, b: Uint8Array, n: number) {
   if (!(b instanceof Uint8Array) || b.length !== n) throw RangeError(`${name} must be ${n} bytes`);
 }
 
+/** keygen's first hash of the seed: the public parameter P, then the key that randomizes signatures. */
+const expand = (S: Uint8Array, profile: Profile) =>
+  shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(PROFILES[profile].b), adrs(0, 0, KEYS), S), N + 32);
+
+/** The first 20 bytes of a seed's public key, for one hash where the whole key takes about 629,000. */
+export function publicKeyPrefix(seed: Uint8Array, profile: Profile = "standard"): Uint8Array {
+  checkLen("seed", seed, SEED_LEN);
+  return expand(seed, profile).slice(0, N);
+}
+
 /** SecretKey and keygen: the key of seed S whose signer keeps the first 2^b leaves of the top tree. */
 export class LeanSphincs {
   readonly publicKey: Uint8Array;
@@ -226,7 +236,7 @@ export class LeanSphincs {
     checkLen("seed", seed, SEED_LEN);
     const b = PROFILES[profile].b;
     const S = seed.slice();
-    const o = shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(b), adrs(0, 0, KEYS), S), N + 32);
+    const o = expand(S, profile);
     const h = new Hashes(o.slice(0, N));
     const node = h.treeNode(2, 0);
     const kept = merkle(node, b, Array.from({ length: 2 ** b }, (_, j) => h.wotsPk(S, 2, 0, j)));
