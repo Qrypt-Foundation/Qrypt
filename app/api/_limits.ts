@@ -7,7 +7,8 @@ import { peek, update } from "./_store.js"
 
 /** Limits per network (IP address) for the test-asset services. The sponsor's own budget is in `_budget.ts`. */
 
-export const today = () => new Date().toISOString().slice(0, 10)
+const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10)
+export const today = () => dayOf(Date.now())
 /** Where this deployment's limits live in the store. */
 export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "limits"}/${chain.chainId}/${name}.json`
 
@@ -61,6 +62,7 @@ function counter(period: () => string, limit: () => number) {
       counts.set(ip, count(ip) + 1)
       return true
     },
+    clear: (ip: string) => void counts.delete(ip),
   }
 }
 
@@ -154,9 +156,11 @@ export interface Booking {
  * grant counts, the same account's too.
  */
 export async function bookGrants(asked: Booking[]): Promise<("booked" | "limit" | "pending")[]> {
+  let day = ""
   const results = await update<Onboarding, ("booked" | "limit" | "pending")[]>(limitsPath("onboard"), (was) => {
-    const mine = was?.day === today() ? was : null
-    const doc = { day: today(), ips: mine?.ips ?? {}, deploys: mine?.deploys ?? {}, grants: recent(was?.grants) }
+    day = today()
+    const mine = was?.day === day ? was : null
+    const doc = { day, ips: mine?.ips ?? {}, deploys: mine?.deploys ?? {}, grants: recent(was?.grants) }
     const result = asked.map(({ ip, account, hash, replaces, kind }) => {
       const running = doc.grants[account.toLowerCase()]
       if (running && running.hash !== replaces) return "pending"
@@ -169,7 +173,8 @@ export async function bookGrants(asked: Booking[]): Promise<("booked" | "limit" 
     })
     return { next: result.includes("booked") ? doc : undefined, result }
   })
-  results.forEach((r, i) => r === "limit" && refusedToday.take(asked[i].kind + asked[i].ip))
+  // The write may have taken until after midnight.
+  if (day === today()) results.forEach((r, i) => r === "limit" && refusedToday.take(asked[i].kind + asked[i].ip))
   return results
 }
 export const knownFull = (ip: string, kind: Booking["kind"]) => refusedToday.full(kind + ip)
@@ -180,11 +185,15 @@ export const settleGrants = (booked: (Booking & { sent?: Hex })[]): Promise<void
     const mine = booked.filter((b) => doc?.grants[b.account.toLowerCase()]?.hash === b.hash)
     if (!doc || !mine.length) return { result: undefined }
     for (const { ip, account, sent, kind } of mine) {
+      const grant = doc.grants[account.toLowerCase()]
       if (sent) {
-        doc.grants[account.toLowerCase()].hash = sent
+        grant.hash = sent
         continue
       }
       delete doc.grants[account.toLowerCase()]
+      // Yesterday's is not in today's count.
+      if (dayOf(grant.at) !== doc.day) continue
+      refusedToday.clear(kind + ip)
       const counts = (doc[kind] ??= {})
       const left = (counts[network(ip)] ?? 0) - 1
       if (left > 0) counts[network(ip)] = left

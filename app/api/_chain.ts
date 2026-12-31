@@ -93,7 +93,7 @@ export async function broadcast(raw: Hex): Promise<void> {
   try {
     await client.request({ method: "eth_sendRawTransaction", params: [raw] }, { retryCount: 0 })
   } catch (err) {
-    if (!/already known|already imported/i.test((err as Error).message)) throw err
+    if (!/already ?known|already imported|known transaction/i.test((err as Error).message)) throw err
   }
 }
 
@@ -104,9 +104,10 @@ export const reason = (err: unknown) => ((err instanceof BaseError && err.detail
 /**
  * The nonce went to another instance's transaction first: note it with `spendNonce` and sign again. A busy node that finds the
  * tip too low says "underpriced" as well, and one that sees a gap talks of the nonce. Neither means that the nonce is used, and
- * stepping past it would leave a gap behind which nothing lands.
+ * stepping past it would leave a gap behind which nothing lands. So only the words that do mean it count. The public RPC fronts
+ * nodes of several clients.
  */
-export const nonceTaken = (err: unknown) => refused(err) && /nonce|replac/i.test(reason(err)) && !/too high|gap|future/i.test(reason(err))
+export const nonceTaken = (err: unknown) => refused(err) && /nonce.*too low|old ?nonce|replac/i.test(reason(err))
 /** How long to go on with that. Another instance that grants a group of new wallets takes one nonce after another for seconds. */
 export const NONCE_RACE_MS = 15_000
 

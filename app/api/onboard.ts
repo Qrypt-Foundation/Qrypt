@@ -38,6 +38,12 @@ async function lacks(account: Address, want: Want) {
 /** Grants this instance sent, so that asking again about them does not read the store. */
 const granted = new Map<Address, Grant>()
 
+/** The request's time is over: its grant is out and the network is slow, or its turn never came. */
+class Late extends Error {
+  constructor() {
+    super("the network has not confirmed the new account yet, ask again in a moment")
+  }
+}
 /** The store did not answer, and nothing goes out uncounted. */
 class Paused extends Error {}
 const counted = <T>(job: Promise<T>): Promise<T> =>
@@ -66,6 +72,8 @@ interface Job {
   pk: Hex
   ip: string
   want: Want
+  /** When its request answers. A grant after that might be cut off with the function, counted and never sent. */
+  until: number
   done: (sent: Sent) => void
   fail: (err: unknown) => void
 }
@@ -77,9 +85,9 @@ let waiting: Job[] = []
  * Asks for a grant. Grants and gifts of test ETH share the EOA's nonce, so they take turns in this instance. Whoever's turn it
  * is takes everyone who waits along, since a group reads the chain and the store as often as one grant does.
  */
-const grant = (key: Hex, account: Address, pk: Hex, ip: string, want: Want): Promise<Sent> =>
+const grant = (key: Hex, account: Address, pk: Hex, ip: string, want: Want, until: number): Promise<Sent> =>
   new Promise((done, fail) => {
-    const job = { account, pk, ip, want, done, fail }
+    const job = { account, pk, ip, want, until, done, fail }
     waiting.push(job)
     void serially("onboard", async () => {
       if (!waiting.includes(job)) return
@@ -165,9 +173,18 @@ async function signAll(key: Hex, todo: Need[], state: Awaited<ReturnType<typeof 
 async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Need, unknown>> {
   const dropped = new Map<Need, unknown>()
   let failed = 0
-  let tookAt = Date.now()
+  /** When the first of `todo` got its turn at the nonce. */
+  let since = Date.now()
   try {
     while (todo.length) {
+      if (Date.now() > todo[0].job.until && !todo[0].deploy) {
+        todo[0].job.fail(new Late())
+        dropped.set(todo[0], new Late())
+        todo = todo.slice(1)
+        since = Date.now()
+        signed = []
+        continue
+      }
       if (!signed.length) signed = await signAll(key, todo, await chainFor(privateKeyToAccount(key).address))
       const [need] = todo
       const [t] = signed
@@ -175,12 +192,13 @@ async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Ne
         await send(t)
       } catch (err) {
         signed = []
-        if (nonceTaken(err) && Date.now() - tookAt < NONCE_RACE_MS) {
+        if (nonceTaken(err) && Date.now() - since < NONCE_RACE_MS) {
           spendNonce(key, t.nonce)
           continue
         }
         if (nonceTaken(err)) throw err
         todo = todo.slice(1)
+        since = Date.now()
         if (refused(err)) dropped.set(need, err)
         else need.job.fail(err)
         // One account's trouble is its own. Two in a row are the node's or the EOA's.
@@ -189,7 +207,7 @@ async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Ne
         continue
       }
       spendNonce(key, t.nonce)
-      tookAt = Date.now()
+      since = Date.now()
       signed = signed.slice(1)
       if (need.calls[0].to === CREATE2_DEPLOYER) need.deploy = t.hash
       need.calls = need.calls.slice(1)
@@ -221,6 +239,7 @@ async function grantAll(key: Hex, group: Job[]): Promise<void> {
   const looked = await Promise.all(
     group.map(async (job) => {
       try {
+        if (Date.now() > job.until) throw new Late()
         const need = await look(from, job, stored)
         if (typeof need === "object" && "calls" in need) return { job, ...need }
         job.done(need)
@@ -276,8 +295,6 @@ async function grantAll(key: Hex, group: Job[]): Promise<void> {
   }
 }
 
-/** The grant is out and the network is slow. */
-class Late extends Error {}
 /** Waits until the account lacks nothing it was asked for. `hash` is the deployment's, if this request sent one. */
 async function landed(account: Address, want: Want, hash: Hex | null, until: number): Promise<void> {
   for (;;) {
@@ -286,7 +303,7 @@ async function landed(account: Address, want: Want, hash: Hex | null, until: num
       const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [hash] })
       if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${hash})`)
     }
-    if (Date.now() > until) throw new Late("the network has not confirmed the new account yet, ask again in a moment")
+    if (Date.now() > until) throw new Late()
     await new Promise((r) => setTimeout(r, 2_000))
   }
 }
@@ -305,9 +322,9 @@ async function landed(account: Address, want: Want, hash: Hex | null, until: num
  * grant again.
  *
  * Idempotent: a ready account returns `created: false`, and asking again while a grant is on its way waits for that one. A
- * request waits 45 seconds at most, then answers 502, and the grant still lands. Requests that wait together are granted as
- * one group, for two store reads and one write, and without the store none goes out (503). A network (IP address) may take
- * ONBOARD_IP_LIMIT (default 5) grants a UTC day, to new accounts or old; the next one gets 429
+ * request waits 45 seconds at most, then answers 502. A grant that is out by then still lands, and any other is not counted.
+ * Requests that wait together are granted as one group, for two store reads and one write, and without the store none goes
+ * out (503). A network (IP address) may take ONBOARD_IP_LIMIT (default 5) grants a UTC day, to new accounts or old; the next one gets 429
  * `{ error, code: "onboard-limit" }`. When the key is out of test ETH or the node refuses, new grants pause and callers get 503
  * `{ error, code: "onboard-paused" }`, which the wallet does not repeat on its own.
  */
@@ -339,7 +356,7 @@ export async function POST(request: Request): Promise<Response> {
   try {
     if (!(await lacks(account, want))) return json({ account, created: false })
     // The wait for the chain is outside the queue.
-    const sent = await grant(key, account, pk, clientIp(request), want)
+    const sent = await grant(key, account, pk, clientIp(request), want, until)
     if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
     if (sent === "paused") return limited(PAUSED_MESSAGE, "onboard-paused", 503)
     if (sent !== "ready") await landed(account, want, typeof sent === "object" ? sent.deploy : null, until)
