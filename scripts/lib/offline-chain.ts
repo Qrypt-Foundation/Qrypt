@@ -341,7 +341,8 @@ export class Services {
       if (!(e instanceof ServiceRefusal)) throw e;
       return refuse({ error: e.message, code: e.code, status: e.status });
     }
-    if (held !== undefined && this.chain.ethOf(account) > BigInt(held)) return refuse({ error: "the account holds more test ETH than this transaction was priced for", code: "richer", status: 409 });
+    const eth = this.chain.ethOf(account);
+    if (held !== undefined && eth > BigInt(held) && eth !== tx.maxFee + tx.frames.reduce((s, f) => s + f.value, 0n)) return refuse({ error: "the account holds more test ETH than this transaction was priced for", code: "richer", status: 409 });
     // What is already on its way counts; what has landed is in the balance.
     const extra = topUp - this.owed.filter((o) => o.to === account).reduce((s, o) => s + o.amount, 0n);
     const hash = sigHash(tx);

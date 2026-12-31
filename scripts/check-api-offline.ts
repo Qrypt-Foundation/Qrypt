@@ -208,14 +208,25 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
 {
   reset();
   const tx = sign(buildV3(params()).tx);
-  for (const eth of [1n, tx.maxFee]) {
+  for (const eth of [1n, tx.maxFee + 1n]) {
     node.eth.set(alice.address, eth);
     const r = await askStation(tx, undefined, "0");
     check(is(r, 409, "richer") && !node.accepted.length, `an account that holds ${eth} wei more than the wallet priced for is not funded, so its own test ETH never pays a fee it also repays`);
   }
+  node.eth.set(alice.address, 0n);
+  node.showsPending = true;
+  const deposit = { to: alice.address, value: 10n ** 13n };
+  node.pool.push({ ...deposit, hash: "0x01", nonce: 0 } as never);
+  const pending = await askStation(tx, undefined, "0");
+  check(is(pending, 409, "richer") && !node.accepted.length, `and neither is one with other test ETH on its way (${told(pending)})`);
+  node.pool = [];
+  node.showsPending = false;
   check((await askStation(tx, undefined, "-1")).status === 400 && (await askStation(tx, undefined, 5)).status === 400, "held is a decimal string or nothing");
   node.eth.set(alice.address, 0n);
   check((await askStation(tx, undefined, "0")).body.topUp?.sent === true && node.eth.get(alice.address) === tx.maxFee, "and it is funded when the balance is the one it was priced for");
+  budget.forget();
+  const again = await askStation(tx, undefined, "0");
+  check(again.status === 200 && again.body.topUp.sent === false, "asked again after a lost answer, another instance knows its own top-up by the exact amount");
 }
 {
   reset();

@@ -127,8 +127,8 @@ const serving = new Map<Hex, Promise<unknown>>()
  * effort, for as long as the function may run. The wallet still sends the same bytes. A transaction that was refused here is
  * never sent.
  *
- * `held` is what the account held when the wallet priced the transaction. If it holds more by now, that ETH would pay a fee
- * the transaction also repays in USDC, so nothing is sent. The wallet leaves it out when it asks again after a lost answer.
+ * `held` is what the account held when the wallet priced the transaction. If other test ETH has come in or is about to,
+ * it would pay a fee the transaction also repays in USDC, so nothing is sent. The wallet leaves it out once this said yes.
  *
  * Refusals: 409 `stale` (rebuild), 409 `richer` (`held` is no longer true), 503 `sponsor-cap` and `sponsor-off`, 429 `sponsor-account-limit` and `station-ip-limit`,
  * and `{ error }` alone for a transaction the station never funds.
@@ -158,7 +158,11 @@ async function serve(key: Hex, tx: HegotaTx, raw: Hex, id: Hex, ip: string, unti
   const { account, value, topUp } = checked(() =>
     checkStationV3(tx, { ...policyOf(state), balance: state.balance, nonce: state.nonce, usdcBalance: state.usdcBalance }),
   )
-  if (held !== undefined && state.balance > held) throw new Refusal("the account holds more test ETH than this transaction was priced for", 409, "richer")
+  // This station sends exactly what is missing, so a balance of exactly the whole is its own doing, from any instance. What it
+  // booked for another transaction at this nonce is also its own.
+  const others = (wei: bigint) => held !== undefined && wei > held && wei !== tx.maxFee + value
+  const booked = waitingFor(account).reduce((sum, t) => sum + t.wei, state.balance)
+  if (others(state.balance) || (state.pendingBalance > booked && others(state.pendingBalance))) throw new Refusal("the account holds more test ETH than this transaction was priced for", 409, "richer")
   const done = { account, hash: txHash(tx) }
   if (!topUp) return { ...done, topUp: { sent: false } }
   checkPrice(tx, state.sponsor.baseFee)

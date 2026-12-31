@@ -4,7 +4,7 @@
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
 import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
-import { decodeHegota, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
+import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
@@ -1058,6 +1058,56 @@ scenario("test ETH that arrives just before the station answers", async (w) => {
   await other.context.close();
 });
 
+scenario("test ETH that arrives while the station's answer is lost", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  // The request never got there, which the wallet cannot know.
+  services.refusal = { error: "The gas station could not tell whether its test ETH went out.", code: "unsure", status: 502, times: 1 };
+  services.before = () => chain.fund(address, 10n ** 18n);
+  await other.visit("#send");
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. .*test ETH/);
+  assert.equal(chain.offered.length, 0);
+  await other.page.reload();
+  await other.see("has changed, and nothing was charged");
+  assert.equal(chain.offered.length, 0, "opening the wallet again does not send it either");
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT, "one fee, in test ETH");
+  ok("test ETH that is not exactly what the station sends is not taken for a top-up");
+  await other.context.close();
+});
+
+scenario("a payment an earlier version left signed", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { ...SILENT };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/so this has not gone out/);
+  // The version before this one did not note what the account held.
+  await d.page.evaluate(() => {
+    for (const key of Object.keys(localStorage).filter((k) => k.includes(".activity.")))
+      localStorage.setItem(key, JSON.stringify((JSON.parse(localStorage.getItem(key)!) as { topUp?: string }[]).map((a) => ({ ...a, topUp: undefined }))));
+  });
+  services.refusal = null;
+  const asked = services.stationTxs.length;
+  chain.fund(address, 10_000_000_000_000n);
+  chain.head++;
+  await d.visit();
+  await d.see("The network fee may be a different one by now, so review it again.");
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, asked], "nothing goes out by itself");
+  await d.review("1");
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT, "paid once");
+  ok("it waits for a new review, which sends it once");
+});
+
 scenario("a nonce that moves while a restore waits for its grant", async (w) => {
   const { chain, services, d } = w;
   const phrase = generatePhrase();
@@ -1092,6 +1142,9 @@ scenario("fees that rise while a restore signs its move", async (w) => {
   await d.restore(phrase);
   await freshKey(chain, account, phrase);
   assert.equal(chain.offered.length, 1);
+  assert.equal(chain.baseFee, 40_000_000n, "the fee rose while it signed");
+  const paid = chain.mined[0].tx.maxFee / maxGas(chain.mined[0].tx);
+  assert(paid > 80_000_000n, "at twice the new base fee: " + paid);
   ok("the next try is priced at the new fee");
 });
 
@@ -1139,7 +1192,7 @@ scenario("a station that cannot tell whether it paid", async (w) => {
   await d.alert(/Your transaction may still arrive\. Check Activity before you send it again\./);
   assert.equal((await d.journal(address))[0].status, "delayed");
   // Its test ETH does arrive: these bytes are the ones it paid for.
-  chain.fund(address, 10n ** 14n);
+  chain.fund(address, decodeHegota(services.stationTxs[0]).maxFee);
   chain.head++;
   await d.visit();
   await d.settled(address, (e) => e.status === "included");

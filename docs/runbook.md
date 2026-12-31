@@ -416,7 +416,7 @@ The wallet shows the sentence. The API also sends a `code`.
 | Where | Response | Meaning |
 | --- | --- | --- |
 | `/api/station` | 409 `stale` | The nonce or the balance moved. The wallet rebuilds and signs again. |
-| `/api/station` | 409 `richer` | Test ETH arrived after the wallet priced the transaction, so the fee would be paid twice. The wallet prices it again. |
+| `/api/station` | 409 `richer` | Other test ETH arrived, or is about to, after the wallet priced the transaction, so part of the fee would be paid twice. The wallet prices it again. |
 | `/api/station`, `/api/sponsor` | 503 `sponsor-cap` | The day's allowance is used up |
 | `/api/station`, `/api/sponsor` | 429 `sponsor-account-limit` | This account has used its share of the day, or the station already covered another transaction of it that has not landed |
 | `/api/station`, `/api/sponsor` | 429 `station-ip-limit` | This network has used its share of the day, or sent more than 60 requests in a minute |

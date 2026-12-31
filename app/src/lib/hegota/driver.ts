@@ -66,6 +66,7 @@ import { read, RpcRejection } from "./rpc"
 import { keep } from "../storage"
 import { amount, sponsor, token, uniswap, usdc } from "./assets"
 import {
+  REPRICE,
   SPONSOR_OFF,
   TOO_DEAR,
   outbid,
@@ -77,7 +78,6 @@ import {
   type Fees,
   type SponsorTerms,
   LATE_BLOCKS,
-  ETH_CAME,
   HAS_ETH,
   STATION_SILENT,
   TO_SEND_NOW,
@@ -307,6 +307,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
   let end = Date.now() + (funded ? RESEND_MS : TOP_UP_MS)
   /** The last node asked has only room for transactions that tip more. */
   let busy = false
+  let twice = false
   /** Set aside, `beaten` when a replacement has to pay more than this one did. */
   const give = (error: Error, beaten = false) => {
     update(address, hash, () => ({
@@ -322,7 +323,8 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
         read<Hex>("eth_getTransactionCount", address, "latest"),
       ])
       if (BigInt(nonce) > tx.nonce) return
-      if (BigInt(funds) >= needs(tx, via)) {
+      twice = paysTwice(a, raw, BigInt(funds))
+      if (!twice && BigInt(funds) >= needs(tx, via)) {
         if (!funded) end = Date.now() + RESEND_MS
         funded = true
         await offer(address, hash, () => broadcast(raw))
@@ -335,6 +337,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
       if (/replac/i.test(reason))
         give(new Outbid("The network still holds an earlier transaction from this account. Replacing it costs a little more. Review it again."), true)
     }
+    if (twice) give(new Changed(ETH_ARRIVED_MAYBE))
     if (Date.now() > end)
       give(
         Error(
@@ -359,13 +362,20 @@ function rest(hash: Hex, e: unknown) {
   const ms = e instanceof Stale ? Infinity : Math.min(2 * (resting.get(hash)?.ms ?? 15_000), 600_000)
   resting.set(hash, { until: Date.now() + ms, ms })
 }
+/** What the account held when the attempt was priced. Unknown for one that an earlier version recorded. */
+const heldFor = (a: Attempt, raw: Hex) => (a.topUp ? needs(decodeHegota(raw)) - BigInt(a.topUp) : undefined)
 /**
- * Test ETH that arrived after the transaction was priced would pay a fee that it also repays in test USDC, so the station is
- * told what the account held then. Once it may have seen the bytes, that ETH may be its own, and it is not told again.
+ * Test ETH from elsewhere would pay a fee that the transaction also repays in test USDC. The station sends exactly what is
+ * missing, so any other rise is not its doing. Once it has said yes it has paid, whatever else comes in.
  */
+function paysTwice(a: Attempt, raw: Hex, funds: bigint) {
+  if (a.via !== "station" || a.seen === "held") return false
+  const all = needs(decodeHegota(raw))
+  return funds !== all && funds > (heldFor(a, raw) ?? all)
+}
 const askStation = (address: Address, hash: Hex, raw: Hex) => {
-  const { seen, topUp } = find(address, hash) ?? {}
-  const held = seen || !Number(topUp ?? 0) ? undefined : String(needs(decodeHegota(raw)) - BigInt(topUp!))
+  const a = find(address, hash)
+  const held = a && a.seen !== "held" ? heldFor(a, raw)?.toString() : undefined
   return offer(address, hash, () => askSponsor("/api/station", raw, held)).then(() => void shown.add(hash))
 }
 /**
@@ -382,6 +392,10 @@ async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
         if (!seen) {
           forget(address, hash)
           throw e instanceof Richer ? new Changed(ETH_ARRIVED) : e
+        }
+        if (e instanceof Richer) {
+          update(address, hash, () => ({ status: "delayed" }))
+          throw about(new Changed(ETH_ARRIVED_MAYBE), hash)
         }
         // Only a limit is final here. Anything else can mean that this very attempt has landed, which `deliver` finds out.
         if (!wantsFunds(e)) return
@@ -412,9 +426,11 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
     if (!idle || !a?.raw || a.nonce !== String(nonce)) return
     const { hash, raw } = a
     const paid = funds >= needs(decodeHegota(raw), a.via)
-    // Nobody took it, so the test ETH is the user's own. Its bytes also repay the sponsor, which has paid nothing.
-    if (paid && a.via === "station" && !a.seen)
-      return update(address, hash, () => ({ status: "delayed", why: HAS_ETH }))
+    // Nobody is known to have taken it, so the test ETH is the user's own. Its bytes also repay the sponsor, which has paid
+    // nothing. Without what the account held when it was priced, the station could not tell either.
+    const unknown = !paid && a.via === "station" && a.seen !== "held" && !a.topUp
+    if (unknown || paysTwice(a, raw, funds) || (paid && a.via === "station" && !a.seen))
+      return update(address, hash, () => ({ status: "delayed", why: a.seen ? undefined : paid ? HAS_ETH : REPRICE }))
     if (!paid && (a.via !== "station" || shown.has(hash) || Date.now() < (resting.get(hash)?.until ?? 0))) return
     try {
       if (paid) await offer(address, hash, () => broadcast(raw))
@@ -453,7 +469,7 @@ async function askSponsor(path: string, tx: Hex, held?: string) {
   if (res?.ok) return body
   const code = text(body.code)
   if (code === "stale") throw new Stale("The gas station does not fund this transaction any more, so it has not gone out. Review it again.")
-  if (code === "richer") throw new Richer(ETH_CAME)
+  if (code === "richer") throw new Richer(REPRICE)
   if (code === "sponsor-off") terms = undefined
   const reason = refusal(code, text(body.error))
   // No answer, or one that says the transaction may be funded: like any lost answer, someone may hold it now.
@@ -500,6 +516,7 @@ class Changed extends Error {}
 /** The account's nonce is past the one a move was started at. */
 class Moved extends Changed {}
 const ETH_ARRIVED = "Test ETH has just arrived, so the network fee changed. Nothing was sent. Review again."
+const ETH_ARRIVED_MAYBE = "Test ETH has just arrived, so the network fee changed. Review again: only one of the two can go through."
 /** The account cannot cover the network fee in its own test ETH. */
 class FeeShort extends Error {}
 
