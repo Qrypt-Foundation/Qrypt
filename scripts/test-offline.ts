@@ -20,6 +20,7 @@ const UNIT = [
   "tsx --test scripts/check-shares.ts",
   "tsx --test scripts/check-chain-reads.ts",
   "pnpm check:api",
+  "tsx scripts/check-api-bundle.ts",
   "tsx --import ./scripts/lib/api-stub/register.mjs scripts/check-push-watcher.ts",
 ];
 const BROWSER: Record<string, string[]> = {

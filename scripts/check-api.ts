@@ -2,7 +2,8 @@
 //
 //   pnpm check:api
 //
-// First scripts/check-api-offline.ts, against a stub node and a stub Blob store: no network and no keys.
+// First scripts/check-api-offline.ts, against a stub node and a stub Blob store: no network and no keys. It runs on the API as
+// Vercel's build bundles it (app/scripts/bundle-api.mjs), but in chunks that share their state, which the suite reaches into.
 // Then live, when the API's deployment (app/api/_chain.ts) is a network with v3 accounts and its RPC answers: onboarding
 // (deploy + 100 USDC, idempotent, the per-IP limit), a payment that the gas station funds, that the account pays for and
 // that repays the sponsor, the refusals, the daily cap, and recovery and push with leanSPHINCS auth. SPONSOR_KEY and
@@ -14,7 +15,10 @@
 // QRYPT_REQUIRE_LIVE=1, when the live part was skipped.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { del, list } from "@vercel/blob";
 import { toHex, type Address, type Hex } from "viem";
 import { encodeHegota, type HegotaTx } from "../packages/protocol/src/hegota.ts";
@@ -24,9 +28,16 @@ import { signHegota } from "../packages/protocol/src/hegota-sign.ts";
 import { LeanSphincs, SEED_LEN, signDigest } from "../packages/lean/hegota/protocol.ts";
 import { recoveryMessage, type RecoveryRecord } from "../app/src/lib/recovery-format.ts";
 import { pushMessage, type PushRecord } from "../app/src/lib/push-format.ts";
+import { bundle } from "../app/scripts/bundle-api.mjs";
 import { call, checks } from "./lib/check.ts";
 
-const offline = spawnSync(process.execPath, ["--import", "tsx", "--import", "./scripts/lib/api-stub/register.mjs", "scripts/check-api-offline.ts"], { stdio: "inherit" });
+const bundled = realpathSync(mkdtempSync(join(tmpdir(), "qrypt-api-")));
+await bundle(resolve("app"), readdirSync("app/api").map((f) => f.replace(/\.ts$/, "")), bundled, { splitting: true, external: ["@vercel/blob"] });
+const offline = spawnSync(process.execPath, ["--enable-source-maps", "--import", "tsx", "--import", "./scripts/lib/api-stub/register.mjs", "scripts/check-api-offline.ts"], {
+  stdio: "inherit",
+  env: { ...process.env, API_BUNDLE: pathToFileURL(bundled).href },
+});
+rmSync(bundled, { recursive: true });
 const { check, failed } = checks();
 if (offline.status !== 0) check(false, "the offline checks above");
 
