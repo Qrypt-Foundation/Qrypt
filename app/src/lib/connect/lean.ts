@@ -11,8 +11,7 @@ import {
   parseAbi,
   size,
   type Hex,
-  type TypedDataDefinition,
-} from "viem"
+  type TypedDataDefinition, type Address } from "viem"
 import type { QryptRequest } from "./protocol"
 import { describeTypedData } from "./typed-data"
 import type { View } from "../wallet/driver"
@@ -67,12 +66,20 @@ async function reviewDigest(view: View, digest: Hex, lines: string[], warning?: 
   }
 }
 
+function same(a: unknown, address: Address) {
+  if (typeof a !== "string" || !isAddress(a) || !isAddressEqual(a, address))
+    throw Error("Select the account requested by this app.")
+}
+/** Refuses a request for another account than the open one, before anything is done for it. */
+export function checkAccount({ method, params }: QryptRequest, view: View) {
+  if (method === "eth_requestAccounts") return
+  const [first, second] = params
+  same(method === "personal_sign" ? second : method === "eth_sendTransaction" ? (first as { from?: unknown } | undefined)?.from : first, view.account.address)
+}
+
 export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewed> {
   const { address } = view.account
-  const check = (a: unknown) => {
-    if (typeof a !== "string" || !isAddress(a) || !isAddressEqual(a, address))
-      throw Error("Select the account requested by this app.")
-  }
+  const check = (a: unknown) => same(a, address)
   const [first, second] = req.params
   if (req.method === "eth_requestAccounts")
     return { title: "Connect", text: "Share this address with the site.", approve: async () => [address] }
@@ -122,6 +129,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
     intent.kind === "mint" ? "Mint test tokens to this account" : "Send to " + intent.to,
     formatUnits(intent.value, intent.token?.decimals ?? 18) + " " + (intent.token ? (intent.token.symbol === "USDC" ? "test USDC" : intent.token.symbol) : "test ETH"),
     feeLine(review),
+    !view.state.deployed && "Your account is created on the network first, which takes about 15 seconds more.",
   ]
     .filter(Boolean)
     .join("\n")

@@ -21,7 +21,7 @@ import {
   button,
   click,
   create,
-  deployed,
+  faucetTakes,
   evidence,
   ethOf,
   go,
@@ -71,10 +71,10 @@ try {
   const tab = (current = await context.newPage());
   await tab.setViewportSize({ width: 1200, height: 800 });
   const { pk, address, onboard } = await create(tab, { url: extensionUrl(id, "wallet.html") });
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   assert.equal(await ethOf(address), 0n);
-  step("created in the extension and onboarded: deployed, 100 test USDC, zero ETH", { address, pk: pk.slice(0, 10) + "…", onboard, shot: await shot(tab, "x1-wallet-tab") });
+  step("created in the extension and onboarded: 100 test USDC, zero ETH", { address, pk: pk.slice(0, 10) + "…", onboard, shot: await shot(tab, "x1-wallet-tab") });
 
   // 2. The toolbar popup: balances, then a sponsored payment from a zero-ETH account.
   const popup = (current = await context.newPage());

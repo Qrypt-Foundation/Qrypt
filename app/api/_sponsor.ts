@@ -76,15 +76,17 @@ export function sponsorKey(request: Request, mode: SponsorMode): Hex {
   return key
 }
 
-/** The transaction in a `{ tx: 0x06… }` body and its bytes, if it is one the relay forwards. */
-export async function transactionIn(request: Request): Promise<{ tx: HegotaTx; raw: Hex }> {
+/** The transaction in a `{ tx: 0x06…, held? }` body and its bytes, if it is one the relay forwards. `held` is in wei. */
+export async function transactionIn(request: Request): Promise<{ tx: HegotaTx; raw: Hex; held?: bigint }> {
   let raw: unknown
+  let held: unknown
   try {
-    raw = ((await request.json()) as { tx?: unknown } | null)?.tx
+    ;({ tx: raw, held } = ((await request.json()) ?? {}) as { tx?: unknown; held?: unknown })
   } catch {
     throw new Refusal("expected a JSON body", 400)
   }
   if (!isHex(raw) || size(raw) > MAX_TX_BYTES) throw new Refusal(`tx must be a hex-encoded frame transaction of at most ${MAX_TX_BYTES} bytes`, 400)
+  if (held !== undefined && (typeof held !== "string" || !/^\d{1,30}$/.test(held))) throw new Refusal("held must be an amount in wei, as a decimal string", 400)
   let tx: HegotaTx
   try {
     tx = decodeHegota(raw)
@@ -92,7 +94,7 @@ export async function transactionIn(request: Request): Promise<{ tx: HegotaTx; r
     throw new Refusal("tx is not a valid frame transaction", 400)
   }
   if (!relayableTransaction(raw)) throw new Refusal("this transaction is not one the relay forwards")
-  return { tx, raw }
+  return { tx, raw, held: held === undefined ? undefined : BigInt(held as string) }
 }
 
 /** What the chain says about the sender and the sponsor now. */

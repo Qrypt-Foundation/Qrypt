@@ -146,7 +146,7 @@ export async function create(page: Page, opts: { passkey?: boolean; url?: string
   const response = await onboarded;
   const body = await bodyOf(response).then((t) => JSON.parse(t)).catch(() => ({}));
   const address = getAddress(await button(page, "Copy wallet address").getAttribute("title", { timeout: 180_000 }) ?? "");
-  // Nothing can be sent until onboarding has deployed the account and the wallet has seen it.
+  // Nothing can be sent until onboarding has sent the test USDC and the wallet has seen it.
   await page.getByText("Setting up your account").waitFor({ state: "detached", timeout: 240_000 });
   return { pk, address, phrase, onboard: { status: response.status(), ...body } };
 }
@@ -197,6 +197,8 @@ export async function until<T>(what: string, fn: () => Promise<T | undefined | f
   }
   throw Error("Timed out waiting for " + what);
 }
+/** The rule of the network's public faucet, which turns away every address with code (PoWFaucet, `denyContract`). */
+export const faucetTakes = async (who: Address) => (await read<Hex>("eth_getCode", who, "latest")) === "0x";
 export const deployed = (who: Address) =>
   until("deployment", async () => (await read<Hex>("eth_getCode", who, "latest")).toLowerCase() === RUNTIME_V3.toLowerCase());
 /** The account's current key, the raw 40 bytes `signer()` returns. */
