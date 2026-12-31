@@ -15,7 +15,7 @@
 // QRYPT_REQUIRE_LIVE=1, when the live part was skipped.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,7 +31,7 @@ import { pushMessage, type PushRecord } from "../app/src/lib/push-format.ts";
 import { bundle } from "../app/scripts/bundle-api.mjs";
 import { call, checks } from "./lib/check.ts";
 
-const bundled = mkdtempSync(join(tmpdir(), "qrypt-api-"));
+const bundled = realpathSync(mkdtempSync(join(tmpdir(), "qrypt-api-")));
 await bundle(resolve("app"), readdirSync("app/api").map((f) => f.replace(/\.ts$/, "")), bundled, { splitting: true, external: ["@vercel/blob"] });
 const offline = spawnSync(process.execPath, ["--enable-source-maps", "--import", "tsx", "--import", "./scripts/lib/api-stub/register.mjs", "scripts/check-api-offline.ts"], {
   stdio: "inherit",

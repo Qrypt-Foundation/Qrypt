@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
 import { LogoMark } from "@/components/brand/logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -18,7 +18,7 @@ import { UnlockScreen } from "@/components/vault/unlock-screen"
 import { useVaultState } from "@/components/vault/use-vault"
 import type { Channel } from "@/lib/connect/channel"
 import { USER_REJECTED, type QryptRequest } from "@/lib/connect/protocol"
-import { checkAccount, reviewLean, type Reviewed } from "@/lib/connect/lean"
+import { CONNECT, checkAccount, reviewLean, type Reviewed } from "@/lib/connect/lean"
 import { openWallet, slots } from "@/lib/wallet/registry"
 import { AccountMoved, FeeChanged, type View } from "@/lib/wallet/driver"
 import { networkLabel } from "../../../packages/protocol/src/networks"
@@ -132,6 +132,10 @@ function Approval({
   )
   const state = useVaultState(driver.vault)
   const [review, setReview] = useState<Reviewed & { address: string }>()
+  /** The address of a request to connect that can be read before the account is checked. It leaves only after the check. */
+  const [early, setEarly] = useState<string>()
+  /** Connect was pressed before the check was done. */
+  const [held, setHeld] = useState(false)
   const [error, setError] = useState<Error>()
   const [securing, setSecuring] = useState(false)
   const [restore, setRestore] = useState<View["restore"]>(null)
@@ -141,7 +145,11 @@ function Approval({
     if (state !== "unlocked") return
     let active = true
     const open = async () => {
-      const view = await driver.refresh(() => {})
+      const view = await driver.refresh((account, unfinished) => {
+        // The check of an unfinished restore can end in a question about a fee, so nothing invites a click before it.
+        if (active && request.method === "eth_requestAccounts")
+          setEarly(unfinished ? undefined : account.address)
+      })
       if (!active) return null
       setReview(undefined)
       checkAccount(request, view)
@@ -152,6 +160,7 @@ function Approval({
         return signs && view.restore ? null : view
       }
       setSecuring(true)
+      setHeld(false)
       await view.secure()
       return driver.refresh(() => {})
     }
@@ -169,8 +178,15 @@ function Approval({
       })
     return () => {
       active = false
+      setHeld(false)
+      // Another device can move the account while this one is locked, so its address waits for a new check.
+      if (request.method === "eth_requestAccounts") setReview(undefined)
     }
   }, [state, driver, request, round])
+  // Before the browser takes another click: a Reject between the check and this would be followed by the address.
+  useLayoutEffect(() => {
+    if (held && review && !busy && state === "unlocked") submit(review.approve)
+  }, [held, review, busy, state, submit])
   const decline = (
     <Button variant="outline" disabled={busy} onClick={reject}>
       Reject
@@ -260,7 +276,9 @@ function Approval({
         </div>
       </>
     )
-  if (state !== "unlocked" || !review)
+  const shown: Omit<Reviewed & { address: string }, "approve"> | undefined =
+    review ?? (early && !securing ? { ...CONNECT, address: early } : undefined)
+  if (state !== "unlocked" || !shown)
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Spinner />
@@ -272,25 +290,28 @@ function Approval({
   return (
     <>
       <p className="font-mono text-xs break-all text-muted-foreground">
-        {review.address}
+        {shown.address}
       </p>
       <pre className="max-h-72 overflow-auto font-sans text-sm wrap-break-word whitespace-pre-wrap">
-        {review.text}
+        {shown.text}
       </pre>
-      {review.warning && (
+      {shown.warning && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
           <AlertTitle>Check before you sign</AlertTitle>
           <AlertDescription className="break-words">
-            {review.warning}
+            {shown.warning}
           </AlertDescription>
         </Alert>
       )}
       <div className="grid grid-cols-2 gap-2">
         {decline}
-        <Button disabled={busy} onClick={() => submit(review.approve)}>
-          {busy && <Spinner data-icon="inline-start" />}
-          {review.title}
+        <Button
+          disabled={busy || held}
+          onClick={() => (review ? submit(review.approve) : setHeld(true))}
+        >
+          {(busy || held) && <Spinner data-icon="inline-start" />}
+          {shown.title}
         </Button>
       </div>
     </>

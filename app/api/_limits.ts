@@ -7,7 +7,8 @@ import { peek, update } from "./_store.js"
 
 /** Limits per network (IP address) for the test-asset services. The sponsor's own budget is in `_budget.ts`. */
 
-export const today = () => new Date().toISOString().slice(0, 10)
+const dayOf = (at: number) => new Date(at).toISOString().slice(0, 10)
+export const today = () => dayOf(Date.now())
 /** Where this deployment's limits live in the store. */
 export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "limits"}/${chain.chainId}/${name}.json`
 
@@ -61,6 +62,7 @@ function counter(period: () => string, limit: () => number) {
       counts.set(ip, count(ip) + 1)
       return true
     },
+    clear: (ip: string) => void counts.delete(ip),
   }
 }
 
@@ -136,43 +138,67 @@ const recent = (grants: Record<string, Grant> | undefined) => Object.fromEntries
 /** Networks this instance saw refused today: asking again costs the store nothing. */
 const refusedToday = counter(today, () => 1)
 
-/** The starter grant sent to `account` in the last ten minutes, landed or not. One store read. */
-export async function grantOf(account: Address): Promise<Grant | undefined> {
-  return recent((await peek<Onboarding>(limitsPath("onboard")))?.grants)[account.toLowerCase()]
-}
+/** The starter grants of the last ten minutes, landed or not, by account in lower case. One store read. */
+export const recentGrants = async (): Promise<Record<string, Grant | undefined>> => recent((await peek<Onboarding>(limitsPath("onboard")))?.grants)
+export const grantOf = async (account: Address): Promise<Grant | undefined> => (await recentGrants())[account.toLowerCase()]
 
+export interface Booking {
+  ip: string
+  account: Address
+  hash: Hex
+  /** The hash of an earlier grant the caller knows is over. Any other recent one means another request is already granting. */
+  replaces?: Hex
+  /** Which of the network's counts it goes to. */
+  kind: "ips" | "deploys"
+}
 /**
- * Counts one grant to `account` against `ip`, before it is sent: one store read and one write. `replaces` is the hash of an
- * earlier grant the caller knows is over; any other recent one means another request is already granting. Every grant
- * counts, the same account's too.
+ * Counts grants against their networks, before they are sent: one store read and one write, however many there are. Every
+ * grant counts, the same account's too.
  */
-export async function bookGrant(ip: string, account: Address, hash: Hex, replaces?: Hex, kind: "ips" | "deploys" = "ips"): Promise<"booked" | "limit" | "pending"> {
-  const result = await update<Onboarding, "booked" | "limit" | "pending">(limitsPath("onboard"), (was) => {
-    const mine = was?.day === today() ? was : null
-    const doc = { day: today(), ips: mine?.ips ?? {}, deploys: mine?.deploys ?? {}, grants: recent(was?.grants) }
-    const running = doc.grants[account.toLowerCase()]
-    if (running && running.hash !== replaces) return { result: "pending" }
-    const count = doc[kind][network(ip)] ?? 0
-    // A first payment is refused later than a new wallet: that user already has one.
-    if (count >= (kind === "ips" ? 1 : 3) * onboardLimit()) return { result: "limit" }
-    doc[kind][network(ip)] = count + 1
-    doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
-    return { next: doc, result: "booked" }
+export async function bookGrants(asked: Booking[]): Promise<("booked" | "limit" | "pending")[]> {
+  let day = ""
+  const results = await update<Onboarding, ("booked" | "limit" | "pending")[]>(limitsPath("onboard"), (was) => {
+    day = today()
+    const mine = was?.day === day ? was : null
+    const doc = { day, ips: mine?.ips ?? {}, deploys: mine?.deploys ?? {}, grants: recent(was?.grants) }
+    const result = asked.map(({ ip, account, hash, replaces, kind }) => {
+      const running = doc.grants[account.toLowerCase()]
+      if (running && running.hash !== replaces) return "pending"
+      const count = doc[kind][network(ip)] ?? 0
+      // A first payment is refused later than a new wallet: that user already has one.
+      if (count >= (kind === "ips" ? 1 : 3) * onboardLimit()) return "limit"
+      doc[kind][network(ip)] = count + 1
+      doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
+      return "booked"
+    })
+    return { next: result.includes("booked") ? doc : undefined, result }
   })
-  if (result === "limit") refusedToday.take(kind + ip)
-  return result
+  // The write may have taken until after midnight.
+  if (day === today()) results.forEach((r, i) => r === "limit" && refusedToday.take(asked[i].kind + asked[i].ip))
+  return results
 }
-export const knownFull = (ip: string, kind: "ips" | "deploys") => refusedToday.full(kind + ip)
+export const knownFull = (ip: string, kind: Booking["kind"]) => refusedToday.full(kind + ip)
 
-/** Takes a grant that was never sent off the count. */
-export const dropGrant = (ip: string, account: Address, hash: Hex, kind: "ips" | "deploys" = "ips"): Promise<void> =>
+/** Corrects booked grants once it is known what went out: `sent` is the hash that did, and one without is taken off the count. */
+export const settleGrants = (booked: (Booking & { sent?: Hex })[]): Promise<void> =>
   update<Onboarding, void>(limitsPath("onboard"), (doc) => {
-    if (doc?.grants[account.toLowerCase()]?.hash !== hash) return { result: undefined }
-    delete doc.grants[account.toLowerCase()]
-    const counts = (doc[kind] ??= {})
-    const left = (counts[network(ip)] ?? 0) - 1
-    if (left > 0) counts[network(ip)] = left
-    else delete counts[network(ip)]
+    const mine = booked.filter((b) => doc?.grants[b.account.toLowerCase()]?.hash === b.hash)
+    if (!doc || !mine.length) return { result: undefined }
+    for (const { ip, account, sent, kind } of mine) {
+      const grant = doc.grants[account.toLowerCase()]
+      if (sent) {
+        grant.hash = sent
+        continue
+      }
+      delete doc.grants[account.toLowerCase()]
+      // Yesterday's is not in today's count.
+      if (dayOf(grant.at) !== doc.day) continue
+      refusedToday.clear(kind + ip)
+      const counts = (doc[kind] ??= {})
+      const left = (counts[network(ip)] ?? 0) - 1
+      if (left > 0) counts[network(ip)] = left
+      else delete counts[network(ip)]
+    }
     return { next: doc, result: undefined }
   })
 
@@ -192,20 +218,20 @@ export const DRIP_LIMITS = {
   day: "Qrypt has given out today's test ETH. Swap a little test USDC for ETH, or try again tomorrow.",
 } as const
 
-/** Counts one gift of test ETH before it is sent, or says which limit it breaks. One store read and one write. */
-export const bookDrip = (ip: string, account: Address): Promise<keyof typeof DRIP_LIMITS | null> =>
-  update<Drips, keyof typeof DRIP_LIMITS | null>(limitsPath("faucet"), (was) => {
+/** Counts one gift of test ETH before it is sent, and gives the day it counts for, or the limit it breaks. One store read and one write. */
+export const bookDrip = (ip: string, account: Address) =>
+  update<Drips, { limit: keyof typeof DRIP_LIMITS } | { day: string }>(limitsPath("faucet"), (was) => {
     const doc: Drips = was?.day === today() ? was : { day: today(), ips: {}, accounts: [] }
     const count = doc.ips[network(ip)] ?? 0
-    if (doc.accounts.includes(account)) return { result: "account" }
-    if (count >= DRIPS_PER_IP) return { result: "ip" }
-    if (doc.accounts.length >= DRIPS_PER_DAY) return { result: "day" }
-    return { next: { ...doc, ips: { ...doc.ips, [network(ip)]: count + 1 }, accounts: [...doc.accounts, account] }, result: null }
+    if (doc.accounts.includes(account)) return { result: { limit: "account" } }
+    if (count >= DRIPS_PER_IP) return { result: { limit: "ip" } }
+    if (doc.accounts.length >= DRIPS_PER_DAY) return { result: { limit: "day" } }
+    return { next: { ...doc, ips: { ...doc.ips, [network(ip)]: count + 1 }, accounts: [...doc.accounts, account] }, result: { day: doc.day } }
   })
-/** Takes one that was never sent off the count. */
-export const dropDrip = (ip: string, account: Address): Promise<void> =>
+/** Takes one that was never sent off the count of its `day`. The account may have had another since. */
+export const dropDrip = (ip: string, account: Address, day: string): Promise<void> =>
   update<Drips, void>(limitsPath("faucet"), (doc) =>
-    doc?.accounts.includes(account)
+    doc?.day === day && doc.accounts.includes(account)
       ? { next: { ...doc, ips: { ...doc.ips, [network(ip)]: Math.max(0, (doc.ips[network(ip)] ?? 1) - 1) }, accounts: doc.accounts.filter((a) => a !== account) }, result: undefined }
       : { result: undefined },
   )
