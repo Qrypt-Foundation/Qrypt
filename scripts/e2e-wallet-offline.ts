@@ -7,6 +7,7 @@ import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "vie
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
+import { profile } from "../app/src/lib/hegota/profile.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
@@ -874,6 +875,8 @@ scenario("services slower than a block", async (w) => {
   await pause(2_000);
   assert.equal(await d.page.getByRole("button", { name: "Sign and send" }).count(), 0, "nothing to sign before the terms are known");
   assert.equal(await d.page.getByRole("alert").count(), 0);
+  // The review that comes is of what was asked, so nothing may change under it.
+  for (const field of ["#send-to", "#send-amount"]) assert(await d.page.locator(field).isDisabled(), field + " can change while its review is on the way");
   answer();
   assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
   await d.sign();
@@ -898,6 +901,17 @@ scenario("services slower than a block", async (w) => {
   await d.review("1");
   await d.page.getByText(/^Maximum network fee [0-9.]+ test ETH\.$/).waitFor({ timeout: 5_000 });
   ok("an account that pays its own fee needs no terms");
+
+  chain.eth.set(address, 0n);
+  chain.head++;
+  terms = new Promise((r) => (answer = r));
+  await d.visit();
+  await d.click("Get 100 test USDC");
+  await d.page.getByRole("button", { name: "Send", exact: true }).last().click();
+  assert.equal(await d.page.locator("#send-to").count(), 0, "no other screen opens while a review is on the way");
+  answer();
+  await d.see("Review test tokens");
+  ok("a review that is on the way does not land on another screen");
 });
 
 scenario("what an open wallet asks of the site", async (w) => {
@@ -1091,6 +1105,42 @@ scenario("test ETH that arrives while a restore signs its move", async (w) => {
   await freshKey(chain, account, phrase);
   assert.deepEqual([during, chain.offered.length, services.stationTxs.length], [1, 1, 0], "one move, and no top-up beside the new test ETH");
   ok("the move is priced again by itself, and only one goes out");
+});
+
+scenario("test ETH that arrives while a restore waits for prices", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  let terms = Promise.resolve();
+  let asked = 0;
+  await other.context.route("**/api/sponsor", async (route) => {
+    asked++;
+    await terms;
+    await route.fallback();
+  });
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  // The page that finishes the restore was closed after the yes, and the next one waits for the prices.
+  chain.deploy(await pkOf(phrase, 0, 0), 0n);
+  await other.page.evaluate((key) => localStorage.setItem(key, JSON.stringify(["1", "0", "200000"])), profile + ".agreed." + address);
+  let answer = () => {};
+  terms = new Promise((r) => (answer = r));
+  const before = asked;
+  await other.visit();
+  await other.see("Securing your wallet");
+  await wait("the question for prices", () => asked > before);
+  chain.fund(address, 10n ** 18n);
+  answer();
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT, "one fee, in test ETH");
+  ok("a move priced late still keeps to the fee that was agreed");
+  await other.context.close();
 });
 
 scenario("test ETH that arrives while an agreed move is signed", async (w) => {

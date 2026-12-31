@@ -733,6 +733,10 @@ function Balance({
     if (dest !== tab) history.pushState(null, "", "#" + dest)
     change(dest)
   }
+  /** Where the user goes. A review that is on the way must not land on another screen. */
+  function go(dest: Section) {
+    if (!busy && dest !== tab) switchTo(dest)
+  }
   /** Opens a ready review in the action area. */
   function show(prepare: () => Review | Promise<Review>) {
     void run(async () => {
@@ -1152,8 +1156,8 @@ function Balance({
         account={account.address}
         usdc={usdcHolding?.balance}
         onReceive={() => setReceive(true)}
-        onSend={() => switchTo("send")}
-        onSwap={() => switchTo("swap")}
+        onSend={() => go("send")}
+        onSwap={() => go("swap")}
       />
       {settingUp}
       {restoring}
@@ -1188,7 +1192,7 @@ function Balance({
               variant="outline"
               size="sm"
               className="mt-2 flex"
-              onClick={() => switchTo("rotate")}
+              onClick={() => go("rotate")}
             >
               Rotate key
             </Button>
@@ -1455,24 +1459,26 @@ function Balance({
                   {assetChoice("receive-asset", outputAddress, setOutput)}
                 </Field>
               ) : (
-                <Field>
+                <Field data-disabled={busy}>
                   <FieldLabel htmlFor="send-to">Recipient</FieldLabel>
                   <Input
                     id="send-to"
                     placeholder="0x…"
                     autoComplete="off"
+                    disabled={busy}
                     value={to}
                     onChange={(e) => setTo(e.target.value)}
                   />
                 </Field>
               )}
-              <Field>
+              <Field data-disabled={busy}>
                 <FieldLabel htmlFor="send-amount">Amount</FieldLabel>
                 <InputGroup>
                   <InputGroupInput
                     id="send-amount"
                     inputMode="decimal"
                     placeholder="0.00"
+                    disabled={busy}
                     value={amount}
                     onChange={(e) => setAmount(e.target.value.trim())}
                   />
@@ -1706,10 +1712,10 @@ function Balance({
         </CardHeader>
         {!phone && (
           <CardContent className="flex flex-col gap-3">
-            <Button variant="outline" onClick={() => switchTo("phrase")}>
+            <Button variant="outline" onClick={() => go("phrase")}>
               Recovery phrase
             </Button>
-            <Button variant="outline" onClick={() => switchTo("rotate")}>
+            <Button variant="outline" onClick={() => go("rotate")}>
               Rotate key
             </Button>
           </CardContent>
@@ -1729,9 +1735,7 @@ function Balance({
         driver={driver}
         view={view}
         section={tab}
-        go={(dest) => {
-          if (!busy && dest !== tab) switchTo(dest)
-        }}
+        go={go}
         lock={lock}
         refresh={() => void refresh()}
         busy={busy}
