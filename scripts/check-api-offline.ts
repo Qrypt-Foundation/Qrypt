@@ -128,7 +128,7 @@ const swap3 = () => Array.from({ length: 6 }, () => erc20TransferCall(USDC, DEAD
 const sign = (tx: HegotaTx, ...signers: Key[]) => (signers.length ? signers : [alice]).reduce((t, k) => signHegota(t, k.signer), tx);
 let turn = 0;
 /** A network of its own per request unless a test names one, so that only the limit under test applies. */
-const askStation = (tx: HegotaTx, ip = `203.0.113.${++turn % 250}`) => call(station.POST, "POST", { tx: encodeHegota(tx) }, { ip });
+const askStation = (tx: HegotaTx, ip = `203.0.113.${++turn % 250}`, held?: unknown) => call(station.POST, "POST", { tx: encodeHegota(tx), held }, { ip });
 const askSponsor = (tx: HegotaTx, ip = `198.51.100.${++turn % 250}`) => call(sponsor.POST, "POST", { tx: encodeHegota(tx) }, { ip });
 const is = (r: { status: number; body: Record<string, unknown> }, status: number, code?: string) => r.status === status && r.body.code === code;
 const told = (r: { status: number; body: Record<string, unknown> }) => `${r.status}${r.body.code ? " " + r.body.code : ""}: ${r.body.error ?? JSON.stringify(r.body)}`;
@@ -204,6 +204,18 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
     const again = await askStation(tx);
     check(again.status === 200 && again.body.topUp.sent === false && node.accepted.length === 1, "  and nothing more once it can pay");
   }
+}
+{
+  reset();
+  const tx = sign(buildV3(params()).tx);
+  for (const eth of [1n, tx.maxFee]) {
+    node.eth.set(alice.address, eth);
+    const r = await askStation(tx, undefined, "0");
+    check(is(r, 409, "richer") && !node.accepted.length, `an account that holds ${eth} wei more than the wallet priced for is not funded, so its own test ETH never pays a fee it also repays`);
+  }
+  check((await askStation(tx, undefined, "-1")).status === 400 && (await askStation(tx, undefined, 5)).status === 400, "held is a decimal string or nothing");
+  node.eth.set(alice.address, 0n);
+  check((await askStation(tx, undefined, "0")).body.topUp?.sent === true && node.eth.get(alice.address) === tx.maxFee, "and it is funded when the balance is the one it was priced for");
 }
 {
   reset();

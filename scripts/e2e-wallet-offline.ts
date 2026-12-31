@@ -1039,6 +1039,62 @@ scenario("test ETH that arrives while an agreed move is signed", async (w) => {
   await other.context.close();
 });
 
+scenario("test ETH that arrives just before the station answers", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  // After the wallet's last look at the balance. Some of the fee, so the station would still send the rest.
+  services.before = () => chain.fund(address, 10_000_000_000_000n);
+  await other.visit("#send");
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. .*test ETH/);
+  assert.deepEqual([chain.offered.length, services.owed.length, chain.ethOf(address)], [0, 0, 10_000_000_000_000n]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("the station leaves it alone, and the wallet asks before that test ETH pays anything");
+  await other.context.close();
+});
+
+scenario("a nonce that moves while a restore waits for its grant", async (w) => {
+  const { chain, services, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0), 0n);
+  chain.nonce.set(account, 2n);
+  await pkOf(phrase, 0, 1);
+  // An earlier move of this account lands and fails meanwhile, and its fee is gone.
+  services.onboardRefuses = () => {
+    chain.nonce.set(account, 3n);
+    chain.head++;
+    return false;
+  };
+  await d.restore(phrase);
+  await d.see("Could not secure your wallet", 240_000);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0], "no second fee without the user");
+  services.onboardRefuses = null;
+  await d.click("Try again");
+  await freshKey(chain, account, phrase);
+  ok("it stops at the nonce it began with, and goes on when asked");
+});
+
+scenario("fees that rise while a restore signs its move", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.nonce.set(account, 2n);
+  chain.baseFee = 1_000_000n;
+  await pkOf(phrase, 0, 1);
+  await whileSigning(d, () => {
+    chain.baseFee = 40_000_000n;
+  });
+  await d.restore(phrase);
+  await freshKey(chain, account, phrase);
+  assert.equal(chain.offered.length, 1);
+  ok("the next try is priced at the new fee");
+});
+
 scenario("a restore whose late move fails and has no receipt", async (w) => {
   const { chain, services, d } = w;
   const { address, phrase } = await funded(w);
