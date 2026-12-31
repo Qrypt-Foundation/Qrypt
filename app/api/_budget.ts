@@ -297,6 +297,12 @@ export async function bookTopUp(o: Ask, sign: (wei: bigint) => Promise<Omit<TopU
 /** The transfers to `account` that may still be on their way. */
 export const waitingFor = (account: Address): TopUp[] => accounts.get(account)?.topUps ?? []
 
+/** What `account` holds at `nonce` once every transfer this instance sent it there has landed, or 0 if it sent none. */
+export function bookedAt(account: Address, nonce: bigint): bigint {
+  const entry = accounts.get(account)
+  return entry?.nonce === nonce ? entry.topUps.reduce((sum, t) => sum + t.wei, entry.base) : 0n
+}
+
 /** Takes a transfer that is not going to land off the books. */
 export function unbook(account: Address, topUp: TopUp) {
   outgoing = outgoing.filter((t) => t.hash !== topUp.hash)

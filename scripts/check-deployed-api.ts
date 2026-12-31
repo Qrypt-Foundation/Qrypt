@@ -14,8 +14,17 @@ import { SPONSOR, USDC, accountOf, assertIncluded, leanAccount, receiptOf, sendV
 
 const BASE = process.env.QRYPT_BASE ?? "https://www.qrypt.money";
 const headers = { "content-type": "application/json", ...(process.env.QRYPT_COOKIE ? { cookie: process.env.QRYPT_COOKIE } : {}) };
+/**
+ * Making a key or a signature can take longer than a server keeps an idle connection, and Node then fails on the closed one where
+ * a browser opens another. Every endpoint here can be asked twice.
+ */
+const ask = (url: string, init?: RequestInit) =>
+  fetch(url, init).catch((e: Error & { cause?: { code?: string } }) => {
+    if (!["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"].includes(e.cause?.code ?? "")) throw e;
+    return fetch(url, init);
+  });
 const post = async (path: string, body: unknown) => {
-  const r = await fetch(BASE + path, { method: "POST", headers, body: JSON.stringify(body) });
+  const r = await ask(BASE + path, { method: "POST", headers, body: JSON.stringify(body) });
   return { status: r.status, body: (await r.json().catch(() => ({}))) as Record<string, unknown> };
 };
 let id = 0;
@@ -30,7 +39,7 @@ const ok = (cond: unknown, what: string) => {
 };
 
 ok((await relay("eth_chainId")) === chainIdHex, `${BASE} relays ${networkLabel}`);
-const terms = await fetch(BASE + "/api/sponsor", { headers }).then((r) => r.json() as Promise<Record<string, unknown>>);
+const terms = await ask(BASE + "/api/sponsor", { headers }).then((r) => r.json() as Promise<Record<string, unknown>>);
 const { mode, topUpFeeWei } = terms;
 ok(typeof terms.sponsor === "string" && terms.sponsor.toLowerCase() === SPONSOR && typeof topUpFeeWei === "string", `GET /api/sponsor returns the terms, mode ${mode}`);
 assert(mode === "station" || mode === "pay", "the deployment sponsors transactions (SPONSOR_MODE)");
@@ -72,10 +81,10 @@ const rid = sha256(toHex("qrypt-deployed-check/" + toHex(randomBytes(16))));
 const record: RecoveryRecord = { v: 2, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) };
 const ts = Date.now();
 const auth = { pk, signature: signDigest(signer, authMessage40(recoveryMessage(rid, record, ts))) };
-const recovery = await fetch(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth }) });
+const recovery = await ask(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth }) });
 ok(recovery.status === 200, "recovery write accepted with the account's leanSPHINCS auth");
 const wrong = new LeanSphincs(randomBytes(SEED_LEN));
 const forged = { pk: toHex(wrong.publicKey), signature: signDigest(wrong, authMessage40(recoveryMessage(rid, record, ts))) };
-const refused = await fetch(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth: forged }) });
+const refused = await ask(BASE + "/api/recovery", { method: "PUT", headers, body: JSON.stringify({ id: rid, record, ts, auth: forged }) });
 ok(refused.status === 401, "recovery write refused for another key");
 console.log("PASS");
