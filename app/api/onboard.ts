@@ -3,7 +3,7 @@ import { privateKeyToAccount } from "viem/accounts"
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
-import { broadcast, chain, chainFor, client, eoaPrice, hasCode, hasReceipt, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call, type Signed } from "./_chain.js"
+import { blockOf, broadcast, chain, chainFor, client, eoaPrice, hasCode, hasReceipt, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call, type Signed } from "./_chain.js"
 import { bookGrants, bursting, BURST_MESSAGE, clientIp, knownFull, limited, MOVED_MESSAGE, ONBOARD_LIMIT_MESSAGE, recentGrants, settleGrants, type Booking, type Grant } from "./_limits.js"
 import { serially } from "./_store.js"
 
@@ -17,6 +17,8 @@ const DEPLOY_GAS_FLOOR = 1_200_000n
 const MINT_GAS_FLOOR = 300_000n
 /** How long a request waits for the chain, well inside `maxDuration`. */
 const WAIT_MS = 45_000
+/** No transaction goes out this close to the end of that: two tries without an answer take 16 s, and the store comes after. */
+const SPARE_MS = 10_000
 /** A grant that has not landed after this long may be sent again. */
 const RESEND_MS = 2 * 60 * 1000
 const mintAbi = parseAbi(["function mint(address to, uint256 amount)"])
@@ -28,9 +30,9 @@ const gasFor = async (from: Address, call: Omit<Call, "gas">, floor: bigint): Pr
 
 /** What was asked for: `usdc` alone at sign-up, `account` alone before the first payment, or `both`. */
 type Want = "usdc" | "account" | "both"
-/** What `account` still lacks of it, or null. */
-async function lacks(account: Address, want: Want) {
-  const [deployed, usdc] = await Promise.all([hasCode(account), usdcOf(account)])
+/** What `account` still lacks of it, or null. After the block `at` if given, and now otherwise. */
+async function lacks(account: Address, want: Want, at?: bigint) {
+  const [deployed, usdc] = await Promise.all([hasCode(account, at), usdcOf(account, at)])
   const need = { deploy: want !== "usdc" && !deployed, usdc: want !== "account" && usdc < REGRANT_BELOW }
   return need.deploy || need.usdc ? need : null
 }
@@ -113,11 +115,16 @@ interface Need {
 /** The transactions that bring `job`'s account what it lacks, or why it gets nothing now. */
 async function look(from: Address, { account, pk, ip, want }: Job, stored: () => ReturnType<typeof recentGrants>): Promise<Omit<Need, "job"> | Sent> {
   let need = await lacks(account, want)
-  /** Whether `g` is still on its way. One that landed since the account was read is no reason for another. */
+  /**
+   * Whether `g` is still on its way. One that landed is no reason for another, so what the account lacks is read again after its
+   * block. A node that is behind cannot tell, where its latest state would show an account without the grant.
+   */
   const onItsWay = async (g?: Grant) => {
     if (!g || Date.now() - g.at >= RESEND_MS) return false
-    if (!(await hasReceipt(g.hash))) return true
-    need = await lacks(account, want)
+    const at = await blockOf(g.hash)
+    const after = at === null ? undefined : await lacks(account, want, at).catch(() => undefined)
+    if (after === undefined) return true
+    need = after
     return false
   }
   if (!need) return "ready"
@@ -177,9 +184,11 @@ async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Ne
   let since = Date.now()
   try {
     while (todo.length) {
-      if (Date.now() > todo[0].job.until && !todo[0].deploy) {
-        todo[0].job.fail(new Late())
-        dropped.set(todo[0], new Late())
+      if (Date.now() > todo[0].job.until - SPARE_MS) {
+        const [need] = todo
+        // An account that is out already stays counted, under that transaction. Asked again, it gets its test USDC.
+        if (need.deploy) need.hash = need.deploy
+        dropped.set(need, new Late())
         todo = todo.slice(1)
         since = Date.now()
         signed = []
@@ -239,7 +248,7 @@ async function grantAll(key: Hex, group: Job[]): Promise<void> {
   const looked = await Promise.all(
     group.map(async (job) => {
       try {
-        if (Date.now() > job.until) throw new Late()
+        if (Date.now() > job.until - SPARE_MS) throw new Late()
         const need = await look(from, job, stored)
         if (typeof need === "object" && "calls" in need) return { job, ...need }
         job.done(need)
@@ -281,7 +290,9 @@ async function grantAll(key: Hex, group: Job[]): Promise<void> {
   for (const { account, hash } of booked) granted.set(account, { at: Date.now(), hash })
 
   const dropped = await sendAll(key, booked.map((b) => b.need), booked.length === asked.length ? signed : [])
-  const wrong = booked.filter((b) => dropped.has(b.need) || b.need.hash !== b.hash).map((b) => ({ ...b, sent: dropped.has(b.need) ? undefined : b.need.hash }))
+  const wrong = booked
+    .filter((b) => dropped.has(b.need) || b.need.hash !== b.hash)
+    .map((b) => ({ ...b, sent: dropped.has(b.need) && b.need.hash !== b.need.deploy ? undefined : b.need.hash }))
   for (const { account, sent } of wrong) {
     if (sent) granted.set(account, { at: Date.now(), hash: sent })
     else granted.delete(account)

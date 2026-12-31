@@ -34,10 +34,10 @@ export const client = createPublicClient({
 })
 
 /** Whether `account` has code yet. */
-export const hasCode = async (account: Address) => ((await client.getCode({ address: account })) ?? "0x") !== "0x"
+export const hasCode = async (account: Address, blockNumber?: bigint) => ((await client.getCode({ address: account, blockNumber })) ?? "0x") !== "0x"
 /** Costs a transaction to bring about, unlike a key: the account exists, or holds test USDC before its first payment. */
 export const stands = async (account: Address, deployed: boolean) => deployed || (await usdcOf(account)) > 0n
-export const usdcOf = (account: Address) => client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account] })
+export const usdcOf = (account: Address, blockNumber?: bigint) => client.readContract({ address: chain.usdc, abi: erc20Abi, functionName: "balanceOf", args: [account], blockNumber })
 
 export interface Call {
   to: Address
@@ -93,7 +93,7 @@ export async function broadcast(raw: Hex): Promise<void> {
   try {
     await client.request({ method: "eth_sendRawTransaction", params: [raw] }, { retryCount: 0 })
   } catch (err) {
-    if (!/already ?known|already imported|known transaction/i.test((err as Error).message)) throw err
+    if (!/already ?known|already imported|\bknown transaction/i.test((err as Error).message)) throw err
   }
 }
 
@@ -111,5 +111,7 @@ export const nonceTaken = (err: unknown) => refused(err) && /nonce.*too.low|old 
 /** How long to go on with that. Another instance that grants a group of new wallets takes one nonce after another for seconds. */
 export const NONCE_RACE_MS = 15_000
 
-export const hasReceipt = (hash: Hex): Promise<boolean> =>
-  client.request({ method: "eth_getTransactionReceipt", params: [hash] }).then((r) => r !== null)
+/** The block that holds a transaction, or null. */
+export const blockOf = (hash: Hex): Promise<bigint | null> =>
+  client.request({ method: "eth_getTransactionReceipt", params: [hash] }).then((r) => r && BigInt(r.blockNumber))
+export const hasReceipt = (hash: Hex): Promise<boolean> => blockOf(hash).then((at) => at !== null)

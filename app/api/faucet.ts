@@ -58,8 +58,8 @@ export async function POST(request: Request): Promise<Response> {
 
 async function send(key: Hex, account: Address, ip: string, until: number): Promise<Response> {
   if (Date.now() > until) throw Error("its turn came too late")
-  const limit = await bookDrip(ip, account)
-  if (limit) return limited(DRIP_LIMITS[limit], "faucet-limit", 429)
+  const booked = await bookDrip(ip, account)
+  if ("limit" in booked) return limited(DRIP_LIMITS[booked.limit], "faucet-limit", 429)
   for (;;) {
     const [t] = await signNext(key, [{ to: account, value: DRIP_WEI, gas: TOP_UP_GAS }])
     try {
@@ -72,7 +72,7 @@ async function send(key: Hex, account: Address, ip: string, until: number): Prom
         continue
       }
       // Without an answer it may still arrive, so it stays counted.
-      if (refused(err)) await dropDrip(ip, account)
+      if (refused(err)) await dropDrip(ip, account, booked.day)
       throw err
     }
   }

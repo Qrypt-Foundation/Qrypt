@@ -218,20 +218,20 @@ export const DRIP_LIMITS = {
   day: "Qrypt has given out today's test ETH. Swap a little test USDC for ETH, or try again tomorrow.",
 } as const
 
-/** Counts one gift of test ETH before it is sent, or says which limit it breaks. One store read and one write. */
-export const bookDrip = (ip: string, account: Address): Promise<keyof typeof DRIP_LIMITS | null> =>
-  update<Drips, keyof typeof DRIP_LIMITS | null>(limitsPath("faucet"), (was) => {
+/** Counts one gift of test ETH before it is sent, and gives the day it counts for, or the limit it breaks. One store read and one write. */
+export const bookDrip = (ip: string, account: Address) =>
+  update<Drips, { limit: keyof typeof DRIP_LIMITS } | { day: string }>(limitsPath("faucet"), (was) => {
     const doc: Drips = was?.day === today() ? was : { day: today(), ips: {}, accounts: [] }
     const count = doc.ips[network(ip)] ?? 0
-    if (doc.accounts.includes(account)) return { result: "account" }
-    if (count >= DRIPS_PER_IP) return { result: "ip" }
-    if (doc.accounts.length >= DRIPS_PER_DAY) return { result: "day" }
-    return { next: { ...doc, ips: { ...doc.ips, [network(ip)]: count + 1 }, accounts: [...doc.accounts, account] }, result: null }
+    if (doc.accounts.includes(account)) return { result: { limit: "account" } }
+    if (count >= DRIPS_PER_IP) return { result: { limit: "ip" } }
+    if (doc.accounts.length >= DRIPS_PER_DAY) return { result: { limit: "day" } }
+    return { next: { ...doc, ips: { ...doc.ips, [network(ip)]: count + 1 }, accounts: [...doc.accounts, account] }, result: { day: doc.day } }
   })
-/** Takes one that was never sent off the count. */
-export const dropDrip = (ip: string, account: Address): Promise<void> =>
+/** Takes one that was never sent off the count of its `day`. The account may have had another since. */
+export const dropDrip = (ip: string, account: Address, day: string): Promise<void> =>
   update<Drips, void>(limitsPath("faucet"), (doc) =>
-    doc?.accounts.includes(account)
+    doc?.day === day && doc.accounts.includes(account)
       ? { next: { ...doc, ips: { ...doc.ips, [network(ip)]: Math.max(0, (doc.ips[network(ip)] ?? 1) - 1) }, accounts: doc.accounts.filter((a) => a !== account) }, result: undefined }
       : { result: undefined },
   )

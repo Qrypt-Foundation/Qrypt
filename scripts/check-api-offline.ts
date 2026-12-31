@@ -103,7 +103,7 @@ function reset(account: Address = alice.address, eth = 0n) {
   budget.forget();
   limits.forgetCounts();
   onboard.resume();
-  Object.assign(node, { auto: true, pool: [], accepted: [], next: null, before: null, latencyMs: 0, showsPending: false, frames: [], takesFrames: false });
+  Object.assign(node, { auto: true, pool: [], accepted: [], next: null, before: null, latencyMs: 0, showsPending: false, lagging: "", frames: [], takesFrames: false });
   node.eth.set(SPONSOR, 10n ** 18n);
   node.eth.set(chain.onboard.toLowerCase(), 10n ** 18n);
   fresh(account, eth);
@@ -1006,8 +1006,36 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   const slowly = await together(queue);
   node.before = null;
   const served = queue.filter((_, i) => slowly.result[i].status === 200);
-  check(latest < 60_000 && served.length > 3 && funded(served) && slowly.result.every((r) => r.status === 200 || r.status === 502) && node.accepted.length === 2 * served.length && inOrder(from) && known(served) && count() === served.length, `behind a slow node, those whose request is over are neither sent nor counted (${served.length} of 12 served, the last after ${Math.round(latest / 1_000)} s)`);
+  check(latest < 60_000 && served.length >= 3 && funded(served) && slowly.result.every((r) => r.status === 200 || r.status === 502) && inOrder(from) && node.accepted.length === served.length + count() && count() - served.length <= 1, `behind a slow node, those whose request is over are neither sent nor counted (${served.length} of 12 served, the last after ${Math.round(latest / 1_000)} s)`);
   check((await join(queue[11], "198.18.20.12")).status === 200, "and they can ask again at once");
+
+  // The account goes out, and then the time is over.
+  from = start();
+  const [parted] = wallets(1);
+  node.before = () => wait(38_000);
+  const partly = await join(parted, "198.18.34.1");
+  node.before = null;
+  check(partly.status === 502 && node.accepted.length === 1 && node.code.has(identityV3(parted).address) && !mints(parted) && known([parted]) && count() === 1, "S6: a grant whose time ends after its account went out stops there, and stays counted under that");
+  check((await join(parted, "198.18.34.1")).status === 200 && funded([parted]) && inOrder(from), "and asked again, it gets its test USDC");
+
+  // The grant has landed, and the latest state comes from a node that is behind.
+  from = start();
+  const [seen] = wallets(1);
+  await join(seen, "198.18.35.1");
+  node.lagging = identityV3(seen).address;
+  const oncemore = join(seen, "198.18.35.1");
+  await new Promise((r) => setTimeout(r, 300));
+  node.lagging = "";
+  check((await oncemore).status === 200 && mints(seen) === 1 && node.accepted.length === 2 && count() === 1, "a node that is behind the receipt does not cause a second grant");
+
+  // The words of a refusal can contain those of a yes.
+  from = start();
+  const [strange, after] = wallets(2);
+  node.before = () => void (node.next = { refuse: "unknown transaction type" });
+  const unknown = await join(strange, "198.18.36.1");
+  node.before = null;
+  onboard.resume();
+  check(is(unknown, 503, "onboard-paused") && !node.accepted.length && (await join(after, "198.18.36.2")).status === 200 && inOrder(from), "an unknown transaction type is a refusal, not a known transaction");
 
   // A network's last grant of the day is refused by the node, after another request from there was over the limit.
   from = start();
@@ -1058,6 +1086,20 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
     };
     const yesterday = await join(old, "198.18.32.1");
     check(yesterday.status === 503 && count() === 1, "yesterday's grant that never went out does not come off today's count");
+
+    evening();
+    start();
+    const lateGift = acct(981);
+    fresh(lateGift);
+    node.before = async () => {
+      node.before = null;
+      morning();
+      await second.limits.bookDrip("198.18.37.1", lateGift);
+      node.next = { refuse: "intrinsic gas too low" };
+    };
+    const evenings = await call(faucet.POST, "POST", { account: lateGift }, { ip: "198.18.37.1" });
+    const mornings = await second.limits.bookDrip("198.18.37.1", lateGift);
+    check(evenings.status === 502 && "limit" in mornings && mornings.limit === "account", "nor does yesterday's gift that never went out open the door to a second one today");
     globalThis.Date = RealDate;
     RealDate.now = now;
   }
