@@ -20,13 +20,18 @@ const DAPP = "https://dapp.example";
 const API = "https://www.qrypt.money";
 const CONNECTED = "connected." + profile;
 
+/** While set, the approval window waits for this before the chain answers it. */
+let held: Promise<void> | undefined;
+
 const { context, id, worker } = await launchWithExtension(["--host-resolver-rules=MAP * ~NOTFOUND"]);
 const errors: string[] = [];
 context.setDefaultTimeout(60_000);
 context.on("page", (p) => p.on("pageerror", (e) => errors.push(e.message)));
-await context.route(/^https?:/, (route) => {
+await context.route(/^https?:/, async (route) => {
   const { origin } = new URL(route.request().url());
   if (origin === DAPP) return route.fulfill({ contentType: "text/html", body: "<title>dapp</title>" });
+  // A request of the service worker has no frame, and asking for it throws.
+  if (held && !route.request().serviceWorker() && route.request().frame().url().includes("approve.html")) await held;
   if (origin === API || origin === new URL(network.rpc).origin) return answer(route, chain, services);
   errors.push("Unexpected request " + route.request().url());
   return route.abort();
@@ -51,12 +56,27 @@ try {
   const dapp = await context.newPage();
   await dapp.goto(DAPP);
   assert.deepEqual(await ask(dapp, "eth_accounts"), []);
-  const approval = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
-  const connecting = ask(dapp, "eth_requestAccounts");
-  await button(await approval, "Connect").click();
+  /** The approval window for a request to connect. The chain does not answer it before `release`. */
+  const connectHeld = async () => {
+    let resolve = () => {};
+    held = new Promise((r) => (resolve = r));
+    const release = () => (resolve(), (held = undefined));
+    const approval = context.waitForEvent("page", (p) => p.url().includes("approve.html"));
+    const answer = ask(dapp, "eth_requestAccounts").catch((e: Error) => e.message);
+    return { p: await approval, answer, release };
+  };
+  const { p: connect, answer: connecting, release } = await connectHeld();
+  await button(connect, "Connect").click();
+  await connect.getByText(DAPP).waitFor();
+  await connect.getByText(new RegExp(address, "i")).waitFor();
+  await button(connect, /Connect$/).getByRole("status").waitFor();
+  await connect.waitForTimeout(500);
+  assert.deepEqual(await ask(dapp, "eth_accounts"), [], "nothing leaves before the account is checked");
+  release();
   assert.equal(lower((await connecting)[0]), address);
   assert.equal(lower((await ask(dapp, "eth_accounts"))[0]), address);
   assert.deepEqual(Object.keys((await sites()) ?? {}), [DAPP]);
+  console.log("ok   the request can be read before the chain answers, and Connect waits for the check");
   console.log("ok   connected sites are kept per network; an earlier network's site is not connected");
 
   // What the approval window says about a Permit2 message, and that rejecting it signs nothing (W10).
@@ -104,6 +124,45 @@ try {
   await restoreIn(page, phrase, "another-device-password");
   assert.equal(await opened(page), address);
   console.log("ok   restored from the popup's unlock screen, in a tab, into the same slot");
+
+  // The restore is not finished: another device may hold this key. Before the check nothing can be pressed, and connecting
+  // is no yes to the move or its fee.
+  const early = async () => {
+    const asked = await connectHeld();
+    await asked.p.getByText("Checking account").waitFor();
+    await asked.p.waitForTimeout(500);
+    assert.equal(await asked.p.getByRole("button").count(), 0);
+    asked.release();
+    return asked;
+  };
+  const agreed = () => page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.includes(".agreed.")));
+  const offered = chain.offered.length;
+  assert(!chain.code.has(address));
+  const unfinished = await early();
+  await button(unfinished.p, "Connect").click();
+  assert.equal(lower((await unfinished.answer)[0]), address);
+  assert.deepEqual([chain.code.has(address), chain.offered.length, await agreed()], [false, offered, []]);
+  await worker.evaluate((k) => chrome.storage.local.set({ [k]: {} }), CONNECTED);
+  await page.goto(extensionUrl(id, "wallet.html") + "?account=1#send");
+  await page.getByText(/Network fee 0\.\d+ test USDC/).waitFor();
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a) => (chain.fund(address, 10n ** 18n), deploy(...a));
+  await button(page, "Finish restoring").click();
+  await page.getByText("has changed, and nothing was charged").waitFor();
+  const [yes, key] = [await agreed(), chain.keys.get(address)];
+  const asking = await early();
+  await button(asking.p, "Accept this fee").waitFor();
+  await asking.p.waitForTimeout(500);
+  assert.equal(await button(asking.p, "Connect").count(), 0);
+  await button(asking.p, "Reject").click();
+  assert.match(String(await asking.answer), /User rejected the request\./);
+  assert.deepEqual([chain.offered.length, chain.keys.get(address), await agreed(), await sites()], [offered, key, yes, {}]);
+  console.log("ok   connecting never finishes a restore, and a changed fee keeps its own yes");
+  chain.deploy = deploy;
+  await button(page, "Accept this fee").click();
+  for (const end = Date.now() + 60_000; chain.keys.get(address) === key; await page.waitForTimeout(200)) assert(Date.now() < end, "the move to a fresh key");
+  await page.goto(extensionUrl(id, "wallet.html"));
+  assert.equal(await opened(page, 60_000), address);
 
   const again = await context.newPage();
   await again.setViewportSize({ width: 360, height: 600 });

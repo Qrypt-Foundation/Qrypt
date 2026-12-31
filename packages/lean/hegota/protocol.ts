@@ -34,6 +34,7 @@ export {
   SIG_LAYOUT,
   SIG_LEN,
   STANDARD_SIGNING_LIMIT,
+  publicKeyPrefix,
   verify,
   type Profile,
 } from "./scheme.js";

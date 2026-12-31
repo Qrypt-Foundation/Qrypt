@@ -16,7 +16,7 @@ import { deployment } from "../packages/protocol/src/deployment.ts";
 import { hegota } from "../packages/protocol/src/hegota-network.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { checkNetwork } from "../packages/protocol/src/profiles.ts";
-import { PUSH_PATH, sameSubscription, unsubscribe, type Subscriptions } from "../app/api/_push.ts";
+import { PUSH_PATH, unsubscribe, type Subscriptions } from "../app/api/_push.ts";
 import { isPushEndpoint, type PushRecord } from "../app/src/lib/push-format.ts";
 import { ROOT, STATE_DIR } from "./lib/config.ts";
 
@@ -36,6 +36,10 @@ const MAX_RANGE = 500n;
 const MAX_TOPICS = 500;
 /** After downtime, catch up at most this far back rather than notifying about old payments. */
 const MAX_CATCH_UP = 1_000n;
+/** Push endpoints served at once. */
+const MAX_DELIVERIES = 20;
+/** A push service that has not answered after this long is given up, or it would hold every later notification. */
+const PUSH_TIMEOUT_MS = 10_000;
 const ETH_LOG_ADDRESS = "0xfffffffffffffffffffffffffffffffffffffffe";
 
 const client = createPublicClient({ transport: http(RPC) });
@@ -78,25 +82,59 @@ const amount = (value: bigint, decimals: number) =>
 
 // --- delivery --------------------------------------------------------------------------------------------------
 
-async function notify(account: string, payload: { title: string; body: string; tag: string; url: string }) {
-  const subs = byAccount.get(account);
-  if (!subs) return;
-  await Promise.all(
-    subs.map(async (record) => {
-      try {
-        await webpush.sendNotification(record.subscription, JSON.stringify(payload), { TTL: 3600, urgency: "high" });
-        log(`pushed "${payload.title}" to ${short(account)} (${new URL(record.subscription.endpoint).hostname})`);
-      } catch (e) {
-        if (e instanceof WebPushError && (e.statusCode === 404 || e.statusCode === 410)) {
-          byAccount.set(account, (byAccount.get(account) ?? []).filter((r) => r !== record));
-          await unsubscribe((r) => sameSubscription(r, record));
-          log(`dropped an expired subscription for ${short(account)}`);
-        } else {
-          log(`push to ${short(account)} failed: ${(e as Error).message}`);
+interface Delivery {
+  record: PushRecord;
+  payload: { title: string; body: string; tag: string; url: string };
+}
+
+/** web-push's `timeout` ends only a silent connection, and never settles on an answer cut short, so the send has its own deadline. */
+async function send({ record, payload }: Delivery) {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), PUSH_TIMEOUT_MS)));
+  const sent = webpush.sendNotification(record.subscription, JSON.stringify(payload), { TTL: 3600, urgency: "high", timeout: PUSH_TIMEOUT_MS });
+  try {
+    await Promise.race([sent, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Sends each push endpoint its notifications one after another, in order, and returns the endpoints the push service reports gone. */
+async function deliver(queues: Map<string, Delivery[]>): Promise<Set<string>> {
+  const gone = new Set<string>();
+  const waiting = queues.entries(); // shared, so that each worker takes the next endpoint
+  const worker = async () => {
+    for (const [endpoint, deliveries] of waiting) {
+      for (const delivery of deliveries) {
+        const { record, payload } = delivery;
+        try {
+          await send(delivery);
+          log(`pushed "${payload.title}" to ${short(record.account)} (${new URL(endpoint).hostname})`);
+        } catch (e) {
+          if (e instanceof WebPushError && (e.statusCode === 404 || e.statusCode === 410)) {
+            gone.add(endpoint);
+            break;
+          }
+          log(`push to ${short(record.account)} failed: ${(e as Error).message}`);
         }
       }
-    }),
-  );
+    }
+  };
+  await Promise.all(Array.from({ length: MAX_DELIVERIES }, worker));
+  return gone;
+}
+
+/** Deletes expired subscriptions in one change of the stored document, since the Hobby plan counts each write. */
+async function dropExpired(gone: Set<string>) {
+  const expired = (r: PushRecord) => gone.has(r.subscription.endpoint);
+  for (const [account, records] of byAccount) if (records.some(expired)) byAccount.set(account, records.filter((r) => !expired(r)));
+  try {
+    await unsubscribe(expired);
+    log(`dropped ${gone.size} expired subscription(s)`);
+  } catch (e) {
+    // Everything is delivered, so the cursor may move. A subscription left in the store is reported gone again at its next payment.
+    log(`could not drop ${gone.size} expired subscription(s): ${(e as Error).message}`);
+  }
 }
 
 // --- chain -----------------------------------------------------------------------------------------------------
@@ -129,6 +167,7 @@ async function poll(last: bigint): Promise<bigint> {
       })),
     );
   }
+  const queues = new Map<string, Delivery[]>();
   for (const l of logs) {
     // ERC-721 Transfers share the topic but index the token id: four topics, no value.
     if (l.topics.length !== 3 || l.args.value === undefined || !l.args.to || !l.args.from) continue;
@@ -136,13 +175,21 @@ async function poll(last: bigint): Promise<bigint> {
     const token = WATCHED.get(l.address.toLowerCase());
     if (!token) continue;
     const from = l.args.from === zeroAddress ? "a mint" : short(l.args.from);
-    await notify(l.args.to.toLowerCase(), {
+    const payload = {
       title: `Received ${amount(l.args.value, token.decimals)} ${token.symbol}`,
       body: `From ${from} · block ${l.blockNumber}`,
       tag: `${l.transactionHash}-${l.logIndex}`,
       url: "/app#activity",
-    });
+    };
+    for (const record of byAccount.get(l.args.to.toLowerCase()) ?? []) {
+      const { endpoint } = record.subscription;
+      const queue = queues.get(endpoint);
+      if (queue) queue.push({ record, payload });
+      else queues.set(endpoint, [{ record, payload }]);
+    }
   }
+  const gone = await deliver(queues);
+  if (gone.size) await dropExpired(gone);
   return to;
 }
 

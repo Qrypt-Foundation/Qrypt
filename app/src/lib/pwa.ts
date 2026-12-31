@@ -23,6 +23,12 @@ export function useDarkWallet() {
   }, [])
 }
 
+/** What every wallet page on the site needs, whichever wallet it shows. */
+export function useWalletPage() {
+  useDarkWallet()
+  useEffect(registerServiceWorker, [])
+}
+
 // Chromium (Android, desktop) offers an install prompt we can trigger from a button. iOS has none: see InstallGuide.
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> }
 

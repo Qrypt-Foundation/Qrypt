@@ -1,12 +1,13 @@
+import "../../packages/protocol/src/deployment.js" // Refuses to load on another network's deployment.
 import { decodeHegota } from "../../packages/protocol/src/hegota.js"
-import { chain } from "./_chain.js"
+import { network } from "../../packages/protocol/src/networks.js"
 
 /**
  * The browser's only way to the active Hegotá network's RPC (the public endpoint sends no CORS headers). One fixed upstream, no
  * forwarded headers, no signing keys and no general-purpose RPC: a method allowlist with every parameter checked, and
  * `eth_sendRawTransaction` only for a well-formed type-6 frame transaction on this chain.
  */
-const endpoint = chain.rpc
+const endpoint = process.env.QPAY_NODE_RPC ?? network.rpc
 
 export const config = { maxDuration: 30 }
 
@@ -69,7 +70,7 @@ function logFilter(x: unknown): x is Obj {
 export function relayableTransaction(raw: unknown): raw is string {
   if (typeof raw !== "string" || !bytes.test(raw) || !raw.startsWith("0x06") || (raw.length - 2) / 2 > MAX_TX_BYTES) return false
   try {
-    return decodeHegota(raw as `0x${string}`).chainId === chain.chainId
+    return decodeHegota(raw as `0x${string}`).chainId === network.chainId
   } catch {
     return false
   }

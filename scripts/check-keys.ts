@@ -2,7 +2,7 @@
 // in-memory vault. No browser, so each key is derived on this thread and takes a few seconds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keccak256, slice, toHex, type Hex } from "viem";
+import { concat, keccak256, slice, toHex, type Hex } from "viem";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
 
 const local = new Map<string, string>();
@@ -56,26 +56,25 @@ test("a rotation never goes past the keys a restore looks through", async () => 
   await assert.rejects(end.store.next(end.key), /Use Replace recovery phrase/);
 });
 
-test("the scan finds a key within the account's history, and past it if it must", async () => {
-  const { store } = await at(0);
-  const [third] = await store.keysAt(entropy, 0, [3]);
-  assert.equal(await store.locate(entropy, 0, third.pk, 5n), 3);
-  assert.equal(await store.locate(entropy, 0, third.pk, 1n), 3, "a nonce that says too little only slows the scan");
-  const start = Date.now();
-  assert.equal(await store.locate(entropy, 0, (await store.current()).key.pk, 200n), 0);
-  assert(Date.now() - start < 1000, "an account still on its first key derives nothing");
+test("a restore finds the key at any index it can reach, and derives that one alone (W7)", async () => {
+  for (const index of [0, 12, KEY_LIMIT - 1]) {
+    const [{ pk }] = await keys(memoryVault()).keysAt(entropy, 0, [index]);
+    const fresh = keys(memoryVault());
+    derived = 0;
+    assert.equal(await fresh.locate(entropy, 0, pk), index);
+    assert.equal(derived, 1);
+  }
 });
 
-test("an account's rotations say which key it is on, so the scan derives only that one", async () => {
-  const [twelfth] = await (await at(0)).store.keysAt(entropy, 0, [12]);
-  const locate = async (nonce: bigint, rotations: number) => {
-    const { store } = await at(0);
-    derived = 0;
-    assert.equal(await store.locate(entropy, 0, twelfth.pk, nonce, rotations), 12);
-    return derived;
-  };
-  assert.equal(await locate(40n, 12), 1);
-  assert((await locate(40n, 9)) <= 6, "events that could not all be read still say where to start");
+test("a key past the limit is not found, nor one that only starts like a key of the account", async () => {
+  const store = keys(memoryVault());
+  const [past, third] = await store.keysAt(entropy, 0, [KEY_LIMIT, 3]);
+  derived = 0;
+  assert.equal(await store.locate(entropy, 0, past.pk), null);
+  assert.equal(await store.locate(entropy, 1, third.pk), null, "a key of another account");
+  assert.equal(derived, 0);
+  const twin = concat([slice(third.pk, 0, 20), slice(past.pk, 20)]);
+  assert.equal(await store.locate(entropy, 0, twin), null, "all 40 bytes are compared");
 });
 
 test("an open wallet knows its public key without deriving it, and a wrong one signs nothing", async () => {

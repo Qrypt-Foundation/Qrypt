@@ -3,10 +3,12 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
-import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
+import type { Page } from "playwright";
+import { encodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
-import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
+import { LEANSPHINCS_VERIFIER, SIGNER_CALLDATA, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
+import { profile } from "../app/src/lib/hegota/profile.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
 import { confirmPhrase, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { pick } from "./lib/pick.ts";
@@ -605,28 +607,201 @@ scenario("swap through the station", async (w) => {
   ok("the repay runs first, outside the swap's atomic batch");
 });
 
+/** Opens the approval popup for a dapp's request. `answers` is all the dapp has been told. */
+async function ask(d: Device, method: string, params: unknown[] = []) {
+  type Answer = { result?: string | string[]; error?: { message: string } };
+  const answers: Answer[] = [];
+  const heard = "heard" + Math.random();
+  const answer = new Promise<Answer>((resolve) => void d.page.exposeFunction(heard, (a: Answer) => (answers.push(a), resolve(a))));
+  const popup = d.page.waitForEvent("popup");
+  await d.page.evaluate(
+    ([heard, method, params]) => {
+      const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
+      window.addEventListener("message", (e) => {
+        if (e.source !== w) return;
+        if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method, params } }, location.origin);
+        if (e.data.type === "qrypt:response") (window as unknown as Record<string, (a: unknown) => void>)[heard as string](e.data.response);
+      });
+    },
+    [heard, method, params] as const,
+  );
+  return { p: await popup, answer, answers };
+}
+/** Keeps the chain's answers from the popup until the returned function is called, so what it shows and does is without them. */
+async function holdPopup(d: Device) {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await d.context.route("**/api/**", async (route) => {
+    if (route.request().frame().url().includes("/connect")) await held;
+    return route.fallback();
+  });
+  return release;
+}
+
+scenario("a dapp asks to connect", async (w) => {
+  const { chain, d } = w;
+  const { address, phrase } = await funded(w);
+  const own = await pkOf(phrase, 0, 0);
+  chain.deploy(own, 0n);
+  let release = () => {};
+  /** The popup, with Connect pressed while nothing has been read from the chain. */
+  const early = async () => {
+    release = await holdPopup(d);
+    const asked = await ask(d, "eth_requestAccounts");
+    await asked.p.getByText(new RegExp(address, "i")).waitFor();
+    await asked.p.getByText("localhost").waitFor();
+    const connect = asked.p.getByRole("button", { name: "Connect" });
+    await connect.click();
+    await connect.getByRole("status").waitFor();
+    assert(await connect.isDisabled());
+    await asked.p.waitForTimeout(500);
+    assert.deepEqual(asked.answers, [], "nothing leaves before the check");
+    return asked;
+  };
+
+  chain.keys.set(address, await pkOf(phrase, 0, 1));
+  const moved = await early();
+  release();
+  await moved.p.getByRole("alert").filter({ hasText: "Another device moved this account to a new key. Restore it here to keep using it on this device." }).waitFor();
+  await moved.p.getByText("Restore this wallet in Qrypt").waitFor();
+  await moved.p.waitForTimeout(500);
+  assert.deepEqual(moved.answers, [], "the dapp does not learn the address");
+  await moved.p.getByRole("button", { name: "Reject" }).click();
+  assert.equal((await moved.answer).error!.message, "User rejected the request.");
+  ok("Connect pressed before the check waits for it, and refuses an account another device moved");
+
+  chain.keys.set(address, own);
+  const rejected = await early();
+  // The popup stays up for a moment after its answer, time enough for the check to finish.
+  await rejected.p.getByRole("button", { name: "Reject" }).click();
+  release();
+  await rejected.p.waitForEvent("close");
+  assert.deepEqual(rejected.answers.map((a) => a.error?.message ?? a.result), ["User rejected the request."]);
+  ok("rejecting while it waits is the only answer the dapp gets");
+
+  const connected = await early();
+  release();
+  assert.equal(lower((await connected.answer).result![0]), address);
+  ok("on an account this device holds, the early press connects once the check is done");
+
+  const unlock = async (p: Page) => {
+    await p.locator("#unlock-password").fill(PASSWORD);
+    await p.getByRole("button", { name: "Unlock with password" }).click();
+  };
+  const locked = await early();
+  await d.click("Lock wallet");
+  await locked.p.locator("#unlock-password").waitFor();
+  release();
+  await unlock(locked.p);
+  const again = locked.p.getByRole("button", { name: "Connect" });
+  await again.and(locked.p.locator(":enabled")).waitFor();
+  await locked.p.waitForTimeout(500);
+  assert.deepEqual(locked.answers, [], "the press ended with the lock");
+  ok("a lock ends a press that waits");
+
+  // Checked before the lock, moved by another device during it.
+  await unlock(d.page);
+  await d.address();
+  await d.click("Lock wallet");
+  await locked.p.locator("#unlock-password").waitFor();
+  chain.keys.set(address, await pkOf(phrase, 0, 1));
+  release = await holdPopup(d);
+  await unlock(locked.p);
+  await again.click();
+  await locked.p.waitForTimeout(500);
+  assert.deepEqual(locked.answers, [], "a check from before the lock no longer counts");
+  release();
+  await locked.p.getByRole("alert").filter({ hasText: "Another device moved this account to a new key." }).waitFor();
+  assert.deepEqual(locked.answers, []);
+  ok("after a lock the account is checked again before its address leaves");
+});
+
+scenario("a dapp asks to connect, and the user changes the account", async (w) => {
+  const { d } = w;
+  const { address } = await funded(w);
+  await d.click(/^Account 1/);
+  await d.page.getByRole("menuitem", { name: "Add account" }).click();
+  await d.page.waitForURL(/account=2/);
+  const second = await d.address();
+  assert.notEqual(second, address);
+  const release = await holdPopup(d);
+  const { p, answers, answer } = await ask(d, "eth_requestAccounts");
+  const connect = p.getByRole("button", { name: "Connect" });
+  await p.getByRole("button", { name: "Account 2" }).click();
+  await p.getByText(new RegExp(second, "i")).waitFor();
+  await connect.click();
+  await connect.getByRole("status").waitFor();
+  await p.getByRole("button", { name: "Account 1" }).click();
+  await p.locator("#unlock-password").waitFor();
+  release();
+  await p.waitForTimeout(1000);
+  assert.deepEqual(answers, [], "the press was for the other account");
+  await p.getByRole("button", { name: "Account 2" }).click();
+  await connect.and(p.locator(":enabled")).waitFor();
+  await p.waitForTimeout(500);
+  assert.deepEqual(answers, [], "and it does not come back with it");
+  await connect.click();
+  assert.equal(lower((await answer).result![0]), second);
+  ok("a change of account ends a press that waits");
+});
+
+scenario("a dapp asks to connect to a restore that is not finished", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  const onboarded = () => services.asked.filter((a) => a === "POST /api/onboard").length;
+  const agreed = () => other.page.evaluate(() => Object.entries(localStorage).filter(([k]) => k.includes(".agreed.")));
+  /** The popup before the check: nothing in it can be pressed, neither Connect nor a yes to the move. */
+  const early = async () => {
+    const release = await holdPopup(other);
+    const asked = await ask(other, "eth_requestAccounts");
+    await asked.p.getByText("Checking account").waitFor();
+    await asked.p.waitForTimeout(500);
+    assert.equal(await asked.p.getByRole("button").count(), 0);
+    release();
+    return asked;
+  };
+
+  const before = onboarded();
+  const connected = await early();
+  const connect = connected.p.getByRole("button", { name: "Connect" });
+  await connect.waitFor();
+  assert.deepEqual(connected.answers, [], "the check alone shares nothing");
+  await connect.click();
+  assert.equal(lower((await connected.answer).result![0]), address);
+  assert.deepEqual([chain.code.has(address), chain.offered.length, onboarded(), await agreed()], [false, 0, before, []]);
+  ok("it connects after the check, and connecting neither finishes the restore nor agrees to its fee");
+
+  // The user agreed to a fee in test USDC, and then the move would have cost test ETH.
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  const deploy = chain.deploy.bind(chain);
+  chain.deploy = (...a: Parameters<typeof deploy>) => {
+    chain.fund(address, 10n ** 18n);
+    return deploy(...a);
+  };
+  await other.click("Finish restoring");
+  await other.see("has changed, and nothing was charged");
+  const [yes, key] = [await agreed(), chain.keys.get(address)];
+  const asking = await early();
+  await asking.p.getByRole("button", { name: "Accept this fee" }).waitFor();
+  await asking.p.waitForTimeout(500);
+  assert.equal(await asking.p.getByRole("button", { name: "Connect" }).count(), 0);
+  assert.deepEqual(asking.answers, [], "the dapp does not learn the address");
+  await asking.p.getByRole("button", { name: "Reject" }).click();
+  assert.equal((await asking.answer).error!.message, "User rejected the request.");
+  assert.deepEqual([chain.offered.length, chain.keys.get(address), await agreed()], [0, key, yes]);
+  ok("a move that costs more than agreed asks for its own yes, and rejecting the dapp leaves it unpaid");
+  await other.context.close();
+});
+
 scenario("a dapp asks for a payment", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);
   const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [RECIPIENT, UNIT] });
-  const request = async () => {
-    const popup = d.page.waitForEvent("popup");
-    const answer = d.page.evaluate(
-      ([from, to, data]) =>
-        new Promise<{ result?: string; error?: { message: string } }>((resolve) => {
-          const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
-          window.addEventListener("message", (e) => {
-            if (e.source !== w) return;
-            if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method: "eth_sendTransaction", params: [{ from, to, data }] } }, location.origin);
-            if (e.data.type === "qrypt:response") resolve(e.data.response);
-          });
-        }),
-      [address, USDC, data],
-    );
-    const p = await popup;
-    await p.getByRole("button", { name: "Sign and send" }).waitFor();
-    return { p, answer };
-  };
+  const request = () => ask(d, "eth_sendTransaction", [{ from: address, to: USDC, data }]);
   const paid = await request();
   await paid.p.getByText(/Network fee [0-9.]+ test USDC, repaid to Qrypt's gas sponsor\./).waitFor();
   await paid.p.getByRole("button", { name: "Sign and send" }).click();
@@ -1262,20 +1437,7 @@ scenario("a dapp request to a wallet restored before its first payment", async (
   await other.restore(phrase);
   await other.address();
   const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [RECIPIENT, UNIT] });
-  const popup = other.page.waitForEvent("popup");
-  const answer = other.page.evaluate(
-    ([from, to, data]) =>
-      new Promise<{ result?: string; error?: { message: string } }>((resolve) => {
-        const w = window.open("/connect?transport=popup", "_blank", "width=440,height=720")!;
-        window.addEventListener("message", (e) => {
-          if (e.source !== w) return;
-          if (e.data.type === "qrypt:ready") w.postMessage({ type: "qrypt:request", request: { id: "1", method: "eth_sendTransaction", params: [{ from, to, data }] } }, location.origin);
-          if (e.data.type === "qrypt:response") resolve(e.data.response);
-        });
-      }),
-    [address, USDC, data],
-  );
-  const p = await popup;
+  const { p, answer } = await ask(other, "eth_sendTransaction", [{ from: address, to: USDC, data }]);
   await p.getByText(/The move costs this\. Network fee 0\.\d+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/).waitFor();
   assert.equal(await p.getByRole("button", { name: "Sign and send" }).count(), 0);
   await pkOf(phrase, 0, 1);
@@ -1450,23 +1612,12 @@ scenario("notifications of a removed wallet (R8)", async (w) => {
   ok("removing one account ends its notifications, and the other's start again when it opens");
 });
 
-scenario("restore at key index 12 (W7)", async (w) => {
+scenario("restore at key index 200 (W7)", async (w) => {
   const { chain, d } = w;
   const phrase = generatePhrase();
   const account = chain.deploy(await pkOf(phrase, 0, 0));
-  chain.keys.set(account, await pkOf(phrase, 0, 12));
-  chain.nonce.set(account, 20n);
-  chain.head = 432_000;
-  let searches = 0;
-  const rpc = chain.rpc.bind(chain);
-  chain.rpc = (method, params) => {
-    const { address, topics, fromBlock, toBlock } = (params[0] ?? {}) as { address?: Address; topics?: Hex[]; fromBlock?: Hex; toBlock?: Hex };
-    if (method !== "eth_getLogs" || topics?.[0] !== EVENT_V3.SignerRotated) return rpc(method, params);
-    searches++;
-    assert.equal(lower(address!), account);
-    assert(Number(toBlock) - Number(fromBlock) < 1000, "the relay's range limit");
-    return Array.from({ length: 12 }, (_, i) => 430_000 - 2_000 * i).filter((n) => n >= Number(fromBlock) && n <= Number(toBlock)).map((n) => ({ address, topics, blockNumber: toHex(n) }));
-  };
+  chain.keys.set(account, await pkOf(phrase, 0, 200));
+  chain.nonce.set(account, 210n);
   let workers = 0;
   let live = 0;
   let most = 0;
@@ -1478,16 +1629,52 @@ scenario("restore at key index 12 (W7)", async (w) => {
   const start = Date.now();
   await d.restore(phrase);
   assert.equal(await d.address(), account);
-  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 13));
+  assert.equal(chain.keys.get(account), await pkOf(phrase, 0, 201));
   assert(workers <= 9, workers + " signer workers");
   assert(most <= 4, most + " at once");
-  assert(searches <= 80, searches + " log reads on a two month old chain");
   ok(`${workers} signer workers, at most ${most} at once, ${Math.round((Date.now() - start) / 1000)} s with the securing rotation`);
   workers = 0;
   await d.page.reload();
   await d.address();
   assert.equal(workers, 0);
   ok("and a page load derives nothing (R9)");
+});
+
+scenario("restore several accounts, some at keys no restore can reach", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const accounts: Address[] = [];
+  for (const path of [0, 1, 2, 3]) {
+    const pk = await pkOf(phrase, path, 0);
+    // Account 2 has not paid yet, so it holds its test USDC at an address without code.
+    if (path === 1) chain.give(USDC, identityV3(pk).address, 100n * UNIT);
+    else chain.deploy(pk);
+    accounts.push(lower(identityV3(pk).address));
+  }
+  const vaults = () => d.page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length);
+  const lost = pad("0x05", { size: 40 });
+  chain.keys.set(accounts[2], lost);
+  chain.keys.set(accounts[3], lost);
+  await d.restore(phrase);
+  await d.see("Account 3 of this phrase uses a key that is not among its first 256");
+  assert.equal(await vaults(), 0);
+  ok("the first account with a problem is the one named, and nothing is stored");
+  chain.keys.set(accounts[2], await pkOf(phrase, 2, 1));
+  chain.keys.set(accounts[3], await pkOf(phrase, 3, 0));
+  const signerOf = chain.signerOf;
+  chain.signerOf = (account) => (lower(account) === accounts[3] ? "0x" : signerOf.call(chain, account));
+  await d.restore(phrase);
+  await d.see("Could not read the account's signing key.");
+  assert.equal(await vaults(), 0);
+  ok("one key that cannot be read stops the restore, and says so");
+  chain.signerOf = signerOf;
+  const read: number[] = [];
+  d.page.on("request", (r) => void read.push((r.postData() ?? "").split(SIGNER_CALLDATA).length - 1));
+  await d.restore(phrase);
+  await d.page.waitForFunction(() => Object.keys(localStorage).filter((k) => k.endsWith(".vault")).length === 4);
+  assert.equal(read.find(Boolean), 3, "the keys of the accounts that exist are read in one request");
+  assert.deepEqual(await d.page.evaluate((prefix) => [1, 2, 3, 4].map((n) => JSON.parse(localStorage.getItem(prefix + n + ".meta")!).address.toLowerCase()), `qrypt.wallet.${profile}.`), accounts);
+  ok("then each account has its own place, in order");
 });
 
 scenario("securing while the station is down (R10)", async (w) => {

@@ -19,6 +19,7 @@ import {
   STANDARD_SIGNING_LIMIT,
   VERIFIER_INPUT_LEN,
   leansphincsVerifier,
+  publicKeyPrefix,
   signDigest,
   verify,
 } from "./protocol.ts";
@@ -84,6 +85,14 @@ test("keygen matches the lean-sphincs #117 key-derivation vector", () => {
     bytesToHex(new LeanSphincs(seed, "standard").publicKey),
     "0x356e036346283a7a775fce6000660fae57caa28a0eb83c7389e31ed651ff0bd4dd4e9227bbd63004",
   );
+});
+
+test("the prefix of a public key is its first 20 bytes, and depends on the profile", () => {
+  for (const [byte, name] of [[9, "python_key0_0"], [7, "python_key1_2"]] as const)
+    assert.equal(bytesToHex(publicKeyPrefix(new Uint8Array(32).fill(byte))), slice(vector(name).publicKey, 0, 20));
+  assert.deepEqual(publicKeyPrefix(new Uint8Array(32)), zero.publicKey.subarray(0, 20));
+  assert.notDeepEqual(publicKeyPrefix(new Uint8Array(32), "automated"), publicKeyPrefix(new Uint8Array(32)));
+  assert.throws(() => publicKeyPrefix(new Uint8Array(31)), RangeError);
 });
 
 test("signer is deterministic and matches lean-sphincs evm/sphincs.py for seed 0^32", () => {
