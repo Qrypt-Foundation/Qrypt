@@ -66,7 +66,7 @@ const rpcPort = await serve((req, res) => {
       return chain.logs.flatMap(({ block, to }, i) =>
         block < Number(fromBlock) || block > Number(toBlock) || !wanted.has(pad(to))
           ? []
-          : [{ address: deployment.usdc, topics: [TRANSFER, pad("0xdead"), pad(to)], data: pad("0x4c4b40"), blockNumber: toHex(block), logIndex: toHex(i), transactionHash: keccak256(toHex(i)), blockHash: keccak256(toHex(block)), transactionIndex: "0x0", removed: false }],
+          : [{ address: deployment.usdc, topics: [TRANSFER, pad("0xdead"), pad(to)], data: pad(toHex(5_000_000 + i)), blockNumber: toHex(block), logIndex: toHex(i), transactionHash: keccak256(toHex(i)), blockHash: keccak256(toHex(block)), transactionIndex: "0x0", removed: false }],
       );
     };
     if (method === "eth_getLogs" && Number(params[0].fromBlock) >= chain.failFrom) return void req.socket.destroy();
@@ -76,8 +76,8 @@ const rpcPort = await serve((req, res) => {
 });
 
 // ---- The push service ---------------------------------------------------------------------------------------------------
-/** Browsers by name, whose answers a scenario scripts: a status after `ms`, or none at all. */
-const behaviour = new Map<string, { status?: number; ms?: number; silent?: boolean }>();
+/** Browsers by name, whose answers a scenario scripts: a status after `ms`, none at all, or one cut short. */
+const behaviour = new Map<string, { status?: number; ms?: number; silent?: boolean; cut?: boolean }>();
 let received: string[] = [];
 const open = new Map<string, number>();
 const total = () => [...open.values()].reduce((a, b) => a + b, 0);
@@ -90,8 +90,9 @@ const pushPort = await serve((req, res) => {
   most = Math.max(most, total());
   mostOfOne = Math.max(mostOfOne, open.get(name)!);
   res.on("close", () => open.set(name, open.get(name)! - 1));
-  const { status = 201, ms = 20, silent = false } = behaviour.get(name) ?? {};
+  const { status = 201, ms = 20, silent = false, cut = false } = behaviour.get(name) ?? {};
   req.resume();
+  if (cut) return void res.writeHead(status, { "content-length": "2" }).write("x", () => res.socket?.destroy());
   if (!silent) realTimeout(() => res.writeHead(status).end(), ms);
 });
 https.request = ((o: RequestOptions, answered: (res: http.IncomingMessage) => void) =>
@@ -113,7 +114,7 @@ const burst = names("burst", 50);
 const gone = names("gone", 5);
 const silent = names("silent", 3);
 const late = names("late", 10);
-const all = [...burst, "merchant", "beside", ...gone, ...silent, "after", ...late, "blocked", "paid"].map((name) => record(name));
+const all = [...burst, "merchant", "beside", ...gone, ...silent, "cut", "after", ...late, "blocked", "paid"].map((name) => record(name));
 // Two accounts in one browser share its endpoint.
 all.push(record("second", "merchant"));
 store(all);
@@ -143,6 +144,11 @@ async function pay(who: string[], blocks = 1) {
   chain.head = from + blocks;
   return { from, done: () => until("the cursor reaches the head", () => cursor() === chain.head) };
 }
+/** The amounts in the watcher's log of pushes to these accounts since line `since`. A later payment is a larger one. */
+const amounts = (who: string[], since: number) => {
+  const shown = who.map((name) => `to ${account(name).slice(0, 6)}…${account(name).slice(-4)}`);
+  return watcherLog.slice(since).flatMap((line) => (shown.some((to) => line.includes(to)) ? [Number(/Received ([\d.]+)/.exec(line)![1])] : []));
+};
 const once = (who: string[]) => JSON.stringify([...received].sort()) === JSON.stringify([...who].sort());
 
 {
@@ -152,11 +158,14 @@ const once = (who: string[]) => JSON.stringify([...received].sort()) === JSON.st
 }
 {
   behaviour.set("merchant", { ms: 60 });
+  const said = watcherLog.length;
   const { from, done } = await pay(["merchant", "second", "merchant", "beside", "merchant"]);
   await until("a push is open", () => total() > 0);
   check(cursor() === from, "the cursor waits for the notifications, so a crash sends them again instead of losing them");
   await done();
   check(received.filter((n) => n === "merchant").length === 4 && mostOfOne === 1, "one browser gets its notifications one after another, also those of its second account");
+  const sent = amounts(["merchant", "second"], said);
+  check(sent.length === 4 && sent.every((value, i) => i === 0 || value > sent[i - 1]), `and in the order of its payments (${sent.join(", ")})`);
   check(received.indexOf("beside") < received.lastIndexOf("merchant"), "and does not hold up another browser");
 }
 {
@@ -175,9 +184,10 @@ const once = (who: string[]) => JSON.stringify([...received].sort()) === JSON.st
 }
 {
   for (const name of silent) behaviour.set(name, { silent: true });
-  await (await pay([...silent, "after"])).done();
+  behaviour.set("cut", { cut: true });
+  await (await pay([...silent, "cut", "after"])).done();
   await (await pay(["after"])).done();
-  check(once(["after"]), "a push service that never answers is given up, and the next block is notified");
+  check(once(["after"]), "a push service that never answers, or cuts its answer short, is given up, and the next block is notified");
 }
 {
   const { from } = await pay(late, 1000);

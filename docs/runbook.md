@@ -401,7 +401,7 @@ nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 - It reloads the subscriptions every ten minutes, so turning notifications on can take that long to start working. Restarting it reloads them at once. `QRYPT_PUSH_REFRESH_MS` changes it. On the Hobby plan do not go lower: each reload that misses the cache is one of the [10,000 reads](#vercel-limits).
 - The VAPID public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`. If you regenerate the pair, update that constant and redeploy, and every browser must subscribe again.
 - After downtime it catches up at most 1,000 blocks, so it does not notify about old payments.
-- It notifies 20 browsers at once, and each browser in the order of its payments. A push service that is silent for 10 seconds is given up, and that notification is not sent again.
+- It notifies 20 browsers at once, and each browser in the order of its payments. A push service that has not answered after 10 seconds is given up, and that notification is not sent again.
 
 ## Extension
 

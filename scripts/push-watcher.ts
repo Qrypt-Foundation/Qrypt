@@ -38,7 +38,7 @@ const MAX_TOPICS = 500;
 const MAX_CATCH_UP = 1_000n;
 /** Push endpoints served at once. */
 const MAX_DELIVERIES = 20;
-/** A push service that stays silent this long is given up, or it would hold every later notification. */
+/** A push service that has not answered after this long is given up, or it would hold every later notification. */
 const PUSH_TIMEOUT_MS = 10_000;
 const ETH_LOG_ADDRESS = "0xfffffffffffffffffffffffffffffffffffffffe";
 
@@ -87,15 +87,28 @@ interface Delivery {
   payload: { title: string; body: string; tag: string; url: string };
 }
 
+/** web-push's `timeout` ends only a silent connection, and never settles on an answer cut short, so the send has its own deadline. */
+async function send({ record, payload }: Delivery) {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("no answer in time")), PUSH_TIMEOUT_MS)));
+  const sent = webpush.sendNotification(record.subscription, JSON.stringify(payload), { TTL: 3600, urgency: "high", timeout: PUSH_TIMEOUT_MS });
+  try {
+    await Promise.race([sent, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Sends each push endpoint its notifications one after another, in order, and returns the endpoints the push service reports gone. */
 async function deliver(queues: Map<string, Delivery[]>): Promise<Set<string>> {
   const gone = new Set<string>();
   const waiting = queues.entries(); // shared, so that each worker takes the next endpoint
   const worker = async () => {
     for (const [endpoint, deliveries] of waiting) {
-      for (const { record, payload } of deliveries) {
+      for (const delivery of deliveries) {
+        const { record, payload } = delivery;
         try {
-          await webpush.sendNotification(record.subscription, JSON.stringify(payload), { TTL: 3600, urgency: "high", timeout: PUSH_TIMEOUT_MS });
+          await send(delivery);
           log(`pushed "${payload.title}" to ${short(record.account)} (${new URL(endpoint).hostname})`);
         } catch (e) {
           if (e instanceof WebPushError && (e.statusCode === 404 || e.statusCode === 410)) {
