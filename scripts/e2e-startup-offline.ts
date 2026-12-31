@@ -17,6 +17,8 @@ const vercel: { headers: Rule[]; rewrites: Rule[] } = JSON.parse(readFileSync(jo
 /** Enough of Vercel's source syntax for the rules here: a path, or a path with a group. */
 const matches = (rule: Rule, path: string) => new RegExp(`^${rule.source}$`).test(path);
 const cacheRules = vercel.headers.filter((rule) => rule.headers.some((h) => h.key.toLowerCase() === "cache-control"));
+// The rule covers only names that no page asks for, until a deploy has shown that Vercel sends a missing one with no-store.
+const trial = cacheRules.every((rule) => rule.source === "/assets/cache-check-(.*)");
 const files = readdirSync(DIST, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
   .map((entry) => join(entry.parentPath, entry.name).slice(DIST.length));
@@ -25,9 +27,9 @@ assert(!existsSync(join(APP, "public/assets")), "app/public/assets would be cach
 for (const file of files) {
   const kept = cacheRules.some((rule) => matches(rule, file));
   const hashed = /^\/assets\/[^/]+-[\w-]{8}\.\w+$/.test(file);
-  assert.equal(kept, hashed, `${file} ${kept ? "is cached for a year, but its name has no hash" : "has a hash, but is not cached"}`);
+  assert.equal(kept, hashed && !trial, `${file} ${kept ? "is cached for a year, but its name has no hash" : "has a hash, but is not cached"}`);
 }
-ok(`the ${files.filter((f) => f.startsWith("/assets/")).length} hashed files are cached for a year, and nothing else is`);
+ok(trial ? "the cache rule is on trial, and covers no file yet" : `the ${files.filter((f) => f.startsWith("/assets/")).length} hashed files are cached for a year, and nothing else is`);
 
 const gone = "/assets/app-AAAAAAAA.js";
 assert.equal(vercel.rewrites.find((rule) => matches(rule, gone))?.destination, "/api/missing");

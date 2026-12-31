@@ -32,7 +32,7 @@
   ],
   "headers": [
     {
-      "source": "/assets/(.*)",
+      "source": "/assets/cache-check-(.*)",
       "headers": [
         {
           "key": "Cache-Control",
