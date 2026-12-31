@@ -37,11 +37,17 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     landed: new Set<string>(),
     /** Whether the pending state shows what the pool will change. */
     showsPending: false,
+    /** An account whose latest state is shown as it was before anything landed. */
+    lagging: "",
+    /** Runs before a block is read. */
+    beforeRead: null as (() => void) | null,
     /** Frame transactions it accepted, by hash, and whether it accepts any now. */
     frames: [] as string[],
     takesFrames: false,
     /** Answers the next EIP-1559 transaction with this error, or with a dropped connection after taking it. */
     next: null as { refuse: string } | "take-and-hang-up" | null,
+    /** Asked before each EIP-1559 transaction is taken, and may set `next` for it. */
+    before: null as ((t: { to: string; nonce: number; data: Hex }) => void | Promise<void>) | null,
     mine() {
       for (const t of s.pool.sort((a, b) => a.nonce - b.nonce)) apply(t);
       s.pool = [];
@@ -71,10 +77,11 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
   }
   async function take(raw: Hex): Promise<Hex> {
     if (raw.startsWith("0x06")) return takeFrames(raw);
+    const tx = parseTransaction(raw);
+    await s.before?.({ to: tx.to!.toLowerCase(), nonce: tx.nonce ?? 0, data: tx.data ?? "0x" });
     const fault = s.next;
     s.next = null;
     if (fault && fault !== "take-and-hang-up") throw Error(fault.refuse);
-    const tx = parseTransaction(raw);
     const from = (await recoverTransactionAddress({ serializedTransaction: raw as `0x02${string}` })).toLowerCase();
     const t = { hash: keccak256(raw), from, to: tx.to!.toLowerCase(), nonce: tx.nonce ?? 0, value: tx.value ?? 0n, data: tx.data ?? "0x" };
     if (s.pool.some((x) => x.hash === t.hash)) throw Error("already known");
@@ -96,23 +103,26 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     s.frames.push(txHash(tx));
     return txHash(tx);
   }
+  /** Whether this read goes to a node that has not seen what happened to the account. Asked for a block, it answers from that. */
+  const behind = (who: string, tag: unknown) => tag === "latest" && s.lagging === who;
   async function handle(method: string, p: unknown[]): Promise<unknown> {
     const who = typeof p[0] === "string" ? p[0].toLowerCase() : "";
     switch (method) {
       case "eth_chainId": return toHex(chainId);
-      case "eth_getCode": return s.code.get(who) ?? "0x";
+      case "eth_getCode": return behind(who, p[1]) ? "0x" : (s.code.get(who) ?? "0x");
       case "eth_getTransactionCount": return toHex((s.nonce.get(who) ?? 0) + (p[1] === "pending" ? s.pool.filter((t) => t.from === who).length : 0));
       case "eth_getBalance": return toHex((s.eth.get(who) ?? 0n) + (p[1] === "pending" && s.showsPending ? s.pool.filter((t) => t.to === who).reduce((sum, t) => sum + t.value, 0n) : 0n));
       case "eth_estimateGas": return "0x30000";
-      case "eth_getBlockByNumber": return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
+      case "eth_getBlockByNumber": s.beforeRead?.(); return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
       case "eth_sendRawTransaction": return take(p[0] as Hex);
-      case "eth_getTransactionReceipt": return s.landed.has(who) ? { transactionHash: who, status: "0x1" } : null;
+      case "eth_getTransactionReceipt": return s.landed.has(who) ? { transactionHash: who, status: "0x1", blockNumber: "0x64" } : null;
       case "eth_call": {
         const { to, data, input } = p[0] as Call;
         const calldata = (data ?? input)!;
         if (to.toLowerCase() === usdcAddress.toLowerCase()) {
           const { args } = decodeFunctionData({ abi: erc20Abi, data: calldata });
-          return encodeAbiParameters([{ type: "uint256" }], [s.usdc.get((args![0] as string).toLowerCase()) ?? 0n]);
+          const holder = (args![0] as string).toLowerCase();
+          return encodeAbiParameters([{ type: "uint256" }], [behind(holder, p[1]) ? 0n : (s.usdc.get(holder) ?? 0n)]);
         }
         const key = s.signer.get(to.toLowerCase());
         return key && calldata === SELECTOR_V3.signer ? encodeFunctionResult({ abi: ACCOUNT_V3_ABI, functionName: "signer", result: [LEANSPHINCS_VERIFIER, key] }) : "0x";
