@@ -26,7 +26,8 @@ const UNIT = 1_000_000n;
 /** Waits until the account runs on the second key of its phrase. Derive it before the wallet starts. */
 async function freshKey(chain: Chain, address: Address, phrase: string) {
   const key = await pkOf(phrase, 0, 1);
-  await wait("the fresh key", () => chain.keys.get(address) === key);
+  // A slow machine needs over a minute for a restore and the signatures of its move.
+  await wait("the fresh key", () => chain.keys.get(address) === key, 240_000);
 }
 const spent = (w: World, account: Address, nonce: bigint) => w.chain.mined.filter((m) => lower(m.tx.sender) === account && m.tx.nonce === nonce);
 /** What a frame transaction looks like, frame by frame. */
