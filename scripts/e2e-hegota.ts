@@ -1,5 +1,5 @@
 // The Hegotá wallet, live on the Hegotá network in networks.json, through the real UI on a desktop viewport:
-// create (24 words shown, three typed back, a wrong word refused) -> onboard (a deployed v3 account, test USDC, no ETH)
+// create (24 words shown, three typed back, a wrong word refused) -> onboard (test USDC at an address without code, no ETH)
 // -> USDC payment through the gas station -> mint -> fund ETH -> ETH payment, its fee now in the account's own test ETH ->
 // the phrase read back from Settings -> Rotate key to the next index -> payment with the new key -> dapp signMessage
 // (ERC-1271) -> send the whole test USDC balance, which leaves none for a repay and needs none. Restoring from the phrase
@@ -21,7 +21,7 @@ import {
   button,
   click,
   create,
-  deployed,
+  faucetTakes,
   ethOf,
   evidence,
   go,
@@ -56,18 +56,19 @@ try {
   const p = page;
 
   {
-    // 1. Create and onboard: a deployed v3 account with 100 test USDC and no ETH.
+    // 1. Create and onboard: 100 test USDC and no ETH, at an address the public faucet still takes.
     const { pk, address, phrase, onboard } = await create(p, { wrongFirst: true });
     step("created a wallet from a 24-word phrase (a wrong word was refused first); onboarding answered", { address, onboard });
-    await deployed(address);
+    assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
     await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
     assert.equal(await ethOf(address), 0n);
     await p.getByText("100.00").first().waitFor({ timeout: 30_000 });
-    step("onboarded: deployed, 100 test USDC, zero ETH", { shot: await shot(p, "01-onboarded") });
+    step("onboarded: no code yet, 100 test USDC, zero ETH", { shot: await shot(p, "01-onboarded") });
 
     // 2. USDC payment from a zero-ETH account, topped up by the gas station.
     let r = await pay(p, address, { amount: "1", asset: "USDC" });
     assertPaid(r, address, "station");
+    assert(!(await faucetTakes(address)), "the first payment created the account");
     assert((await repaidIn(r.receipt)) > 0n, "sponsor repaid in USDC");
     step("1 test USDC payment from a zero-ETH account, through the gas station", { ...summary(r.receipt), fee: r.attempt.fee, shot: await shot(p, "02-station-payment") });
 
@@ -82,7 +83,7 @@ try {
 
     // 4. Test ETH the way a user gets it, then an ETH payment. The account's own test ETH goes first, so the sponsor is not asked.
     // Never send it from a key here instead: that hid that the public faucet refuses Qrypt accounts, which are contracts.
-    assert.equal(await p.locator('a[href*="faucet"]').count(), 0, "no link to the public faucet");
+    assert.equal(await p.locator('a[href*="faucet"]').count(), 0, "no link to the public faucet, which refuses the account from here on");
     const ethBefore = await ethOf(address);
     await click(p, "Get test ETH");
     await p.getByText("Test ETH is on its way").waitFor();

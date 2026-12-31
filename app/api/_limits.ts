@@ -12,7 +12,7 @@ export const today = () => new Date().toISOString().slice(0, 10)
 export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "limits"}/${chain.chainId}/${name}.json`
 
 /** A refusal the UI shows as is: `error` is the sentence for the user and `code` says which limit it was. */
-export type LimitCode = "onboard-limit" | "onboard-paused" | "faucet-limit" | "network-moved" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale"
+export type LimitCode = "onboard-limit" | "onboard-paused" | "faucet-limit" | "network-moved" | "unsure" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale" | "richer"
 /** For a page or an extension built for the network before this one. */
 export const MOVED_MESSAGE = "Qrypt has moved to a new network. Reload this page, or install the current extension from qrypt.money and remove the old one."
 export const limited = (error: string, code: LimitCode, status: number) => json({ error, code }, status)
@@ -116,6 +116,8 @@ interface Onboarding {
   day: string
   /** Grants today per network, by a keyed hash of its address. */
   ips: Record<string, number>
+  /** The same for accounts created at their first payment, whose test USDC was counted in `ips` before. */
+  deploys?: Record<string, number>
   /** Grants of the last ten minutes, by account. */
   grants: Record<string, Grant>
 }
@@ -144,30 +146,33 @@ export async function grantOf(account: Address): Promise<Grant | undefined> {
  * earlier grant the caller knows is over; any other recent one means another request is already granting. Every grant
  * counts, the same account's too.
  */
-export async function bookGrant(ip: string, account: Address, hash: Hex, replaces?: Hex): Promise<"booked" | "limit" | "pending"> {
+export async function bookGrant(ip: string, account: Address, hash: Hex, replaces?: Hex, kind: "ips" | "deploys" = "ips"): Promise<"booked" | "limit" | "pending"> {
   const result = await update<Onboarding, "booked" | "limit" | "pending">(limitsPath("onboard"), (was) => {
-    const doc = { day: today(), ips: was?.day === today() ? was.ips : {}, grants: recent(was?.grants) }
+    const mine = was?.day === today() ? was : null
+    const doc = { day: today(), ips: mine?.ips ?? {}, deploys: mine?.deploys ?? {}, grants: recent(was?.grants) }
     const running = doc.grants[account.toLowerCase()]
     if (running && running.hash !== replaces) return { result: "pending" }
-    const count = doc.ips[network(ip)] ?? 0
-    if (count >= onboardLimit()) return { result: "limit" }
-    doc.ips[network(ip)] = count + 1
+    const count = doc[kind][network(ip)] ?? 0
+    // A first payment is refused later than a new wallet: that user already has one.
+    if (count >= (kind === "ips" ? 1 : 3) * onboardLimit()) return { result: "limit" }
+    doc[kind][network(ip)] = count + 1
     doc.grants[account.toLowerCase()] = { at: Date.now(), hash }
     return { next: doc, result: "booked" }
   })
-  if (result === "limit") refusedToday.take(ip)
+  if (result === "limit") refusedToday.take(kind + ip)
   return result
 }
-export const knownFull = (ip: string) => refusedToday.full(ip)
+export const knownFull = (ip: string, kind: "ips" | "deploys") => refusedToday.full(kind + ip)
 
 /** Takes a grant that was never sent off the count. */
-export const dropGrant = (ip: string, account: Address, hash: Hex): Promise<void> =>
+export const dropGrant = (ip: string, account: Address, hash: Hex, kind: "ips" | "deploys" = "ips"): Promise<void> =>
   update<Onboarding, void>(limitsPath("onboard"), (doc) => {
     if (doc?.grants[account.toLowerCase()]?.hash !== hash) return { result: undefined }
     delete doc.grants[account.toLowerCase()]
-    const left = (doc.ips[network(ip)] ?? 0) - 1
-    if (left > 0) doc.ips[network(ip)] = left
-    else delete doc.ips[network(ip)]
+    const counts = (doc[kind] ??= {})
+    const left = (counts[network(ip)] ?? 0) - 1
+    if (left > 0) counts[network(ip)] = left
+    else delete counts[network(ip)]
     return { next: doc, result: undefined }
   })
 

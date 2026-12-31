@@ -134,7 +134,7 @@ The calldata floor sets every frame transaction's cost. The deployment includes 
 | `station` | `proof(lean)`, `self_verify` (flags 3), repay, calls | The account, in its own ETH and a top-up from the gas station for the part it lacks, repaid in USDC |
 | `self` | `proof(lean)`, `self_verify` (flags 3), calls | The account, in ETH |
 
-Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: onboarding deploys every account first. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
+Extra lean proofs (a rotation's new key) follow the account's proof. There is no deploy frame: Qrypt's server deploys an account right before its first transaction. The prefix carries no ATOMIC_BATCH flag. The repay is `transfer(sponsor, repay)` to test USDC, a SENDER frame outside any batch, so a failed batch still repays. With `atomic`, every call but the last gets ATOMIC_BATCH.
 
 `buildV3` refuses a prefix whose `limits.execution` sum is over `MAX_VERIFY_GAS` (100,000); data costs do not count. The maximum fee is `maxFeePerGas × maxGas(tx)`.
 

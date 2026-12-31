@@ -58,6 +58,7 @@ export class Chain {
   /** Accepted and waiting for a block, while `holding`. */
   pool: Hex[] = [];
   holding = false;
+  baseFee = BASE_FEE;
   /** While holding, each transaction reaches a node that has not heard of the others, so rivals at one nonce all wait. */
   apart = false;
   /** Every eth_sendRawTransaction, and the refusals the next ones get from nodes that know less, or are slower. */
@@ -144,7 +145,7 @@ export class Chain {
       if (f.data === "0x") continue;
       if (to === sender) {
         const { functionName, args } = decodeFunctionData({ abi: ACCOUNT_V3_ABI, data: f.data });
-        if (functionName === "rotate") this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
+        if (functionName === "rotate" && !this.failing) this.keys.set(sender, (args![1] as Hex).toLowerCase() as Hex);
         calls.push(functionName);
         continue;
       }
@@ -183,7 +184,7 @@ export class Chain {
         return chainIdHex;
       case "eth_getBlockByNumber": {
         const n = a === "latest" ? this.head : Number(a);
-        return { number: quantity(n), hash: n === 0 ? this.genesis : hashOf(n), timestamp: quantity(Math.floor(Date.now() / 1000)), baseFeePerGas: quantity(BASE_FEE) };
+        return { number: quantity(n), hash: n === 0 ? this.genesis : hashOf(n), timestamp: quantity(Math.floor(Date.now() / 1000)), baseFeePerGas: quantity(this.baseFee) };
       }
       case "eth_getCode":
         return lower(a as string) === lower(CREATE2_DEPLOYER_ADDRESS) ? CREATE2_DEPLOYER_RUNTIME : (this.code.get(lower(a as string)) ?? "0x");
@@ -284,12 +285,14 @@ export class Services {
       const pk = lower(body!.pk as string) as Hex;
       const account = lower(identityV3(pk).address);
       const deployed = this.chain.code.has(account);
-      if (deployed && this.chain.held(USDC, account) >= 1_000_000n) return { status: 200, body: { account, created: false } };
+      const missing = body!.deploy !== false && !deployed;
+      const poor = this.chain.held(USDC, account) < 1_000_000n;
+      if (!missing && !poor) return { status: 200, body: { account, created: false } };
       if (this.onboardRefuses?.(account)) return refuse({ error: "Too many new wallets from this network today.", code: "onboard-limit", status: 429 });
-      if (deployed) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
-      else this.chain.deploy(pk);
+      if (missing) this.chain.deploy(pk, 0n);
+      if (poor) this.chain.give(USDC, account, this.chain.held(USDC, account) + 100_000_000n);
       this.chain.head++;
-      return { status: 200, body: { account, created: !deployed } };
+      return { status: 200, body: { account, created: missing } };
     }
     if (path === "/api/sponsor" && method === "GET") {
       const t = terms();
@@ -305,7 +308,7 @@ export class Services {
       assert(verifyHegota(tx)[0], "the account's proof verifies before the sponsor is asked");
       return refuse(this.refusal ?? { error: "no key offline", status: 500 });
     }
-    if (path === "/api/station") return this.station(body!.tx as Hex, refuse);
+    if (path === "/api/station") return this.station(body!.tx as Hex, refuse, body!.held as string | undefined);
     if (path === "/api/recovery") {
       const id = (body?.id as string) ?? url.searchParams.get("id");
       const records = this.recovery.get(id) ?? [];
@@ -316,7 +319,7 @@ export class Services {
     }
     return { status: 404, body: { error: "not served offline" } };
   }
-  private station(raw: Hex, refuse: (r: Refusal) => { status: number; body: unknown }) {
+  private station(raw: Hex, refuse: (r: Refusal) => { status: number; body: unknown }, held?: string) {
     if (typeof raw !== "string") return refuse({ error: "tx must be a hex-encoded frame transaction", status: 400 });
     this.stationTxs.push(raw);
     this.before?.();
@@ -333,11 +336,13 @@ export class Services {
       const { code, nonce } = this.chain;
       const state = { code: code.get(account) ?? "0x", signer: this.chain.signerOf(account), nonce: nonce.get(account) ?? 0n, usdcBalance: this.chain.held(USDC, account), balance: this.chain.ethOf(account) } as const;
       ({ topUp } = checked(() => checkStationV3(tx, { ...terms(), ...state, chainId: network.chainId, maxTipWei: SPONSOR_MAX_TIP_WEI })));
-      if (topUp) checkPrice(tx, BASE_FEE);
+      if (topUp) checkPrice(tx, this.chain.baseFee);
     } catch (e) {
       if (!(e instanceof ServiceRefusal)) throw e;
       return refuse({ error: e.message, code: e.code, status: e.status });
     }
+    const eth = this.chain.ethOf(account);
+    if (held !== undefined && eth > BigInt(held) && eth !== tx.maxFee + tx.frames.reduce((s, f) => s + f.value, 0n)) return refuse({ error: "the account holds more test ETH than this transaction was priced for", code: "richer", status: 409 });
     // What is already on its way counts; what has landed is in the balance.
     const extra = topUp - this.owed.filter((o) => o.to === account).reduce((s, o) => s + o.amount, 0n);
     const hash = sigHash(tx);
@@ -473,10 +478,16 @@ export class Device {
   }
 }
 /** A public key of a phrase, derived here the way the wallet does. */
+const pks = new Map<string, Hex>();
+/** Takes seconds, and this process also answers the wallet's requests: ask for a key before the wallet is waiting. */
 export async function pkOf(phrase: string, path: number, index: number) {
+  const name = [phrase, path, index].join();
+  const known = pks.get(name);
+  if (known) return known;
   const d = await phraseDeriver(phraseToEntropy(phrase));
   const pk = toHex(new LeanSphincs(Uint8Array.from(Buffer.from(d.at(path, index).slice(2), "hex"))).publicKey);
   d.wipe();
+  pks.set(name, lower(pk) as Hex);
   return lower(pk) as Hex;
 }
 export const launch = () => chromium.launch({ channel: "chromium", headless: true });
