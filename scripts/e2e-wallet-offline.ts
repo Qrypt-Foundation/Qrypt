@@ -3,6 +3,7 @@
 // made to do on demand. `tsx scripts/e2e-wallet-offline.ts late phrase` runs the scenarios whose names match, and `2/3` the second of three shares.
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
+import type { Page } from "playwright";
 import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
@@ -681,6 +682,66 @@ scenario("a dapp asks to connect", async (w) => {
   release();
   assert.equal(lower((await connected.answer).result![0]), address);
   ok("on an account this device holds, the early press connects once the check is done");
+
+  const unlock = async (p: Page) => {
+    await p.locator("#unlock-password").fill(PASSWORD);
+    await p.getByRole("button", { name: "Unlock with password" }).click();
+  };
+  const locked = await early();
+  await d.click("Lock wallet");
+  await locked.p.locator("#unlock-password").waitFor();
+  release();
+  await unlock(locked.p);
+  const again = locked.p.getByRole("button", { name: "Connect" });
+  await again.and(locked.p.locator(":enabled")).waitFor();
+  await locked.p.waitForTimeout(500);
+  assert.deepEqual(locked.answers, [], "the press ended with the lock");
+  ok("a lock ends a press that waits");
+
+  // Checked before the lock, moved by another device during it.
+  await unlock(d.page);
+  await d.address();
+  await d.click("Lock wallet");
+  await locked.p.locator("#unlock-password").waitFor();
+  chain.keys.set(address, await pkOf(phrase, 0, 1));
+  release = await holdPopup(d);
+  await unlock(locked.p);
+  await again.click();
+  await locked.p.waitForTimeout(500);
+  assert.deepEqual(locked.answers, [], "a check from before the lock no longer counts");
+  release();
+  await locked.p.getByRole("alert").filter({ hasText: "Another device moved this account to a new key." }).waitFor();
+  assert.deepEqual(locked.answers, []);
+  ok("after a lock the account is checked again before its address leaves");
+});
+
+scenario("a dapp asks to connect, and the user changes the account", async (w) => {
+  const { d } = w;
+  const { address } = await funded(w);
+  await d.click(/^Account 1/);
+  await d.page.getByRole("menuitem", { name: "Add account" }).click();
+  await d.page.waitForURL(/account=2/);
+  const second = await d.address();
+  assert.notEqual(second, address);
+  const release = await holdPopup(d);
+  const { p, answers, answer } = await ask(d, "eth_requestAccounts");
+  const connect = p.getByRole("button", { name: "Connect" });
+  await p.getByRole("button", { name: "Account 2" }).click();
+  await p.getByText(new RegExp(second, "i")).waitFor();
+  await connect.click();
+  await connect.getByRole("status").waitFor();
+  await p.getByRole("button", { name: "Account 1" }).click();
+  await p.locator("#unlock-password").waitFor();
+  release();
+  await p.waitForTimeout(1000);
+  assert.deepEqual(answers, [], "the press was for the other account");
+  await p.getByRole("button", { name: "Account 2" }).click();
+  await connect.and(p.locator(":enabled")).waitFor();
+  await p.waitForTimeout(500);
+  assert.deepEqual(answers, [], "and it does not come back with it");
+  await connect.click();
+  assert.equal(lower((await answer).result![0]), second);
+  ok("a change of account ends a press that waits");
 });
 
 scenario("a dapp asks to connect to a restore that is not finished", async (w) => {

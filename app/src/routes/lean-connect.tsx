@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useState } from "react"
 import { LogoMark } from "@/components/brand/logo"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -179,9 +179,12 @@ function Approval({
     return () => {
       active = false
       setHeld(false)
+      // Another device can move the account while this one is locked, so its address waits for a new check.
+      if (request.method === "eth_requestAccounts") setReview(undefined)
     }
   }, [state, driver, request, round])
-  useEffect(() => {
+  // Before the browser takes another click: a Reject between the check and this would be followed by the address.
+  useLayoutEffect(() => {
     if (held && review && !busy && state === "unlocked") submit(review.approve)
   }, [held, review, busy, state, submit])
   const decline = (
