@@ -4,7 +4,7 @@
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
-import { encodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, pad, toHex, type Address, type Hex } from "viem";
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { LEANSPHINCS_VERIFIER, SIGNER_CALLDATA, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
