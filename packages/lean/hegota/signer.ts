@@ -2,9 +2,10 @@
  * The signer callers use: scheme.ts's, on the WebAssembly hashes where those work and on scheme.ts's own everywhere else.
  * The signature bytes are the same either way.
  *
- * Nothing the WebAssembly hashes computed is trusted unchecked. Two leaves of every new key are computed both ways, and
- * every signature has to pass scheme.ts's `verify`, which uses viem's Keccak. After a failure the key is generated again
- * without WebAssembly and stays that way.
+ * Nothing the WebAssembly hashes computed is trusted unchecked. Against a module that computes wrongly, two leaves of every
+ * new key are computed both ways, and every signature has to pass scheme.ts's `verify`, which uses viem's Keccak. Against a
+ * single fault, every key and every signature is computed twice. After a failure the key is generated again without
+ * WebAssembly and stays that way.
  */
 import { equalBytes } from "../bytes.js";
 import { Hashes, LeanSphincs as Reference, MSG_LEN, PROFILES, SEED_LEN, checkLen, verify, type Profile } from "./scheme.js";
@@ -35,6 +36,8 @@ export class LeanSphincs {
         if (!agree(wasm, S, 0)) throw Error("first leaf");
         return wasm;
       });
+      // A fault in any other leaf gives an address that no key can spend from, and nothing later would show it in time.
+      if (!equalBytes(new Reference(S, profile, () => wasm!).publicKey, fast.publicKey)) throw Error("two different keys");
       // Again on the last leaf: by now the engine has replaced its first machine code with its optimized one.
       if (!agree(wasm!, S, 2 ** PROFILES[profile].b - 1)) throw Error("last leaf");
       key = fast;
@@ -60,7 +63,9 @@ export class LeanSphincs {
     if (!wasm) return this.#key.sign(m);
     try {
       const sig = this.#key.sign(m);
-      if (verify(this.publicKey, m, sig)) return sig;
+      // `verify` accepts most signatures with a fault in a tree's other leaves, but there a one-time key has signed a second
+      // value, which helps a forger. Only the same bytes again rule that out.
+      if (verify(this.publicKey, m, sig) && equalBytes(this.#key.sign(m), sig)) return sig;
     } catch {
       // Signed again below.
     } finally {

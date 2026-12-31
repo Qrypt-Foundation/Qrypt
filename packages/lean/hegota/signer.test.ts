@@ -171,8 +171,8 @@ test("without WebAssembly, or with it blocked, the key and the signature are the
 
 test("a key generation that goes wrong is caught, wiped and done again by scheme.ts", small(() => {
   const flip = (page: Uint8Array, block: number) => void (page[block + 42] ^= 1);
-  // From the first chain; from the middle on, which only the last leaf shows; and a trap with secrets in the page.
-  for (const [from, trap] of [[0, false], [1000, false], [1000, true]] as const) {
+  // From the first chain; from the middle on; from the last leaf's check on; and a trap with secrets in the page.
+  for (const [from, trap] of [[0, false], [1000, false], [40 + 2 * 64 * 40, false], [1000, true]] as const) {
     let calls = 0;
     let key: LeanSphincs;
     const n = fallbacks(() => {
@@ -220,3 +220,83 @@ test("a wrong or failed signature never leaves the signer: scheme.ts signs inste
     assert.equal(calls, 0);
   }
 }));
+
+/** Flips one bit after hash chain number `at` of what runs once `count` is 0, and never again. */
+function once(at: number) {
+  const fault = { count: -Infinity };
+  const change = ({ mem, chain }: Exports): Partial<Exports> => ({
+    chain(block, start, stop) {
+      chain(block, start, stop);
+      if (fault.count++ === at) new Uint8Array(mem.buffer)[block + 42] ^= 1;
+    },
+  });
+  return { fault, change };
+}
+
+test("a single fault in any leaf of a new key is caught, not only in the two leaves computed both ways", small(() => {
+  // 40 chains a leaf, after the 40 of the first check.
+  for (const leaf of [1, 31, 62]) {
+    const { fault, change } = once(40 + 40 * leaf + 7);
+    fault.count = 0;
+    let key: LeanSphincs;
+    assert.equal(fallbacks(() => void tamper(change, () => (key = new LeanSphincs(SEED)))), 1, `leaf ${leaf}`);
+    assert.equal(hex(key!.publicKey), PK, `leaf ${leaf}`);
+  }
+}));
+
+test("a single fault that leaves the signature valid is caught too: it would make a one-time key sign twice", small(() => {
+  // Chains in leaves of the bottom and the middle tree that this signature does not open, so only its path shows them.
+  for (const at of [47, 700, 1500, 2200]) {
+    const { fault, change } = once(at);
+    let unchecked: Reference, key: LeanSphincs;
+    tamper(change, () => {
+      unchecked = new Reference(SEED, "standard", (P) => new WasmHashes(P));
+      key = new LeanSphincs(SEED);
+    });
+    fault.count = 0;
+    const sig = unchecked!.sign(MSG);
+    assert.notEqual(hex(sig), SIG);
+    assert(verify(unchecked!.publicKey, MSG, sig), `chain ${at}: verify alone lets it through`);
+    fault.count = 0;
+    assert.equal(fallbacks(() => assert.equal(hex(key.sign(MSG)), SIG, `chain ${at}`)), 1);
+  }
+}));
+
+test("every input length up to four blocks gives the reference's Keccak-256 and SHAKE256", () => {
+  const P = random(20);
+  const [wasm, plain] = [new WasmHashes(P), new Hashes(P)];
+  // Longest first, then shortest first, so that whatever a longer input left in the page would show.
+  for (const order of [(i: number) => 545 - i, (i: number) => i])
+    for (let i = 0; i <= 545; i++) {
+      const data = random(order(i));
+      assert.equal(hex(wasm.hash(data)), hex(plain.hash(data)), `keccak256 of ${hex(data)}`);
+      const length = 1 + (i % 409);
+      const expected = createHash("shake256", { outputLength: length }).update(data).digest("hex");
+      assert.equal(hex(wasm.xof(length, data)), expected, `shake256 of ${hex(data)} to ${length}`);
+    }
+});
+
+/** SIGNER_SECONDS=600 looks for longer. */
+const SECONDS = Number(process.env.SIGNER_SECONDS ?? 40);
+test(`${SECONDS} seconds of random keys and messages give the reference's bytes`, (t) => {
+  const counters = new Set<number>();
+  let signatures = 0;
+  const end = Date.now() + SECONDS * 1000;
+  // Below 2^7 leaves the search for a randomizer takes longer than the signature.
+  for (let k = 0; Date.now() < end; k++)
+    depth("standard", 7 + (k % 3), () => {
+      const seed = random(32);
+      const [fast, slow] = [new LeanSphincs(seed), new Reference(seed)];
+      assert.equal(hex(fast.publicKey), hex(slow.publicKey), `seed ${hex(seed)} depth ${7 + (k % 3)}`);
+      const near = random(MSG_LEN);
+      const next = near.slice();
+      next[MSG_LEN - 1] ^= 1;
+      for (const m of [new Uint8Array(MSG_LEN), new Uint8Array(MSG_LEN).fill(255), near, next, random(MSG_LEN), random(MSG_LEN)]) {
+        const sig = fast.sign(m);
+        assert.equal(hex(sig), hex(slow.sign(m)), `seed ${hex(seed)} depth ${7 + (k % 3)} message ${hex(m)}`);
+        for (const at of SIG_LAYOUT.layers) counters.add(new DataView(sig.buffer, sig.byteOffset).getUint32(at));
+        signatures++;
+      }
+    });
+  t.diagnostic(`${signatures} signatures, ${counters.size} different WOTS+C counters, up to ${Math.max(...counters)}`);
+});

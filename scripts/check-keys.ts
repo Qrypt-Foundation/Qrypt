@@ -137,7 +137,7 @@ test("a signature the WebAssembly hashes got wrong is made again within the same
     let chains = 0;
     const chain = (block: number, start: number, stop: number) => {
       real.chain(block, start, stop);
-      if (++chains > (1024 + 2) * 40) new Uint8Array(real.mem.buffer)[block + 42] ^= 1;
+      if (++chains > (2 * 1024 + 2) * 40) new Uint8Array(real.mem.buffer)[block + 42] ^= 1;
     };
     return { exports: { ...real, chain } };
   } as unknown as typeof WebAssembly.Instance;

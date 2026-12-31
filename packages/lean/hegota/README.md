@@ -65,7 +65,8 @@ A key and a signature take about 714,000 Keccak-f permutations. viem's need 3.5 
 | `signer.ts` | `LeanSphincs` as callers get it: `scheme.ts`'s signer on `WasmHashes`, with the checks and the fallback. |
 
 - **Independence.** `verify` never uses WebAssembly. Every signature must pass it, on viem's Keccak, before `sign` returns it.
-- **Public keys.** The first leaf is computed both ways before key generation, and the last one after it. This catches a module that computes wrongly. It would not catch a one-off fault in a leaf. `verify` refuses a signature made with such a leaf, and `sign` then throws because the regenerated public key differs.
+- **Public keys.** The first leaf is computed both ways before key generation, and the last one after it. This catches a module that computes wrongly. Every key is also generated twice, which catches a one-off fault in any leaf. Without that, a wallet could show an address that nobody can spend from.
+- **One-off faults in a signature.** `verify` does not catch them all. A fault in a leaf that the signature does not open changes the root above it, and the signature is still valid. But then a one-time key has signed two different values, which helps a forger (Castelnovi, Martinelli and Prest, "Grafting Trees", 2018). So every signature is made twice, and the bytes must be the same.
 - **Fallback.** If WebAssembly is missing or blocked, or a check fails, `scheme.ts` generates the key again and signs, with a `console.warn`. The key does not go back to WebAssembly.
 - **Signing limit.** One call to `sign` returns at most one signature. A signature that fails the check is dropped. Signing is deterministic, so the fallback gives the bytes a correct first try would have given.
 - **Content Security Policy.** A page with a `script-src` policy needs `'wasm-unsafe-eval'`. The extension's manifest has it. Without it, the fallback signs.
@@ -105,7 +106,7 @@ A key and a signature take about 714,000 Keccak-f permutations. viem's need 3.5 
 ## Constraints
 
 - The signer gives no constant-time guarantee and does not count signatures. The caller must count every signing request, including repeats and failures, and stay under the profile limit. Import the limit from `STANDARD_SIGNING_LIMIT` or `PROFILES` rather than repeating the number.
-- Measured in Chromium's Web Worker on a busy Apple M4 (31 December 2026, median of 7, alternating): a key, a signature and its checks take 289 ms, against 5,528 ms without WebAssembly. An idle M4 needs about 2.9 s without it.
+- Measured in Chromium's Web Worker on a busy Apple M4 (31 December 2026, median of 7, alternating): a key and a signature, each made once, and their checks took 289 ms, against 5,528 ms without WebAssembly. With both made twice, a less busy M4 takes about 265 ms, against 2.8 s without WebAssembly.
 - The tests run the `automated` profile (b = 20) over a smaller tree only. Its key generation builds 2^20 top leaves, about 1,024 times the work of `standard`, so it is impractical in a browser.
 - `scheme.ts`, `signer.ts`, `wasm.ts`, `protocol.ts` and `shake.ts` use no Node built-ins, no `fetch` and no top-level `await`. Their import graph is `viem` plus relative files, and it contains no transaction code. A bundler can therefore load `protocol.ts` into a Web Worker. `keccak.gen.ts`, `fixture.ts`, `browser-check.ts` and the tests are Node only.
 - `shake.ts` is a one-shot sponge. It is not constant time, does not stream, and does not wipe its state.
