@@ -107,7 +107,7 @@ export const reason = (err: unknown) => ((err instanceof BaseError && err.detail
  * stepping past it would leave a gap behind which nothing lands. So only the words that do mean it count. The public RPC fronts
  * nodes of several clients.
  */
-export const nonceTaken = (err: unknown) => refused(err) && /nonce.*too low|old ?nonce|replac/i.test(reason(err))
+export const nonceTaken = (err: unknown) => refused(err) && /nonce.*too.low|old ?nonce|replac/i.test(reason(err))
 /** How long to go on with that. Another instance that grants a group of new wallets takes one nonce after another for seconds. */
 export const NONCE_RACE_MS = 15_000
 
