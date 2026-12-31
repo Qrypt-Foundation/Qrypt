@@ -4,7 +4,7 @@
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
 import { encodeFunctionData, erc20Abi, toHex, type Address, type Hex } from "viem";
-import { decodeHegota, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
+import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { EVENT_V3, LEANSPHINCS_VERIFIER, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { FINAL_BLOCKS, LATE_BLOCKS } from "../app/src/lib/hegota/payment.ts";
@@ -323,11 +323,18 @@ scenario("a refusal after a lost answer", async (w) => {
   assert(Date.now() - start < 60_000, "said at once");
   assert.equal((await d.journal(address))[0].status, "delayed");
   ok("the limit is told at once, and that the first try may still arrive");
+  // The user's own test ETH. The first bytes also repay the station, so they must not go out with it.
   chain.fund(address, 10n ** 15n);
-  await d.settled(address, (e) => e.status === "included");
-  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
-  await d.page.getByText("The sponsor is out for today").waitFor({ state: "hidden" });
-  ok("with test ETH there the same bytes go out, and the error goes away");
+  chain.head++;
+  await d.visit();
+  assert.equal((await d.journal(address))[0].status, "delayed");
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  assert.equal(chain.offered.length, 0);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "1");
+  assert.deepEqual([chain.held(USDC, RECIPIENT), chain.held(USDC, address)], [UNIT, 99n * UNIT], "one payment, one fee");
+  ok("with test ETH there, a new review pays with that, in place of the first");
 });
 
 scenario("nodes that disagree", async (w) => {
@@ -1052,6 +1059,169 @@ scenario("the fee of a restore changes while it is finished", async (w) => {
   await other.context.close();
 });
 
+/** Runs `then` once, when the page hands a transaction to its signing worker. */
+async function whileSigning(d: Device, then: () => void) {
+  let done = false;
+  await d.page.exposeFunction("signingStarted", () => {
+    if (!done) then();
+    done = true;
+  });
+  await d.page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, ...a: [never]) {
+      if ((a[0] as { tx?: unknown }).tx) void (window as unknown as { signingStarted(): void }).signingStarted();
+      return post.apply(this, a);
+    };
+  });
+}
+
+scenario("test ETH that arrives while a restore signs its move", async (w) => {
+  const { chain, services, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.nonce.set(account, 2n);
+  await pkOf(phrase, 0, 1);
+  let during = 0;
+  await whileSigning(d, () => {
+    during++;
+    chain.fund(account, 10n ** 18n);
+  });
+  await d.restore(phrase);
+  assert.equal(await d.address(), account);
+  await freshKey(chain, account, phrase);
+  assert.deepEqual([during, chain.offered.length, services.stationTxs.length], [1, 1, 0], "one move, and no top-up beside the new test ETH");
+  ok("the move is priced again by itself, and only one goes out");
+});
+
+scenario("test ETH that arrives while an agreed move is signed", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  await whileSigning(other, () => chain.fund(address, 10n ** 18n));
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT);
+  ok("pricing it again does not take test ETH for a fee agreed in test USDC");
+  await other.context.close();
+});
+
+scenario("test ETH that arrives just before the station answers", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  // After the wallet's last look at the balance. Some of the fee, so the station would still send the rest.
+  services.before = () => chain.fund(address, 10_000_000_000_000n);
+  await other.visit("#send");
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. .*test ETH/);
+  assert.deepEqual([chain.offered.length, services.owed.length, chain.ethOf(address)], [0, 0, 10_000_000_000_000n]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  ok("the station leaves it alone, and the wallet asks before that test ETH pays anything");
+  await other.context.close();
+});
+
+scenario("test ETH that arrives while the station's answer is lost", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  // The request never got there, which the wallet cannot know.
+  services.refusal = { error: "The gas station could not tell whether its test ETH went out.", code: "unsure", status: 502, times: 1 };
+  services.before = () => chain.fund(address, 10n ** 18n);
+  await other.visit("#send");
+  await other.click("Finish restoring");
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. .*test ETH/);
+  assert.equal(chain.offered.length, 0);
+  await other.page.reload();
+  await other.see("has changed, and nothing was charged");
+  assert.equal(chain.offered.length, 0, "opening the wallet again does not send it either");
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT, "one fee, in test ETH");
+  ok("test ETH that is not exactly what the station sends is not taken for a top-up");
+  await other.context.close();
+});
+
+scenario("a payment an earlier version left signed", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.refusal = { ...SILENT };
+  await d.review("1");
+  await d.sign();
+  await d.alert(/so this has not gone out/);
+  // The version before this one did not note what the account held.
+  await d.page.evaluate(() => {
+    for (const key of Object.keys(localStorage).filter((k) => k.includes(".activity.")))
+      localStorage.setItem(key, JSON.stringify((JSON.parse(localStorage.getItem(key)!) as { topUp?: string }[]).map((a) => ({ ...a, topUp: undefined }))));
+  });
+  services.refusal = null;
+  const asked = services.stationTxs.length;
+  chain.fund(address, 10_000_000_000_000n);
+  chain.head++;
+  await d.visit();
+  await d.see("The network fee may be a different one by now, so review it again.");
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, asked], "nothing goes out by itself");
+  await d.review("1");
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  assert.equal(chain.held(USDC, RECIPIENT), UNIT, "paid once");
+  ok("it waits for a new review, which sends it once");
+});
+
+scenario("a nonce that moves while a restore waits for its grant", async (w) => {
+  const { chain, services, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0), 0n);
+  chain.nonce.set(account, 2n);
+  await pkOf(phrase, 0, 1);
+  // An earlier move of this account lands and fails meanwhile, and its fee is gone.
+  services.onboardRefuses = () => {
+    chain.nonce.set(account, 3n);
+    chain.head++;
+    return false;
+  };
+  await d.restore(phrase);
+  await d.see("Could not secure your wallet", 240_000);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0], "no second fee without the user");
+  services.onboardRefuses = null;
+  await d.click("Try again");
+  await freshKey(chain, account, phrase);
+  ok("it stops at the nonce it began with, and goes on when asked");
+});
+
+scenario("fees that rise while a restore signs its move", async (w) => {
+  const { chain, d } = w;
+  const phrase = generatePhrase();
+  const account = chain.deploy(await pkOf(phrase, 0, 0));
+  chain.nonce.set(account, 2n);
+  chain.baseFee = 1_000_000n;
+  await pkOf(phrase, 0, 1);
+  await whileSigning(d, () => {
+    chain.baseFee = 40_000_000n;
+  });
+  await d.restore(phrase);
+  await freshKey(chain, account, phrase);
+  assert.equal(chain.offered.length, 1);
+  assert.equal(chain.baseFee, 40_000_000n, "the fee rose while it signed");
+  const paid = chain.mined[0].tx.maxFee / maxGas(chain.mined[0].tx);
+  assert(paid > 80_000_000n, "at twice the new base fee: " + paid);
+  ok("the next try is priced at the new fee");
+});
+
 scenario("a restore whose late move fails and has no receipt", async (w) => {
   const { chain, services, d } = w;
   const { address, phrase } = await funded(w);
@@ -1096,7 +1266,7 @@ scenario("a station that cannot tell whether it paid", async (w) => {
   await d.alert(/Your transaction may still arrive\. Check Activity before you send it again\./);
   assert.equal((await d.journal(address))[0].status, "delayed");
   // Its test ETH does arrive: these bytes are the ones it paid for.
-  chain.fund(address, 10n ** 14n);
+  chain.fund(address, decodeHegota(services.stationTxs[0]).maxFee);
   chain.head++;
   await d.visit();
   await d.settled(address, (e) => e.status === "included");

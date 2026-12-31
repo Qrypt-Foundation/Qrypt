@@ -66,6 +66,7 @@ import { ahead, read, RpcRejection } from "./rpc"
 import { keep } from "../storage"
 import { amount, sponsor, token, uniswap, usdc } from "./assets"
 import {
+  REPRICE,
   SPONSOR_OFF,
   TOO_DEAR,
   outbid,
@@ -138,6 +139,8 @@ type Attempt = Activity & {
   price?: string
   tip?: string
   sent?: number
+  /** The test ETH the gas station was to send for it, which says what the account held when it was priced. */
+  topUp?: string
   /** The block at which the wallet first saw the account's nonce past it. */
   passed?: number
   /** The signed bytes, until it settles, so a closed tab can still deliver them. Resending costs no signature. */
@@ -312,6 +315,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
   let end = Date.now() + (funded ? RESEND_MS : TOP_UP_MS)
   /** The last node asked has only room for transactions that tip more. */
   let busy = false
+  let twice = false
   /** Set aside, `beaten` when a replacement has to pay more than this one did. */
   const give = (error: Error, beaten = false) => {
     update(address, hash, () => ({
@@ -327,7 +331,8 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
         read<Hex>("eth_getTransactionCount", address, "latest"),
       ])
       if (BigInt(nonce) > tx.nonce) return
-      if (BigInt(funds) >= needs(tx, via)) {
+      twice = paysTwice(a, raw, BigInt(funds))
+      if (!twice && BigInt(funds) >= needs(tx, via)) {
         if (!funded) end = Date.now() + RESEND_MS
         funded = true
         await offer(address, hash, () => broadcast(raw))
@@ -340,6 +345,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
       if (/replac/i.test(reason))
         give(new Outbid("The network still holds an earlier transaction from this account. Replacing it costs a little more. Review it again."), true)
     }
+    if (twice) give(new Changed(ETH_ARRIVED_MAYBE))
     if (Date.now() > end)
       give(
         Error(
@@ -364,8 +370,22 @@ function rest(hash: Hex, e: unknown) {
   const ms = e instanceof Stale ? Infinity : Math.min(2 * (resting.get(hash)?.ms ?? 15_000), 600_000)
   resting.set(hash, { until: Date.now() + ms, ms })
 }
-const askStation = (address: Address, hash: Hex, raw: Hex) =>
-  offer(address, hash, () => askSponsor("/api/station", raw)).then(() => void shown.add(hash))
+/** What the account held when the attempt was priced. Unknown for one that an earlier version recorded. */
+const heldFor = (a: Attempt, raw: Hex) => (a.topUp ? needs(decodeHegota(raw)) - BigInt(a.topUp) : undefined)
+/**
+ * Test ETH from elsewhere would pay a fee that the transaction also repays in test USDC. The station sends exactly what is
+ * missing, so any other rise is not its doing. Once it has said yes it has paid, whatever else comes in.
+ */
+function paysTwice(a: Attempt, raw: Hex, funds: bigint) {
+  if (a.via !== "station" || a.seen === "held") return false
+  const all = needs(decodeHegota(raw))
+  return funds !== all && funds > (heldFor(a, raw) ?? all)
+}
+const askStation = (address: Address, hash: Hex, raw: Hex) => {
+  const a = find(address, hash)
+  const held = a && a.seen !== "held" ? heldFor(a, raw)?.toString() : undefined
+  return offer(address, hash, () => askSponsor("/api/station", raw, held)).then(() => void shown.add(hash))
+}
 /**
  * Has the gas station fund a recorded attempt. What it refuses while nobody else may hold the bytes is forgotten. After a
  * lost answer the station may hold them, so the attempt stays, and asking about the same ones again never pays twice.
@@ -379,7 +399,11 @@ async function fund(address: Address, { hash, raw }: { hash: Hex; raw: Hex }) {
       if (e instanceof Refused) {
         if (!seen) {
           forget(address, hash)
-          throw e
+          throw e instanceof Richer ? new Changed(ETH_ARRIVED) : e
+        }
+        if (e instanceof Richer) {
+          update(address, hash, () => ({ status: "delayed" }))
+          throw about(new Changed(ETH_ARRIVED_MAYBE), hash)
         }
         // Only a limit is final here. Anything else can mean that this very attempt has landed, which `deliver` finds out.
         if (!wantsFunds(e)) return
@@ -410,9 +434,11 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
     if (!idle || !a?.raw || a.nonce !== String(nonce)) return
     const { hash, raw } = a
     const paid = funds >= needs(decodeHegota(raw), a.via)
-    // Nobody took it, so the test ETH is the user's own. Its bytes also repay the sponsor, which has paid nothing.
-    if (paid && a.via === "station" && !a.seen)
-      return update(address, hash, () => ({ status: "delayed", why: HAS_ETH }))
+    // Nobody is known to have taken it, so the test ETH is the user's own. Its bytes also repay the sponsor, which has paid
+    // nothing. Without what the account held when it was priced, the station could not tell either.
+    const unknown = !paid && a.via === "station" && a.seen !== "held" && !a.topUp
+    if (unknown || paysTwice(a, raw, funds) || (paid && a.via === "station" && !a.seen))
+      return update(address, hash, () => ({ status: "delayed", why: a.seen ? undefined : paid ? HAS_ETH : REPRICE }))
     if (!paid && (a.via !== "station" || shown.has(hash) || Date.now() < (resting.get(hash)?.until ?? 0))) return
     try {
       if (paid) await offer(address, hash, () => broadcast(raw))
@@ -437,18 +463,21 @@ class Answered extends Error {}
 class Refused extends Answered {}
 /** Refused because the account has moved since the transaction was built. */
 class Stale extends Refused {}
+/** Refused because the account holds more test ETH than the transaction was priced for. */
+class Richer extends Refused {}
 /** Asks a sponsoring service about a signed transaction. A refusal is worded for the user to read. */
-async function askSponsor(path: string, tx: Hex) {
+async function askSponsor(path: string, tx: Hex, held?: string) {
   const res = await fetch(API_BASE + path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ tx }),
+    body: JSON.stringify({ tx, held }),
     signal: AbortSignal.timeout(45_000),
   }).catch(() => null)
   const body = res ? await json(res) : {}
   if (res?.ok) return body
   const code = text(body.code)
   if (code === "stale") throw new Stale("The gas station does not fund this transaction any more, so it has not gone out. Review it again.")
+  if (code === "richer") throw new Richer(REPRICE)
   if (code === "sponsor-off") terms = undefined
   const reason = refusal(code, text(body.error))
   // No answer, or one that says the transaction may be funded: like any lost answer, someone may hold it now.
@@ -496,6 +525,10 @@ async function askTerms() {
 
 /** Something a review was built on is no longer true, so waiting will not help: the user reviews again. */
 class Changed extends Error {}
+/** The account's nonce is past the one a move was started at. */
+class Moved extends Changed {}
+const ETH_ARRIVED = "Test ETH is coming in, so the network fee changed. Nothing was sent. Review again."
+const ETH_ARRIVED_MAYBE = "Test ETH is coming in, so the network fee changed. Review again: only one of the two can go through."
 /** The account cannot cover the network fee in its own test ETH. */
 class FeeShort extends Error {}
 
@@ -1000,7 +1033,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
 
       void nudge(key.account, state.funds, state.nonce, state.block)
       // The nonce is the chain's, so sending again while an earlier transaction is delayed reuses its nonce and replaces it.
-      const plain = { maxFeePerGas: state.base * 2n + TIP_WEI, priorityFeePerGas: TIP_WEI }
+      const plain = () => ({ maxFeePerGas: state.base * 2n + TIP_WEI, priorityFeePerGas: TIP_WEI })
       function priced<T extends { tx: HegotaTx }>(at: (fees: Fees) => T) {
         const tried = history(key.account).flatMap((a) =>
           a.nonce === String(state.nonce) && a.maxFee && a.price && a.tip
@@ -1015,7 +1048,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           }
         // Only what a node or the station holds has to be outbid.
         const held = tried.filter((a) => a.seen === "held").map((a) => ({ maxFee: a.maxFee, ...a.fees }))
-        return outbid(at, { ...plain, maxFeePerGas: plain.maxFeePerGas + OWN_WEI }, held)
+        return outbid(at, { ...plain(), maxFeePerGas: plain().maxFeePerGas + OWN_WEI }, held)
       }
       const balance = (now: AccountState, asset: Currency) => {
         const held = now.holdings.find((h) =>
@@ -1061,7 +1094,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         const cap = p.payer === "self" || !live ? SPONSOR_MAX_FEE_WEI : live.maxFeeWei
         if (p.tx.maxFee > cap)
           throw Error("Network fees are unusually high. Try again later.")
-        if (p.payer === "station" && p.tx.maxFee * 2n > maxGas(p.tx) * plain.maxFeePerGas * 3n) throw needsFunds(Error(TOO_DEAR))
+        if (p.payer === "station" && p.tx.maxFee * 2n > maxGas(p.tx) * plain().maxFeePerGas * 3n) throw needsFunds(Error(TOO_DEAR))
         for (const t of p.spend.tokens ?? [])
           if (balance(now, t.asset) < t.value)
             throw Error(
@@ -1184,6 +1217,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             via: p.payer,
             fee: p.payer === "self" ? undefined : amount(p.repay, usdc),
             sent: p.block,
+            topUp: p.payer === "station" ? String(p.topUp) : undefined,
             maxFee: String(signed.maxFee),
             price: String(p.fees.maxFeePerGas),
             tip: String(p.fees.priorityFeePerGas),
@@ -1197,7 +1231,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         function waiting(p: Planned) {
           const a = find(key.account, txHash(p.tx))
           if (!a?.raw || a.status !== "delayed") return
-          update(key.account, a.hash, () => ({ status: "pending", sent: p.block, why: undefined }))
+          update(key.account, a.hash, () => ({ status: "pending", sent: p.block, topUp: p.payer === "station" ? String(p.topUp) : undefined, why: undefined }))
           return { ...a, raw: a.raw }
         }
         async function send() {
@@ -1211,7 +1245,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             afford(now, p)
             // The station pays only what is missing, so test ETH that came in while this was signed would pay the fee twice.
             if (p.payer === "station" && now.funds > at.funds)
-              throw new Changed("Test ETH has just arrived, so the network fee changed. Nothing was sent. Review again.")
+              throw new Changed(ETH_ARRIVED)
             if (p.payer === "sponsor") signed = await cosign(signed)
             await unlocked()
             attempt = record(signed, p)
@@ -1542,6 +1576,13 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           const job = (async () => {
             const next = await store.next(key)
             const { calls, extraProofs } = rotationCallsV3(next.pk)
+            // At one nonce only one move can ever land, so however often this prices it again, it never pays two fees.
+            const { nonce } = state
+            const reread = async () => {
+              const now = await accountState(key.account, await head())
+              if (now.nonce !== nonce) throw new Moved("Account or fees changed. Review again.")
+              Object.assign(state, now)
+            }
             const rotation = async () =>
               withinAgreed(
                 key.account,
@@ -1565,7 +1606,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                   (reason: unknown) => reason
                 )
                 for (const end = Date.now() + 30_000; ; await sleep(3000)) {
-                  Object.assign(state, await accountState(key.account, await head()))
+                  await reread()
                   try {
                     return await rotation()
                   } catch (again) {
@@ -1586,7 +1627,9 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
                 } catch (e) {
                   const sent = underway()
                   if (sent) return sent
-                  if (!(e instanceof Outbid) || tries === 2) throw e
+                  if (e instanceof Moved || !(e instanceof Outbid || e instanceof Changed) || tries === 2) throw e
+                  // Test ETH came in, or fees rose, while this was signed, and nobody is there to review it again.
+                  await reread()
                 }
             }
             const done = await settled(key.account, underway() ?? (await send()))
