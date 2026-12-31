@@ -18,6 +18,7 @@ const UNIT = [
   "pnpm test:swap-encoding",
   "pnpm test:release",
   "tsx --test scripts/check-shares.ts",
+  "tsx --test scripts/check-chain-reads.ts",
   "pnpm check:api",
 ];
 const BROWSER: Record<string, string[]> = {
