@@ -39,6 +39,8 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     showsPending: false,
     /** An account whose latest state is shown as it was before anything landed. */
     lagging: "",
+    /** Runs before a block is read. */
+    beforeRead: null as (() => void) | null,
     /** Frame transactions it accepted, by hash, and whether it accepts any now. */
     frames: [] as string[],
     takesFrames: false,
@@ -111,7 +113,7 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
       case "eth_getTransactionCount": return toHex((s.nonce.get(who) ?? 0) + (p[1] === "pending" ? s.pool.filter((t) => t.from === who).length : 0));
       case "eth_getBalance": return toHex((s.eth.get(who) ?? 0n) + (p[1] === "pending" && s.showsPending ? s.pool.filter((t) => t.to === who).reduce((sum, t) => sum + t.value, 0n) : 0n));
       case "eth_estimateGas": return "0x30000";
-      case "eth_getBlockByNumber": return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
+      case "eth_getBlockByNumber": s.beforeRead?.(); return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
       case "eth_sendRawTransaction": return take(p[0] as Hex);
       case "eth_getTransactionReceipt": return s.landed.has(who) ? { transactionHash: who, status: "0x1", blockNumber: "0x64" } : null;
       case "eth_call": {

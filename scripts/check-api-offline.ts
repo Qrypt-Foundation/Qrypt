@@ -285,7 +285,8 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   wait(15_000);
   const retry = await askStation(tx);
   node.mine();
-  check(retry.body.topUp.sent === true && node.eth.get(alice.address) === tx.maxFee && (await spentToday()) < 3n * tx.maxFee, "one whose nonce went to something else is replaced");
+  // The station watches over it as well, and may have replaced it just before this request.
+  check(retry.status === 200 && node.accepted.length === 3 && node.eth.get(alice.address) === tx.maxFee && (await spentToday()) < 3n * tx.maxFee, "one whose nonce went to something else is replaced, once");
   // Ends the station's own watch over these transactions, which runs for the rest of its minute.
   wait(60_000);
   await new Promise((r) => setTimeout(r, 2_200));
@@ -1027,6 +1028,27 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   await new Promise((r) => setTimeout(r, 300));
   node.lagging = "";
   check((await oncemore).status === 200 && mints(seen) === 1 && node.accepted.length === 2 && count() === 1, "a node that is behind the receipt does not cause a second grant");
+
+  node.usdc.set(identityV3(seen).address, 0n);
+  check((await join(seen, "198.18.35.1")).status === 200 && mints(seen) === 2 && count() === 2, "one that has spent it all since can have another");
+
+  // Another instance takes the nonce just before the time is over, and then the chain is slow to read.
+  from = start();
+  const [tight] = wallets(1);
+  let offered = 0;
+  const slowRead = (ms: number) => () => {
+    node.beforeRead = null;
+    wait(ms);
+  };
+  node.before = ({ nonce }) => {
+    if (offered++) return;
+    node.nonce.set(operator, nonce + 1);
+    node.beforeRead = slowRead(15_000);
+  };
+  node.beforeRead = slowRead(33_000);
+  const squeezed = await join(tight, "198.18.38.1");
+  node.before = null;
+  check(squeezed.status === 502 && offered === 1 && !node.accepted.length && count() === 0, "S6: a slow read before the second try does not push it past the end of the function");
 
   // The words of a refusal can contain those of a yes.
   from = start();
