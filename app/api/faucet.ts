@@ -12,6 +12,8 @@ export const config = { maxDuration: 30 }
 
 /** 0.01 test ETH: over 300 network fees. An account that holds as much needs none. */
 export const DRIP_WEI = 10n ** 16n
+/** Past this a request sends nothing any more, since its last try has to end before `maxDuration`. */
+const SEND_MS = 20_000
 /** What the onboarding wallet always keeps, so that test ETH for some never costs others their new wallet. */
 const RESERVE_WEI = 3n * 10n ** 17n
 
@@ -23,6 +25,7 @@ const RESERVE_WEI = 3n * 10n ** 17n
  * one network address and thirty in all. Sending ETH to an address harms nobody, so no signature is asked for.
  */
 export async function POST(request: Request): Promise<Response> {
+  const until = Date.now() + SEND_MS
   const key = process.env.ONBOARD_KEY as Hex | undefined
   if (!key || privateKeyToAccount(key).address.toLowerCase() !== chain.onboard.toLowerCase()) {
     console.error("ONBOARD_KEY is not set, or is not the deployment's")
@@ -46,29 +49,30 @@ export async function POST(request: Request): Promise<Response> {
     if (!own) return json({ error: "only a Qrypt account on this network can ask for test ETH" }, 400)
     if (held >= DRIP_WEI) return limited("This account already has test ETH.", "faucet-limit", 429)
     if (reserve < RESERVE_WEI + DRIP_WEI) return limited(DRIP_LIMITS.day, "faucet-limit", 503)
-    return await serially("onboard", () => send(key, account, clientIp(request)))
+    return await serially("onboard", () => send(key, account, clientIp(request), until))
   } catch (err) {
     console.error(`Test ETH failed: ${reason(err)}`)
     return json({ error: "test ETH could not be sent, try again in a moment" }, 502)
   }
 }
 
-async function send(key: Hex, account: Address, ip: string): Promise<Response> {
-  const limit = await bookDrip(ip, account)
-  if (limit) return limited(DRIP_LIMITS[limit], "faucet-limit", 429)
-  for (let attempt = 0; ; attempt++) {
+async function send(key: Hex, account: Address, ip: string, until: number): Promise<Response> {
+  if (Date.now() > until) throw Error("its turn came too late")
+  const booked = await bookDrip(ip, account)
+  if ("limit" in booked) return limited(DRIP_LIMITS[booked.limit], "faucet-limit", 429)
+  for (;;) {
     const [t] = await signNext(key, [{ to: account, value: DRIP_WEI, gas: TOP_UP_GAS }])
     try {
       await broadcast(t.raw)
       spendNonce(key, t.nonce)
       return json({ sent: t.hash, wei: DRIP_WEI.toString() })
     } catch (err) {
-      if (attempt < 2 && nonceTaken(err)) {
+      if (nonceTaken(err) && Date.now() < until) {
         spendNonce(key, t.nonce)
         continue
       }
       // Without an answer it may still arrive, so it stays counted.
-      if (refused(err)) await dropDrip(ip, account)
+      if (refused(err)) await dropDrip(ip, account, booked.day)
       throw err
     }
   }

@@ -48,7 +48,8 @@ const CONTEXT = utf8("leanSPHINCS:160-v1");
 const FRAME = concatBytes(Uint8Array.of(0x00, CONTEXT.length), CONTEXT);
 
 // Address types: 0 to 6 are FIPS 205's.
-const CHAIN = 0, WOTS_PK = 1, TREE = 2, FORS_TREE = 3, FORS_ROOTS = 4, WOTS_PRF = 5, FORS_PRF = 6;
+export const CHAIN = 0;
+const WOTS_PK = 1, TREE = 2, FORS_TREE = 3, FORS_ROOTS = 4, WOTS_PRF = 5, FORS_PRF = 6;
 const ENCODING = 7, SURROGATE = 8, KEYS = 9;
 
 // Hashes
@@ -58,16 +59,25 @@ const be4 = (x: number) => {
   return b;
 };
 
-/** adrs: FIPS 205's 22-byte ADRSc. layer (1) | tree (8) | type (1) | keypair (4) | word2 (4) | word3 (4). */
-function adrs(layer: number, tree: number, typ: number, keypair = 0, word2 = 0, word3 = 0) {
+function put4(a: Uint8Array, at: number, x: number) {
+  a[at] = x >>> 24;
+  a[at + 1] = x >>> 16;
+  a[at + 2] = x >>> 8;
+  a[at + 3] = x;
+}
+
+/**
+ * adrs: FIPS 205's 22-byte ADRSc. layer (1) | tree (8) | type (1) | keypair (4) | word2 (4) | word3 (4).
+ * Tree indices stay below 2^25, so the tree's four high bytes are zero.
+ */
+export function adrs(layer: number, tree: number, typ: number, keypair = 0, word2 = 0, word3 = 0) {
   const a = new Uint8Array(22);
-  const dv = new DataView(a.buffer);
   a[0] = layer;
-  dv.setBigUint64(1, BigInt(tree));
   a[9] = typ;
-  dv.setUint32(10, keypair);
-  dv.setUint32(14, word2);
-  dv.setUint32(18, word3);
+  put4(a, 5, tree);
+  put4(a, 10, keypair);
+  put4(a, 14, word2);
+  put4(a, 18, word3);
   return a;
 }
 
@@ -98,19 +108,29 @@ function climb(node: Node, value: Uint8Array, index: number, path: Uint8Array[])
 const pathOf = (levels: Uint8Array[][], leaf: number, height: number) =>
   Array.from({ length: height }, (_, z) => levels[z][Math.floor(leaf / 2 ** z) ^ 1]);
 
-/** The hashes keyed by the public parameter P. */
-class Hashes {
+/** The hashes keyed by the public parameter P. ./wasm.ts replaces `hash`, `xof` and `chain` with faster ones for signing; `verify` never does. */
+export class Hashes {
   readonly P: Uint8Array;
   constructor(P: Uint8Array) {
     this.P = P;
   }
 
+  /** Keccak-256 of the concatenated parts. */
+  hash(...parts: Uint8Array[]) {
+    return keccak(concatBytes(...parts));
+  }
+
+  /** The first `length` bytes of SHAKE256 of the concatenated parts. */
+  xof(length: number, ...parts: Uint8Array[]) {
+    return shake256(concatBytes(...parts), length);
+  }
+
   th(address: Uint8Array, x: Uint8Array) {
-    return keccak(concatBytes(this.P, address, x)).subarray(0, N);
+    return this.hash(this.P, address, x).subarray(0, N);
   }
 
   secrets(S: Uint8Array, count: number, address: Uint8Array) {
-    return chunks(shake256(concatBytes(this.P, address, S), count * N), N);
+    return chunks(this.xof(count * N, this.P, address, S), N);
   }
 
   chain(layer: number, tree: number, leaf: number, i: number, value: Uint8Array, start: number, stop: number) {
@@ -120,8 +140,10 @@ class Hashes {
 
   /** digits: V nibbles of the encoding hash, most significant first. */
   digits(layer: number, tree: number, leaf: number, M: Uint8Array, counter: Uint8Array) {
-    const h = keccak(concatBytes(this.P, adrs(layer, tree, ENCODING, leaf), M, counter));
-    return Array.from({ length: V }, (_, i) => (i % 2 === 0 ? h[i >> 1] >> 4 : h[i >> 1] & 15));
+    const h = this.hash(this.P, adrs(layer, tree, ENCODING, leaf), M, counter);
+    const x: number[] = [];
+    for (let i = 0; i < V / 2; i++) x.push(h[i] >> 4, h[i] & 15);
+    return x;
   }
 
   wotsSecrets(S: Uint8Array, layer: number, tree: number, leaf: number) {
@@ -185,8 +207,8 @@ class Hashes {
 const toBig = (x: Uint8Array) => x.reduce((acc, byte) => (acc << 8n) | BigInt(byte), 0n);
 
 /** digest: FIPS 205's H_msg. The 30-bit hypertree index (bottom layer lowest) and the K FORS indices. */
-function digest(R: Uint8Array, P: Uint8Array, root: Uint8Array, m: Uint8Array) {
-  const d = keccak(concatBytes(R, P, root, FRAME, m));
+function digest(h: Hashes, R: Uint8Array, root: Uint8Array, m: Uint8Array) {
+  const d = h.hash(R, h.P, root, FRAME, m);
   const index = (new DataView(d.buffer, d.byteOffset).getUint32(22) % 2 ** 25) * 2 ** 5 + (d[26] % 2 ** 5);
   const bits = toBig(d.subarray(0, 22));
   const indices = Array.from({ length: K }, (_, c) => Number((bits >> BigInt(176 - A * (c + 1))) & BigInt(2 ** A - 1)));
@@ -206,8 +228,18 @@ const beN = (x: bigint) => {
   return out;
 };
 
-function checkLen(name: string, b: Uint8Array, n: number) {
+export function checkLen(name: string, b: Uint8Array, n: number) {
   if (!(b instanceof Uint8Array) || b.length !== n) throw RangeError(`${name} must be ${n} bytes`);
+}
+
+/** keygen's first hash of the seed: the public parameter P, then the key that randomizes signatures. */
+const expand = (S: Uint8Array, profile: Profile) =>
+  shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(PROFILES[profile].b), adrs(0, 0, KEYS), S), N + 32);
+
+/** The first 20 bytes of a seed's public key, for one hash where the whole key takes about 629,000. */
+export function publicKeyPrefix(seed: Uint8Array, profile: Profile = "standard"): Uint8Array {
+  checkLen("seed", seed, SEED_LEN);
+  return expand(seed, profile).slice(0, N);
 }
 
 /** SecretKey and keygen: the key of seed S whose signer keeps the first 2^b leaves of the top tree. */
@@ -222,12 +254,12 @@ export class LeanSphincs {
   readonly #surrogates: Uint8Array[];
   readonly #h: Hashes;
 
-  constructor(seed: Uint8Array, profile: Profile = "standard") {
+  constructor(seed: Uint8Array, profile: Profile = "standard", hashes = (P: Uint8Array) => new Hashes(P)) {
     checkLen("seed", seed, SEED_LEN);
     const b = PROFILES[profile].b;
-    const S = seed.slice();
-    const o = shake256(concatBytes(TAG, new Uint8Array(8), Uint8Array.of(b), adrs(0, 0, KEYS), S), N + 32);
-    const h = new Hashes(o.slice(0, N));
+    const S = new Uint8Array(seed);
+    const o = expand(S, profile);
+    const h = hashes(o.slice(0, N));
     const node = h.treeNode(2, 0);
     const kept = merkle(node, b, Array.from({ length: 2 ** b }, (_, j) => h.wotsPk(S, 2, 0, j)));
     const surrogates = b < TOP ? h.secrets(S, TOP - b, adrs(2, 0, SURROGATE)) : [];
@@ -251,7 +283,7 @@ export class LeanSphincs {
     let R = toBig(o.subarray(0, N));
     let found: { R: Uint8Array; index: number; indices: number[] } | null = null;
     for (let i = 0; i < ATTEMPTS && !found; i++, R = (R + 1n) % (1n << BigInt(8 * N))) {
-      const d = digest(beN(R), h.P, this.#root, m);
+      const d = digest(h, beN(R), this.#root, m);
       if (position(d.index, 2).leaf < 2 ** this.#b) found = { R: beN(R), ...d };
     }
     if (!found) throw Error("no randomizer");
@@ -283,7 +315,7 @@ export function verify(pk: Uint8Array, m: Uint8Array, sig: Uint8Array): boolean 
   if (pk.length !== PK_LEN || m.length !== MSG_LEN || sig.length !== SIG_LEN) return false;
   const h = new Hashes(pk.subarray(0, N));
   const root = pk.subarray(N);
-  const { index, indices } = digest(sig.subarray(0, N), h.P, root, m);
+  const { index, indices } = digest(h, sig.subarray(0, N), root, m);
   const p0 = position(index, 0);
   let M: Uint8Array | null = h.forsPkFromSig(p0.tree, p0.leaf, indices, sig.subarray(N, N + FORS_LEN));
   let at = N + FORS_LEN;

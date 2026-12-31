@@ -2,7 +2,7 @@
 // in-memory vault. No browser, so each key is derived on this thread and takes a few seconds.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keccak256, slice, toHex, type Hex } from "viem";
+import { concat, keccak256, slice, toHex, type Hex } from "viem";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
 
 const local = new Map<string, string>();
@@ -56,26 +56,25 @@ test("a rotation never goes past the keys a restore looks through", async () => 
   await assert.rejects(end.store.next(end.key), /Use Replace recovery phrase/);
 });
 
-test("the scan finds a key within the account's history, and past it if it must", async () => {
-  const { store } = await at(0);
-  const [third] = await store.keysAt(entropy, 0, [3]);
-  assert.equal(await store.locate(entropy, 0, third.pk, 5n), 3);
-  assert.equal(await store.locate(entropy, 0, third.pk, 1n), 3, "a nonce that says too little only slows the scan");
-  const start = Date.now();
-  assert.equal(await store.locate(entropy, 0, (await store.current()).key.pk, 200n), 0);
-  assert(Date.now() - start < 1000, "an account still on its first key derives nothing");
+test("a restore finds the key at any index it can reach, and derives that one alone (W7)", async () => {
+  for (const index of [0, 12, KEY_LIMIT - 1]) {
+    const [{ pk }] = await keys(memoryVault()).keysAt(entropy, 0, [index]);
+    const fresh = keys(memoryVault());
+    derived = 0;
+    assert.equal(await fresh.locate(entropy, 0, pk), index);
+    assert.equal(derived, 1);
+  }
 });
 
-test("an account's rotations say which key it is on, so the scan derives only that one", async () => {
-  const [twelfth] = await (await at(0)).store.keysAt(entropy, 0, [12]);
-  const locate = async (nonce: bigint, rotations: number) => {
-    const { store } = await at(0);
-    derived = 0;
-    assert.equal(await store.locate(entropy, 0, twelfth.pk, nonce, rotations), 12);
-    return derived;
-  };
-  assert.equal(await locate(40n, 12), 1);
-  assert((await locate(40n, 9)) <= 6, "events that could not all be read still say where to start");
+test("a key past the limit is not found, nor one that only starts like a key of the account", async () => {
+  const store = keys(memoryVault());
+  const [past, third] = await store.keysAt(entropy, 0, [KEY_LIMIT, 3]);
+  derived = 0;
+  assert.equal(await store.locate(entropy, 0, past.pk), null);
+  assert.equal(await store.locate(entropy, 1, third.pk), null, "a key of another account");
+  assert.equal(derived, 0);
+  const twin = concat([slice(third.pk, 0, 20), slice(past.pk, 20)]);
+  assert.equal(await store.locate(entropy, 0, twin), null, "all 40 bytes are compared");
 });
 
 test("an open wallet knows its public key without deriving it, and a wrong one signs nothing", async () => {
@@ -118,6 +117,38 @@ test("a key at its signing limit still signs a rotation, several times over, and
   assert.equal(Number(localStorage.getItem(counter)), STANDARD_SIGNING_LIMIT - 30, "each request counts, a repeat after a silent worker too");
   localStorage.setItem(counter, String(STANDARD_SIGNING_LIMIT));
   await assert.rejects(store.sign(key, tx, next), /every signature it safely can/);
+});
+
+test("a signature the WebAssembly hashes got wrong is made again within the same counted request", async () => {
+  const { store, key } = await at(0);
+  const digest = (keccak256("0x01") + "0011223344556677") as Hex;
+  const counter = profile + ".usage." + keccak256(key.pk);
+  const count = () => Number(localStorage.getItem(counter));
+  localStorage.setItem(counter, "0");
+  const signature = await store.signDigest(key, digest);
+  const each = count();
+  const Real = WebAssembly.Instance;
+  let countedFirst = 0;
+  // Right for as long as the key is generated and checked, wrong from the first hash chain of the signature on.
+  WebAssembly.Instance = function (module: WebAssembly.Module) {
+    countedFirst = count();
+    const real = new Real(module).exports as unknown as { mem: WebAssembly.Memory; chain(block: number, start: number, stop: number): void };
+    let chains = 0;
+    const chain = (block: number, start: number, stop: number) => {
+      real.chain(block, start, stop);
+      if (++chains > (2 * 1024 + 2) * 40) new Uint8Array(real.mem.buffer)[block + 42] ^= 1;
+    };
+    return { exports: { ...real, chain } };
+  } as unknown as typeof WebAssembly.Instance;
+  derived = 0;
+  try {
+    assert.equal(await store.signDigest(key, digest), signature, "the same bytes, so the key has signed one message once more, not two");
+  } finally {
+    WebAssembly.Instance = Real;
+  }
+  assert.equal(derived, 2, "one warning for the missing worker, one for the signature made again");
+  assert.equal(countedFirst, 2 * each, "counted before the signer started");
+  assert.equal(count(), 2 * each, "and not again for the second try");
 });
 
 test("the record of an earlier test build says how to get the wallet back (L4)", async () => {

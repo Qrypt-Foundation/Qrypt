@@ -133,7 +133,8 @@ export interface WalletDriver {
   remove?(agreed: string[]): Promise<Address[]>
   /** Account N+1 of the open wallet's phrase, in a new slot, the only one left unlocked. Resolves to the slot's number. */
   addAccount?(): Promise<number>
-  refresh(local: (account: Account) => void): Promise<View>
+  /** `local` runs before anything is read from the network. `unfinished`: a restore that has not moved to a fresh key yet. */
+  refresh(local: (account: Account, unfinished: boolean) => void): Promise<View>
   /** Daisugi's encrypted backup file. Hegotá wallets restore from the recovery phrase instead. */
   archiveBackup?: {
     restore(file: File, password: string, protection: Protection): Promise<void>
