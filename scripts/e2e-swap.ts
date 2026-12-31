@@ -17,7 +17,7 @@ import {
   balanceOf,
   click,
   create,
-  deployed,
+  faucetTakes,
   evidence,
   go,
   shot,
@@ -57,7 +57,7 @@ try {
   page = await context.newPage();
   const p = page;
   const { address } = await create(p);
-  await deployed(address);
+  assert(await faucetTakes(address), "a new account has no code, so the public faucet takes its address");
   await until("100 test USDC", async () => (await balanceOf(USDC, address)) === 100_000_000n);
   await p.reload();
   await p.getByText("100.00").first().waitFor();

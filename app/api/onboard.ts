@@ -26,7 +26,14 @@ const gasFor = async (from: Address, call: Omit<Call, "gas">, floor: bigint): Pr
   return { ...call, gas: estimate > floor ? estimate : floor }
 }
 
-const isReady = async (account: Address, deployed: boolean) => deployed && (await usdcOf(account)) >= REGRANT_BELOW
+/** What was asked for: `usdc` alone at sign-up, `account` alone before the first payment, or `both`. */
+type Want = "usdc" | "account" | "both"
+/** What `account` still lacks of it, or null. */
+async function lacks(account: Address, want: Want) {
+  const [deployed, usdc] = await Promise.all([hasCode(account), usdcOf(account)])
+  const need = { deploy: want !== "usdc" && !deployed, usdc: want !== "account" && usdc < REGRANT_BELOW }
+  return need.deploy || need.usdc ? need : null
+}
 
 /** Grants this instance sent, so that asking again about them does not read the store. */
 const granted = new Map<Address, Grant>()
@@ -59,20 +66,25 @@ type Sent = { deploy: Hex | null } | "ready" | "pending" | "limit" | "paused"
  * is counted before it goes out and taken off again if the node refuses it. Both transactions go out together and usually
  * share a block; the mint is harmless if the deploy loses a race (open test token).
  */
-async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<Sent> {
-  const deployed = await hasCode(account)
-  if (await isReady(account, deployed)) return "ready"
+async function grant(key: Hex, account: Address, pk: Hex, ip: string, want: Want): Promise<Sent> {
+  const need = await lacks(account, want)
+  if (!need) return "ready"
+  const kind = need.usdc ? "ips" : "deploys"
   let last = granted.get(account)
-  if (!last && knownFull(ip)) return "limit"
+  const onItsWay = async (g?: Grant) => !!g && Date.now() - g.at < RESEND_MS && !(await hasReceipt(g.hash))
+  if (await onItsWay(last)) return "pending"
+  if (knownFull(ip, kind)) return "limit"
   if (!last && Date.now() < paused.until) return "paused"
-  last ??= await counted(grantOf(account))
-  if (last && Date.now() - last.at < RESEND_MS && !(await hasReceipt(last.hash))) return "pending"
+  if (!last) {
+    last = await counted(grantOf(account))
+    if (await onItsWay(last)) return "pending"
+  }
 
   const from = privateKeyToAccount(key).address
   const mint = { to: chain.usdc, data: encodeFunctionData({ abi: mintAbi, functionName: "mint", args: [account, STARTER_USDC] }) }
   const calls = await Promise.all([
-    ...(deployed ? [] : [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)]),
-    gasFor(from, mint, MINT_GAS_FLOOR),
+    ...(need.deploy ? [gasFor(from, { to: CREATE2_DEPLOYER, data: deployCalldataV3(pk) }, DEPLOY_GAS_FLOOR)] : []),
+    ...(need.usdc ? [gasFor(from, mint, MINT_GAS_FLOOR)] : []),
   ])
   const [block, held] = await Promise.all([client.getBlock(), client.getBalance({ address: from })])
   if (held < calls.reduce((sum, c) => sum + c.gas, 0n) * eoaPrice(block.baseFeePerGas ?? 0n)) {
@@ -83,7 +95,7 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
   for (let attempt = 0; ; attempt++) {
     const signed = await signNext(key, calls)
     const { hash } = signed[signed.length - 1]
-    const booked = await counted(bookGrant(ip, account, hash, last?.hash))
+    const booked = await counted(bookGrant(ip, account, hash, last?.hash, kind))
     if (booked !== "booked") return booked
     if (granted.size > 1_000) granted.clear()
     granted.set(account, { at: Date.now(), hash })
@@ -93,11 +105,11 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
         spendNonce(key, t.nonce)
       }
       paused.ms = 0
-      return { deploy: deployed ? null : signed[0].hash }
+      return { deploy: need.deploy ? signed[0].hash : null }
     } catch (err) {
       if (refused(err)) {
         granted.delete(account)
-        await counted(dropGrant(ip, account, hash))
+        await counted(dropGrant(ip, account, hash, kind))
       }
       if (attempt >= 2 || !nonceTaken(err)) {
         if (!refused(err)) throw err
@@ -112,14 +124,13 @@ async function grant(key: Hex, account: Address, pk: Hex, ip: string): Promise<S
 
 /** The grant is out and the network is slow. */
 class Late extends Error {}
-/** Waits until the account runs its code and holds its test USDC. */
-async function landed(account: Address, deploy: Hex | null, until: number): Promise<void> {
+/** Waits until the account lacks nothing it was asked for. `hash` is the deployment's, if this request sent one. */
+async function landed(account: Address, want: Want, hash: Hex | null, until: number): Promise<void> {
   for (;;) {
-    const deployed = await hasCode(account)
-    if (await isReady(account, deployed)) return
-    if (deploy && !deployed) {
-      const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [deploy] })
-      if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${deploy})`)
+    if (!(await lacks(account, want))) return
+    if (hash && !(await hasCode(account))) {
+      const receipt = await client.request({ method: "eth_getTransactionReceipt", params: [hash] })
+      if (receipt?.status === "0x0" && !(await hasCode(account))) throw Error(`account deployment reverted (${hash})`)
     }
     if (Date.now() > until) throw new Late("the network has not confirmed the new account yet, ask again in a moment")
     await new Promise((r) => setTimeout(r, 2_000))
@@ -127,7 +138,12 @@ async function landed(account: Address, deploy: Hex | null, until: number): Prom
 }
 
 /**
- * POST { pk: 0x<40-byte leanSPHINCS public key> } -> { account, created }.
+ * POST { pk: 0x<40-byte leanSPHINCS public key>, deploy?: boolean } -> { account, created }.
+ *
+ * A new wallet asks with `deploy: false` and gets test USDC at an address that has no code yet. The network's public faucet
+ * refuses addresses with code, so until its first payment the user can fund the account there. Right before that payment the
+ * wallet asks with `deploy: true` and the account is deployed, whatever it holds. Without the field it does both.
+ *
  * The v3 account's address is fixed by its first key (CREATE2 through the Arachnid deployer, `identityV3`), so the wallet
  * already knows it. This deploys it with a plain EIP-1559 transaction (the devnet-1 public mempool admits no deploy frame)
  * and mints it 100 test USDC, from a devnet-only operator key (ONBOARD_KEY). No ETH is given on purpose: the sponsor covers
@@ -153,8 +169,11 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   let pk: unknown
+  let want: Want = "both"
   try {
-    pk = ((await request.json()) as { pk?: unknown } | null)?.pk
+    const body = (await request.json()) as { pk?: unknown; deploy?: unknown } | null
+    pk = body?.pk
+    want = body?.deploy === false ? "usdc" : body?.deploy === true ? "account" : "both"
   } catch {
     return json({ error: "expected a JSON body" }, 400)
   }
@@ -164,12 +183,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const { address: account } = identityV3(pk)
   try {
-    if (await isReady(account, await hasCode(account))) return json({ account, created: false })
+    if (!(await lacks(account, want))) return json({ account, created: false })
     // One at a time per instance, since they share the EOA's nonce. The wait for the chain is outside the queue.
-    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request)))
+    const sent = await serially("onboard", () => grant(key, account, pk, clientIp(request), want))
     if (sent === "limit") return limited(ONBOARD_LIMIT_MESSAGE, "onboard-limit", 429)
     if (sent === "paused") return limited(PAUSED_MESSAGE, "onboard-paused", 503)
-    if (sent !== "ready") await landed(account, typeof sent === "object" ? sent.deploy : null, until)
+    if (sent !== "ready") await landed(account, want, typeof sent === "object" ? sent.deploy : null, until)
     return json({ account, created: typeof sent === "object" && sent.deploy !== null })
   } catch (err) {
     if (err instanceof Paused) return json({ error: err.message }, 503)
