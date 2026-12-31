@@ -63,9 +63,10 @@ export type View = {
   account: Account
   /**
    * `active`: it can pay, since it holds test assets or exists. `deployed`: it exists on the network, from its first payment
-   * on. Until then its address has no code, which the public faucet asks for.
+   * on. Until then its address has no code, which the public faucet asks for. `time`: when `block` was made, by this device's
+   * clock.
    */
-  state: { active: boolean; deployed: boolean; funds: bigint; block: number }
+  state: { active: boolean; deployed: boolean; funds: bigint; block: number; time: number }
   /** Set until the account can pay: whether onboarding is running, and why it last failed. */
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   /**
@@ -78,7 +79,7 @@ export type View = {
   transfers(): Promise<{ id: string; hash: Hex; block: number; other: Address; outgoing: boolean; label: string }[]>
   holdings: (Currency & { balance: bigint | null })[]
   swap(value: bigint, input?: Address, output?: Address): Promise<Review>
-  mint(token: Address, value: bigint): Review
+  mint(token: Address, value: bigint): Promise<Review>
   /** Asks Qrypt for a little test ETH. The network's own faucet refuses accounts like these. Resolves once it is on its way. */
   testEth(): Promise<void>
   /** Stores the phrase's entropy under this device's passkey, in Qrypt's recovery service. */
@@ -103,7 +104,7 @@ export type View = {
   signMessage(digest: Hex): Promise<Hex>
   /** Signs EIP-191 `message` with the current key, without a transaction. */
   authorize(message: string): Promise<Auth>
-  payment(to: Address, value: bigint, token?: Address): Review
+  payment(to: Address, value: bigint, token?: Address): Promise<Review>
   checkProof(): Promise<void>
 }
 type Protection = Parameters<VaultApi["create"]>[0]

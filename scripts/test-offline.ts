@@ -11,6 +11,7 @@ const UNIT = [
   "pnpm test:hegota",
   "pnpm test:phrase",
   "pnpm test:payment",
+  "pnpm test:poll",
   "pnpm test:keys",
   "pnpm test:typed-data",
   "pnpm test:pay-request",

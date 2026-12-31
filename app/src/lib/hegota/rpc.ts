@@ -13,6 +13,14 @@ type Ask = {
 /** The relay takes at most this many calls in one request (`MAX_BATCH` in app/api/hegota.ts). */
 const MAX_BATCH = 20
 let waiting: Ask[] = []
+/** How far this device's clock is ahead of the server's, in ms. 0 while an answer's date fits the time it took. */
+export let ahead = 0
+function compare(date: string | null, sent: number) {
+  const now = Date.now()
+  const at = Date.parse(date ?? "")
+  // The header drops the fraction of its second.
+  if (!Number.isNaN(at)) ahead = at > sent - 1000 && at <= now ? 0 : now - at - 500
+}
 
 /**
  * One JSON-RPC call. Calls made at the same time travel in one request, because the site's host counts requests and a refresh
@@ -32,6 +40,7 @@ export function read<T>(method: string, ...params: unknown[]): Promise<T> {
 }
 
 async function post(asks: Ask[]) {
+  const sent = Date.now()
   try {
     const calls = asks.map(({ method, params }, i) => ({ jsonrpc: "2.0", method, params, id: i + 1 }))
     const response = await fetch(endpoint, {
@@ -40,6 +49,7 @@ async function post(asks: Ask[]) {
       body: JSON.stringify(calls.length > 1 ? calls : calls[0]),
       signal: AbortSignal.timeout(15000),
     })
+    compare(response.headers.get("date"), sent)
     const body = (await response.json()) as Answer | Answer[]
     const answers = new Map((Array.isArray(body) ? body : []).map((a) => [a.id, a]))
     asks.forEach((ask, i) => settle(ask, response.ok, Array.isArray(body) ? (answers.get(i + 1) ?? {}) : body))

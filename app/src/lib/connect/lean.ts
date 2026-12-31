@@ -125,7 +125,7 @@ export async function reviewLean(req: QryptRequest, view: View): Promise<Reviewe
     check(args[0])
     return view.mint(asset.address, args[1])
   }
-  const review = prepare()
+  const review = await prepare()
   const intent = review.intent
   if (intent.kind !== "send" && intent.kind !== "mint") throw Error("Unsupported call.")
   const text = [

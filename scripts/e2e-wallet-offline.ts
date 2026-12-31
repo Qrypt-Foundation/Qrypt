@@ -4,7 +4,7 @@
 // Needs `pnpm --filter app build` first.
 import assert from "node:assert/strict";
 import type { Page } from "playwright";
-import { encodeFunctionData, erc20Abi, pad, type Address, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, pad, toHex, type Address, type Hex } from "viem";
 import { decodeHegota, maxGas, sigHash, type HegotaTx } from "../packages/protocol/src/hegota.ts";
 import { LEANSPHINCS_VERIFIER, SIGNER_CALLDATA, identityV3 } from "../packages/protocol/src/hegota-account/index.ts";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
@@ -1021,8 +1021,82 @@ scenario("a receipt without its frames", async (w) => {
   ok("after 25 blocks it says so, and still corrects itself once a node has the whole receipt");
 });
 
+scenario("services slower than a block", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  let slow = 6_500;
+  let terms = Promise.resolve();
+  await d.context.route("**/api/hegota", async (route) => {
+    await pause(slow);
+    await route.fallback();
+  });
+  await d.context.route("**/api/sponsor", async (route) => {
+    await terms;
+    await route.fallback();
+  });
+  // One refresh takes two requests after each other, so more than the twelve seconds between two of them.
+  await d.visit();
+  await d.see("100.00", 40_000);
+  ok("a refresh that takes longer than a block still shows the balance");
+
+  slow = 0;
+  let answer = () => {};
+  terms = new Promise((r) => (answer = r));
+  await d.visit();
+  await d.see("100.00", 5_000);
+  ok("the balance does not wait for the sponsor's terms");
+  await d.review("1");
+  await pause(2_000);
+  assert.equal(await d.page.getByRole("button", { name: "Sign and send" }).count(), 0, "nothing to sign before the terms are known");
+  assert.equal(await d.page.getByRole("alert").count(), 0);
+  // The review that comes is of what was asked, so nothing may change under it.
+  for (const field of ["#send-to", "#send-amount"]) assert(await d.page.locator(field).isDisabled(), field + " can change while its review is on the way");
+  answer();
+  assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC, repaid to Qrypt's gas sponsor\. It is charged/);
+  await d.sign();
+  const entry = await d.settled(address);
+  assert.deepEqual([entry.status, entry.via], ["included", "station"]);
+  ok("a review that needs them does, and then pays through the station");
+
+  chain.eth.set(address, 0n);
+  chain.head++;
+  terms = new Promise((r) => (answer = r));
+  await d.review("1");
+  chain.fund(address, 10n ** 16n);
+  answer();
+  assert.match(await d.feeLine(), /^Network fee [0-9.]+ test USDC/);
+  const sent = chain.offered.length;
+  await d.sign();
+  await d.alert("The network fee changed. Review again.");
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [sent, 1]);
+  ok("test ETH that comes in during that wait pays no fee that was reviewed in test USDC");
+
+  terms = new Promise(() => {});
+  await d.review("1");
+  await d.page.getByText(/^Maximum network fee [0-9.]+ test ETH\.$/).waitFor({ timeout: 5_000 });
+  ok("an account that pays its own fee needs no terms");
+
+  chain.eth.set(address, 0n);
+  chain.head++;
+  terms = new Promise((r) => (answer = r));
+  await d.visit();
+  await d.click("Get 100 test USDC");
+  await d.page.getByRole("button", { name: "Send", exact: true }).last().click();
+  assert.equal(await d.page.locator("#send-to").count(), 0, "no other screen opens while a review is on the way");
+  answer();
+  await d.see("Review test tokens");
+  ok("a review that is on the way does not land on another screen");
+});
+
 scenario("what an open wallet asks of the site", async (w) => {
   const { chain, services, d } = w;
+  // Blocks every twelve seconds, as on the network.
+  const rpc = chain.rpc.bind(chain);
+  chain.rpc = (method, params) => {
+    const r = rpc(method, params);
+    return method === "eth_getBlockByNumber" ? { ...(r as object), timestamp: toHex(Math.floor(Date.now() / 12_000) * 12) } : r;
+  };
   await funded(w);
   const during = async (ms: number) => {
     const before = chain.requests;
@@ -1045,6 +1119,12 @@ scenario("what an open wallet asks of the site", async (w) => {
   await hide(false);
   await wait("a refresh on coming back", () => chain.requests > before, 5_000);
   ok("and at once when the user comes back");
+  await d.context.setOffline(true);
+  await during(1_000);
+  const offline = chain.requests;
+  await d.context.setOffline(false);
+  await wait("a refresh once the connection is back", () => chain.requests > offline, 2_000);
+  ok("and when the connection does");
   // Two minutes without a touch, by the page's clock.
   await d.page.evaluate(() => {
     const now = Date.now.bind(Date);
@@ -1200,6 +1280,42 @@ scenario("test ETH that arrives while a restore signs its move", async (w) => {
   await freshKey(chain, account, phrase);
   assert.deepEqual([during, chain.offered.length, services.stationTxs.length], [1, 1, 0], "one move, and no top-up beside the new test ETH");
   ok("the move is priced again by itself, and only one goes out");
+});
+
+scenario("test ETH that arrives while a restore waits for prices", async (w) => {
+  const { chain, services, d } = w;
+  const { address, phrase } = await funded(w);
+  const other = await Device.open(d.context.browser()!, chain, services);
+  let terms = Promise.resolve();
+  let asked = 0;
+  await other.context.route("**/api/sponsor", async (route) => {
+    asked++;
+    await terms;
+    await route.fallback();
+  });
+  await other.restore(phrase);
+  await other.address();
+  await pkOf(phrase, 0, 1);
+  await other.visit("#send");
+  await other.see(/Network fee 0\.\d+ test USDC/);
+  // The page that finishes the restore was closed after the yes, and the next one waits for the prices.
+  chain.deploy(await pkOf(phrase, 0, 0), 0n);
+  await other.page.evaluate((key) => localStorage.setItem(key, JSON.stringify(["1", "0", "200000"])), profile + ".agreed." + address);
+  let answer = () => {};
+  terms = new Promise((r) => (answer = r));
+  const before = asked;
+  await other.visit();
+  await other.see("Securing your wallet");
+  await wait("the question for prices", () => asked > before);
+  chain.fund(address, 10n ** 18n);
+  answer();
+  await other.see(/The fee for the move to a fresh key has changed, and nothing was charged\. Maximum network fee 0\.0000\d+ test ETH\./);
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, 0]);
+  await other.click("Accept this fee");
+  await freshKey(chain, address, phrase);
+  assert.equal(chain.held(USDC, address), 100n * UNIT, "one fee, in test ETH");
+  ok("a move priced late still keeps to the fee that was agreed");
+  await other.context.close();
 });
 
 scenario("test ETH that arrives while an agreed move is signed", async (w) => {
