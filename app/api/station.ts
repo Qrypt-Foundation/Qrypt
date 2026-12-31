@@ -2,7 +2,7 @@ import { waitUntil } from "@vercel/functions"
 import { keccak256, type Address, type Hex } from "viem"
 import { txHash, type HegotaTx } from "../../packages/protocol/src/hegota.js"
 import { checkStationV3 } from "../../packages/protocol/src/hegota-account/sponsor.js"
-import { bookTopUp, lacks, lookAgain, overLimit, refusedBefore, rememberRefusal, sponsorNow, unbook, waitingFor, type Ask, type TopUp } from "./_budget.js"
+import { bookedAt, bookTopUp, lacks, lookAgain, overLimit, refusedBefore, rememberRefusal, sponsorNow, unbook, waitingFor, type Ask, type TopUp } from "./_budget.js"
 import { broadcast, client, eoaPrice, hasReceipt, nonceTaken, refused, signNext, spendNonce } from "./_chain.js"
 import { clientIp } from "./_limits.js"
 import { answer, chainState, checkPrice, checked, limitRefusal, outOfEth, policyOf, Refusal, sponsorKey, TOP_UP_GAS, transactionIn } from "./_sponsor.js"
@@ -158,16 +158,15 @@ async function serve(key: Hex, tx: HegotaTx, raw: Hex, id: Hex, ip: string, unti
   const { account, value, topUp } = checked(() =>
     checkStationV3(tx, { ...policyOf(state), balance: state.balance, nonce: state.nonce, usdcBalance: state.usdcBalance }),
   )
+  const balance = state.balance > state.pendingBalance ? state.balance : state.pendingBalance
+  const ask: Ask = { account, nonce: tx.nonce, maxFee: tx.maxFee, value, landed: state.balance, balance, ip }
   // This station sends exactly what is missing, so a balance of exactly the whole is its own doing, from any instance. What it
   // booked for another transaction at this nonce is also its own.
   const others = (wei: bigint) => held !== undefined && wei > held && wei !== tx.maxFee + value
-  const booked = waitingFor(account).reduce((sum, t) => sum + t.wei, state.balance)
-  if (others(state.balance) || (state.pendingBalance > booked && others(state.pendingBalance))) throw new Refusal("the account holds more test ETH than this transaction was priced for", 409, "richer")
+  if (others(state.balance) || (state.pendingBalance > bookedAt(account, tx.nonce) && others(state.pendingBalance))) throw new Refusal("the account holds more test ETH than this transaction was priced for", 409, "richer")
   const done = { account, hash: txHash(tx) }
   if (!topUp) return { ...done, topUp: { sent: false } }
   checkPrice(tx, state.sponsor.baseFee)
-  const balance = state.balance > state.pendingBalance ? state.balance : state.pendingBalance
-  const ask: Ask = { account, nonce: tx.nonce, maxFee: tx.maxFee, value, landed: state.balance, balance, ip }
 
   if (!lacks(ask)) await settle(account)
   const short = lacks(ask)

@@ -515,8 +515,8 @@ async function sponsorTerms() {
 class Changed extends Error {}
 /** The account's nonce is past the one a move was started at. */
 class Moved extends Changed {}
-const ETH_ARRIVED = "Test ETH has just arrived, so the network fee changed. Nothing was sent. Review again."
-const ETH_ARRIVED_MAYBE = "Test ETH has just arrived, so the network fee changed. Review again: only one of the two can go through."
+const ETH_ARRIVED = "Test ETH is coming in, so the network fee changed. Nothing was sent. Review again."
+const ETH_ARRIVED_MAYBE = "Test ETH is coming in, so the network fee changed. Review again: only one of the two can go through."
 /** The account cannot cover the network fee in its own test ETH. */
 class FeeShort extends Error {}
 

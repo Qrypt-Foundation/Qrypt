@@ -323,11 +323,18 @@ scenario("a refusal after a lost answer", async (w) => {
   assert(Date.now() - start < 60_000, "said at once");
   assert.equal((await d.journal(address))[0].status, "delayed");
   ok("the limit is told at once, and that the first try may still arrive");
+  // The user's own test ETH. The first bytes also repay the station, so they must not go out with it.
   chain.fund(address, 10n ** 15n);
-  await d.settled(address, (e) => e.status === "included");
-  assert.equal(chain.held(USDC, RECIPIENT), UNIT);
-  await d.page.getByText("The sponsor is out for today").waitFor({ state: "hidden" });
-  ok("with test ETH there the same bytes go out, and the error goes away");
+  chain.head++;
+  await d.visit();
+  assert.equal((await d.journal(address))[0].status, "delayed");
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  assert.equal(chain.offered.length, 0);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "1");
+  assert.deepEqual([chain.held(USDC, RECIPIENT), chain.held(USDC, address)], [UNIT, 99n * UNIT], "one payment, one fee");
+  ok("with test ETH there, a new review pays with that, in place of the first");
 });
 
 scenario("nodes that disagree", async (w) => {

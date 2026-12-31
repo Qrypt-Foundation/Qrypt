@@ -224,6 +224,17 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   check((await askStation(tx, undefined, "-1")).status === 400 && (await askStation(tx, undefined, 5)).status === 400, "held is a decimal string or nothing");
   node.eth.set(alice.address, 0n);
   check((await askStation(tx, undefined, "0")).body.topUp?.sent === true && node.eth.get(alice.address) === tx.maxFee, "and it is funded when the balance is the one it was priced for");
+  // The next payment. The top-up of this one landed, so its booking explains nothing about a new deposit.
+  node.nonce.set(alice.address, 2);
+  node.eth.set(alice.address, 5n);
+  node.showsPending = true;
+  node.pool.push({ ...deposit, hash: "0x02", nonce: 0 } as never);
+  const next = await askStation(sign(buildV3(params({ nonce: 2n, payment: stationTerms(5n) })).tx), undefined, "5");
+  check(is(next, 409, "richer"), `a top-up of an earlier payment does not hide test ETH on its way (${told(next)})`);
+  node.pool = [];
+  node.showsPending = false;
+  node.nonce.set(alice.address, 1);
+  node.eth.set(alice.address, tx.maxFee);
   budget.forget();
   const again = await askStation(tx, undefined, "0");
   check(again.status === 200 && again.body.topUp.sent === false, "asked again after a lost answer, another instance knows its own top-up by the exact amount");
