@@ -282,7 +282,8 @@ const checks: Record<string, () => Promise<void>> = {
     const account = chain.deploy(await pkOf(phrase, 0, 0));
     chain.holding = chain.apart = true;
     const [a, b] = await Promise.all([restoreOn(await device(), phrase), restoreOn(await device(), phrase)]);
-    while (chain.pool.length < 2) await a.waitForTimeout(500);
+    for (const end = Date.now() + 180_000; chain.pool.length < 2; await a.waitForTimeout(500))
+      assert(Date.now() < end, "both devices sent their move: " + (await Promise.all([a, b].map((p) => p.locator("main").innerText()))).join(" | "));
     const [mineA, mineB] = [await attempts(a, account), await attempts(b, account)];
     assert.notEqual(mineA[0].hash, mineB[0].hash, "each device sent its own transaction");
     chain.holding = chain.apart = false;
