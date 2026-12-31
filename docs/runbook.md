@@ -320,13 +320,13 @@ The project is on the Hobby plan.
 | A passkey recovery lookup | 0 | 1, 2 on an instance's first, or 0 within half a minute of the last |
 | A notification sign-up | 1 | 1 |
 | Test ETH for an account | 1 | 1 |
-| The push watcher, in a month | 0 | at most 4,464, near 0 when the cache holds |
+| The push watcher, in a month | 1 for each check that finds expired subscriptions | at most 4,464, near 0 when the cache holds, and 1 for each such check |
 
 That leaves about 1,960 writes a month. A new wallet that pays once uses two, three to five with passkey recovery and notifications, so about 390 to 980 such wallets. When many instances write one document at once, a write that lost the race is tried again and may count too.
 
 - **Lookups have a budget.** Anyone can ask for a recovery record, and an unknown one still costs a read. Each function instance reads at most 60 a day: 30 for passkeys known to have a record, 10 for wallets that save while their account is still being set up, and 20 for all others. So strangers who guess cannot use up the reads of people with a wallet. One network gets 15 of them and one passkey 8. The known ones come from `recovery/index.json`, a list of hashed ids that an instance reads at most every two hours. That is about 2,230 reads a month for an instance that never restarts. After that lookups answer 429 until midnight UTC and saves go on. The count is in memory, so it starts over with each instance: about four instances a day, each used up, would reach the monthly limit. The firewall rule below slows such a caller down, and only Pro removes the block.
 - **How to watch it:** Observability, Blob in the dashboard. Vercel also emails the owner near a limit. Look at it weekly, and daily after an announcement.
-- **If it gets close:** if it is the reads, stop the push watcher. It uses no writes. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
+- **If it gets close:** if it is the reads, stop the push watcher. It writes only to delete expired subscriptions. Then either move the project to Pro, where more use is billed instead of blocked, or keep the limits and records in a Redis store from the Vercel Marketplace, which needs code.
 
 **Rate limit for the open endpoints (recommended).** The API's own limits run after a request has already cost an operation. Vercel's firewall stops it earlier. Hobby allows one rate-limiting rule per project, counted by IP address over 10 seconds to 10 minutes ([Vercel: WAF rate limiting](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting)). One rule can cover both paths:
 
@@ -401,6 +401,7 @@ nohup pnpm push-watcher > .qpay/push-watcher.log 2>&1 < /dev/null & disown
 - It reloads the subscriptions every ten minutes, so turning notifications on can take that long to start working. Restarting it reloads them at once. `QRYPT_PUSH_REFRESH_MS` changes it. On the Hobby plan do not go lower: each reload that misses the cache is one of the [10,000 reads](#vercel-limits).
 - The VAPID public key must equal `VAPID_PUBLIC_KEY` in `app/src/lib/site.ts`. If you regenerate the pair, update that constant and redeploy, and every browser must subscribe again.
 - After downtime it catches up at most 1,000 blocks, so it does not notify about old payments.
+- It notifies 20 browsers at once, and each browser in the order of its payments. A push service that has not answered after 10 seconds is given up, and that notification is not sent again.
 
 ## Extension
 
