@@ -116,13 +116,15 @@ interface Need {
 async function look(from: Address, { account, pk, ip, want }: Job, stored: () => ReturnType<typeof recentGrants>): Promise<Omit<Need, "job"> | Sent> {
   let need = await lacks(account, want)
   /**
-   * Whether `g` is still on its way. One that landed is no reason for another, so what the account lacks is read again after its
-   * block. A node that is behind cannot tell, where its latest state would show an account without the grant.
+   * Whether `g` is still on its way. One that landed is no reason for another, so what the account lacks is read again at a
+   * block that has it. A node that is behind cannot tell, where its latest state would show an account without the grant.
    */
   const onItsWay = async (g?: Grant) => {
     if (!g || Date.now() - g.at >= RESEND_MS) return false
     const at = await blockOf(g.hash)
-    const after = at === null ? undefined : await lacks(account, want, at).catch(() => undefined)
+    if (at === null) return true
+    const { number: tip } = await client.getBlock()
+    const after = await lacks(account, want, tip > at ? tip : at).catch(() => undefined)
     if (after === undefined) return true
     need = after
     return false
@@ -194,7 +196,11 @@ async function sendAll(key: Hex, todo: Need[], signed: Signed[]): Promise<Map<Ne
         signed = []
         continue
       }
-      if (!signed.length) signed = await signAll(key, todo, await chainFor(privateKeyToAccount(key).address))
+      if (!signed.length) {
+        signed = await signAll(key, todo, await chainFor(privateKeyToAccount(key).address))
+        // Reading the chain can take seconds, so the time is checked again.
+        continue
+      }
       const [need] = todo
       const [t] = signed
       try {
