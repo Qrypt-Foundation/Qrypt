@@ -983,7 +983,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
       const current = await store.current()
       let key = current.key
       let securing = current.wallet.securing
-      local(display(key.account, key.pk))
+      local(display(key.account, key.pk), securing)
       if (!readMeta(ctx.slot)) remember(ctx.slot, current.wallet)
       const tip = await head()
       const state = await accountState(key.account, tip)

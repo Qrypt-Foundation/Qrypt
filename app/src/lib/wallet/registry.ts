@@ -48,7 +48,7 @@ function archive(vault: WalletDriver["vault"], next: number): WalletDriver {
     },
     async refresh(local) {
       const a = await keys.current()
-      local({ address: a.address, keyId: a.pk })
+      local({ address: a.address, keyId: a.pk }, false)
       return retired()
     },
   }
