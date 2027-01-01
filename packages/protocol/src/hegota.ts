@@ -1,8 +1,9 @@
-// EIP-8141 frame transactions for hegota-devnet-1: the EIP at 19ca3abf, as execution-specs tests-hegota-devnet@v1.0.0 runs it.
+// EIP-8141 frame transactions, under the rules of the network they are for (`RULES`, named by `envelope` in networks.json).
 // Offline only. No signer, RPC or admission policy.
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
 import { LEANSPHINCS_VERIFIER } from "../../lean/hegota/protocol.js";
 import { shake256 } from "../../lean/hegota/shake.js";
+import { network } from "./networks.js";
 import { hegotaFixture } from "./profiles.js";
 
 export interface ProofFrame {
@@ -15,7 +16,7 @@ export interface ProofFrame {
   data: Hex;
 }
 export interface HegotaTx {
-  revision: typeof hegotaFixture.envelope;
+  revision: Envelope;
   chainId: bigint;
   nonce: bigint;
   sender: Address;
@@ -34,8 +35,6 @@ const WARM_ACCESS = 100n;
 /** 23,500 for the native verifier, plus warm access to it. */
 export const LEANSPHINCS_PROOF_GAS = 23_500n + WARM_ACCESS;
 export const SECP256K1_PROOF_GAS = 3_000n + WARM_ACCESS;
-/** The EIP's text says 9,000, which is deferred to devnet-2. Devnet-1 and its release charge 12,000. */
-export const FRAME_TX_INTRINSIC_COST = 12_000n;
 export const FRAME_TX_PER_FRAME_COST = 475n;
 export const TX_VALUE_COST = 6_000n;
 export const FLOOR_GAS_PER_BYTE = 64n;
@@ -45,6 +44,36 @@ export const TX_MAX_GAS_LIMIT = 16_777_216n;
 export const TX_MAX_TOTAL_GAS_LIMIT = 4_294_967_295n;
 /** Marks a proof frame whose proof is elided, in the preimage of the signature hash only. */
 export const ELIDED_FLAG = 0x40;
+
+/** What one version of EIP-8141 decides about a transaction that another decides differently. */
+interface Rules {
+  /** `FRAME_TX_INTRINSIC_COST`. */
+  intrinsic: bigint;
+  /** The bytes a frame counts for in the calldata floor, its proof included. */
+  floorBytes(f: ProofFrame): number;
+  /** `compute_sig_hash_40`. */
+  sigHash40(tx: HegotaTx): Hex;
+  /** The payload hash, over the proofs too. Peers request and relay by it; JSON-RPC does not use it. */
+  payloadHash(tx: HegotaTx): Hex;
+}
+const RULES = {
+  /** Devnet-1: the EIP at 19ca3abf, as execution-specs tests-hegota-devnet@v1.0.0 runs it. That charges 12,000, where the text says 9,000. */
+  "8141-shake256-40-19ca3abf": {
+    intrinsic: 12_000n,
+    floorBytes: (f) => size(toRlp(frameItem(f, false))),
+    sigHash40: (tx) => bytesToHex(shake256(hexToBytes(signingPreimage(tx)), 40)),
+    payloadHash: (tx) => keccak256(encodeHegota(tx)),
+  },
+} satisfies Record<string, Rules>;
+export type Envelope = keyof typeof RULES;
+const rulesOf = (tx: HegotaTx): Rules => RULES[tx.revision];
+
+function supported(envelope: string): Envelope {
+  if (envelope in RULES) return envelope as Envelope;
+  throw Error(`This version of Qrypt does not know the transaction rules ${envelope} of ${network.name}. Nothing can be signed for it.`);
+}
+/** The rules of the active network. */
+export const ENVELOPE = supported(network.envelope);
 
 type Item = Hex | Item[];
 function requireField(ok: boolean, field: string): asserts ok {
@@ -125,7 +154,7 @@ function frameItem(f: ProofFrame, signing: boolean): Item {
 }
 
 function encode(tx: HegotaTx, signing: boolean) {
-  requireField(tx.revision === hegotaFixture.envelope && !("signatures" in tx), "revision");
+  requireField(tx.revision in RULES && !("signatures" in tx), "revision");
   requireField(tx.frames.length > 0 && tx.frames.length <= 64, "frame count");
   requireField(tx.nonce < (1n << 64n) - 1n, "nonce");
   const frames = tx.frames.map((f, i) => {
@@ -164,13 +193,14 @@ function encode(tx: HegotaTx, signing: boolean) {
 
 export const encodeHegota = (tx: HegotaTx) => encode(tx, false);
 
-export function decodeHegota(raw: Hex): HegotaTx {
+/** The bytes do not say which rules they are for, and mean the same under each. */
+export function decodeHegota(raw: Hex, revision: Envelope = ENVELOPE): HegotaTx {
   requireField(bytes(raw).startsWith("0x06"), "type");
   const [chain, keys, nonce, sender, frames, fees, blobs] = list(fromRlp(part(raw, 1)) as Item, 7);
   list(keys, 0);
   const [max, tip] = list(fees, 2);
   const tx: HegotaTx = {
-    revision: hegotaFixture.envelope,
+    revision,
     chainId: uint(chain),
     nonce: uint(nonce),
     sender: bytes(sender, 20),
@@ -195,16 +225,15 @@ export function decodeHegota(raw: Hex): HegotaTx {
   return tx;
 }
 
-/** `0x06 ‖ rlp(tx)` with each proof frame's flags gaining 0x40 and its data `claim ‖ uint32be(len(proof))`, the claim as encoded. */
+/** Devnet-1's preimage: `0x06 ‖ rlp(tx)` with each proof frame's flags gaining 0x40 and its data `claim ‖ uint32be(len(proof))`, the claim as encoded. */
 export const signingPreimage = (tx: HegotaTx) => encode(tx, true);
 /** `compute_sig_hash_40`. */
-export const sigHash40 = (tx: HegotaTx): Hex => bytesToHex(shake256(hexToBytes(signingPreimage(tx)), 40));
+export const sigHash40 = (tx: HegotaTx): Hex => rulesOf(tx).sigHash40(tx);
 /** What a secp256k1 key signs: the first 32 bytes of `sigHash40`, not a Keccak hash. */
 export const sigHash = (tx: HegotaTx): Hex => part(sigHash40(tx), 0, 32);
 /** The hash that names the transaction in JSON-RPC. Proofs of the same length share it. */
 export const txHash = sigHash;
-/** EIP-8141's payload hash, over the exact bytes, proofs included. Peers request and relay by it; JSON-RPC does not use it. */
-export const fullHash = (tx: HegotaTx): Hex => keccak256(encodeHegota(tx));
+export const fullHash = (tx: HegotaTx): Hex => rulesOf(tx).payloadHash(tx);
 
 export interface ResolvedClaim {
   verifier: Address;
@@ -250,10 +279,11 @@ function tokens(data: Hex) {
 
 /** `calculate_frame_transaction_intrinsic_cost`. */
 export function intrinsicGas(tx: HegotaTx): { execution: bigint; floor: bigint } {
-  let execution = FRAME_TX_INTRINSIC_COST + FRAME_TX_PER_FRAME_COST * BigInt(tx.frames.length);
-  let floor = FRAME_TX_INTRINSIC_COST;
+  const { intrinsic, floorBytes } = rulesOf(tx);
+  let execution = intrinsic + FRAME_TX_PER_FRAME_COST * BigInt(tx.frames.length);
+  let floor = intrinsic;
   for (const f of tx.frames) {
-    const frameBytes = BigInt(size(toRlp(frameItem(f, false))));
+    const frameBytes = BigInt(floorBytes(f));
     if (f.mode === 3) {
       const { claim, proof } = decodeClaim(f.data);
       const proofBytes = BigInt(size(proof));

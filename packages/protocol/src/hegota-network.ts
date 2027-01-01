@@ -1,6 +1,5 @@
 import { type Hex, type Address } from "viem";
-import { encodeHegota, type HegotaTx } from "./hegota";
-import { hegotaFixture } from "./profiles";
+import { ENVELOPE, encodeHegota, type HegotaTx } from "./hegota";
 import { hegota } from "./networks";
 
 export { hegota };
@@ -23,7 +22,7 @@ export function rebuildHegota(t: HegotaRpcTx) {
   if (BigInt(t.type) !== 6n || BigInt(t.chainId) !== hegota.chainId || t.nonceKeys?.length || !Array.isArray(t.frames))
     throw Error("Unsupported Hegotá transaction");
   const tx: HegotaTx = {
-    revision: hegotaFixture.envelope,
+    revision: ENVELOPE,
     chainId: hegota.chainId,
     sender: t.from,
     nonce: BigInt(t.nonce),
