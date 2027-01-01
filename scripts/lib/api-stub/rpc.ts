@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, erc20Abi, keccak256, parseAbi, parseTransaction, recoverTransactionAddress, slice, size, toHex, type Address, type Hex } from "viem";
 import { decodeHegota, txHash } from "../../../packages/protocol/src/hegota.ts";
+import { network } from "../../../packages/protocol/src/networks.ts";
 import { TIP_WEI } from "../../../packages/protocol/src/hegota-account/tx-v3.ts";
 import { ACCOUNT_V3_ABI, CREATE2_DEPLOYER, LEANSPHINCS_VERIFIER, RUNTIME_V3, SELECTOR_V3, identityV3 } from "../../../packages/protocol/src/hegota-account/v3.ts";
 
@@ -39,6 +40,7 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
     showsPending: false,
     /** An account whose latest state is shown as it was before anything landed. */
     lagging: "",
+    genesis: network.genesisHash as string,
     /** Runs before a block is read. */
     beforeRead: null as (() => void) | null,
     /** Frame transactions it accepted, by hash, and whether it accepts any now. */
@@ -113,7 +115,10 @@ export async function startNode(chainId: bigint, usdcAddress: Address) {
       case "eth_getTransactionCount": return toHex((s.nonce.get(who) ?? 0) + (p[1] === "pending" ? s.pool.filter((t) => t.from === who).length : 0));
       case "eth_getBalance": return toHex((s.eth.get(who) ?? 0n) + (p[1] === "pending" && s.showsPending ? s.pool.filter((t) => t.to === who).reduce((sum, t) => sum + t.value, 0n) : 0n));
       case "eth_estimateGas": return "0x30000";
-      case "eth_getBlockByNumber": s.beforeRead?.(); return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
+      case "eth_getBlockByNumber":
+        if (p[0] === "0x0") return { number: "0x0", hash: s.genesis, transactions: [] };
+        s.beforeRead?.();
+        return { number: "0x64", baseFeePerGas: toHex(s.baseFee), timestamp: "0x1", transactions: [] };
       case "eth_sendRawTransaction": return take(p[0] as Hex);
       case "eth_getTransactionReceipt": return s.landed.has(who) ? { transactionHash: who, status: "0x1", blockNumber: "0x64" } : null;
       case "eth_call": {

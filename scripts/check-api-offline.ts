@@ -813,6 +813,20 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   check((await call(sponsor.GET, "GET")).body.network === here, "GET /api/sponsor, which Vercel answers for everyone, names the network itself");
 }
 {
+  // QPAY_NODE_RPC was left on another network, or this one was started over under its old chain ID.
+  reset();
+  const { genesis } = node;
+  node.genesis = "0x" + "ab".repeat(32);
+  const late = (await import("../app/api/onboard.ts?instance=7" as string)) as typeof onboard;
+  Object.assign((await import("../app/api/_chain.ts?instance=7" as string)).chain, { onboard: chain.onboard, sponsor: chain.sponsor });
+  const pk = ("0x" + randomBytes(40).toString("hex")) as Hex;
+  const sign = () => call(late.POST, "POST", { pk, deploy: false }, { ip: "198.18.40.1" });
+  const wrong = await sign();
+  check(wrong.status === 502 && !node.accepted.length && count() === 0, `nothing is spent through a node whose first block is another (${told(wrong)})`);
+  node.genesis = genesis;
+  check((await sign()).status === 200 && node.accepted.length === 1, "and it goes on once the node is the right one");
+}
+{
   // A refused grant costs two store writes, so the next ones wait.
   reset();
   const [one, two, three] = Array.from({ length: 3 }, () => ("0x" + randomBytes(40).toString("hex")) as Hex);

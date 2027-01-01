@@ -10,6 +10,8 @@ import {
   decodeClaim,
   decodeHegota,
   ELIDED_FLAG,
+  ENVELOPE,
+  ENVELOPES,
   encodeClaim,
   encodeHegota,
   feeGas,
@@ -31,6 +33,7 @@ import {
   sigHash40,
   signingPreimage,
   txHash,
+  type Envelope,
   type HegotaTx,
 } from "../packages/protocol/src/hegota.ts";
 import { signHegota } from "../packages/protocol/src/hegota-sign.ts";
@@ -44,6 +47,8 @@ import { buildV3, paymentCall } from "../packages/protocol/src/hegota-account/in
 import eels from "./fixtures/hegota-devnet1-eels.json";
 import rpcClaims from "./fixtures/execution-apis-907-claims.json";
 
+// @ts-expect-error A build script without types.
+const { ENVELOPE: RELEASED } = (await import("../app/scripts/check-release.mjs")) as { ENVELOPE: string };
 const DEVNET_1 = "8141-shake256-40-19ca3abf";
 
 /** viem's `r ‖ s ‖ v` signature from a 0x81a1 proof `v ‖ r ‖ s`. */
@@ -266,4 +271,11 @@ assert.throws(() => encodeHegota({ ...next, frames: next.frames.map((f) => (f.mo
 const unnamed = encodeHegota(buildV3({ ...plainSend, envelope: DEVNET_1 }).tx);
 assert.throws(() => decodeHegota(unnamed, NEXT), /every frame names one/, "devnet-1's payment is not one on the next network");
 assert.notEqual(sigHash40(next), sigHash40({ ...next, revision: DEVNET_1 }), "nor does a signature carry over");
+/** What pins each set of rules to hashes that others computed. A new set does not compile until it has some. */
+const known: Record<Envelope, { raw: string; txHash: string }> = {
+  [DEVNET_1]: { raw: mixed.rawTransaction, txHash: mixed.txHash },
+  [NEXT]: { raw: treeVectors.mixedSignatures.rawTransaction, txHash: treeVectors.mixedSignatures.txHash },
+};
+for (const envelope of ENVELOPES) assert.equal(txHash(decodeHegota(known[envelope].raw as Hex, envelope)), known[envelope].txHash, envelope);
+assert(ENVELOPES.includes(ENVELOPE) && (ENVELOPES as string[]).includes(RELEASED), "the release check names rules the codec knows");
 console.log("PASS", treeVectors.vectors.length + 1, "EIP-8141 hash vectors at b02c5f5f, its calldata floor and its named targets");
