@@ -1,4 +1,5 @@
 import { hegota } from "../../../../packages/protocol/src/hegota-network"
+import { forNetwork } from "../../../../packages/protocol/src/networks"
 export class RpcRejection extends Error {}
 export const endpoint =
   location.protocol === "chrome-extension:" ? hegota.rpc : "/api/hegota"
@@ -45,7 +46,7 @@ async function post(asks: Ask[]) {
     const calls = asks.map(({ method, params }, i) => ({ jsonrpc: "2.0", method, params, id: i + 1 }))
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(endpoint === "/api/hegota" && forNetwork) },
       body: JSON.stringify(calls.length > 1 ? calls : calls[0]),
       signal: AbortSignal.timeout(15000),
     })

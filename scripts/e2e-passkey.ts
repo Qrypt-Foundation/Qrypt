@@ -3,6 +3,7 @@
 // upload, wipe the browser and recover the same account (the wallet finds the onchain key and secures a fresh one first),
 // then rotate the key, save recovery again, wipe, and recover once more at the same address and pay.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180 (BLOB_READ_WRITE_TOKEN from .env.local).
+import { forNetwork } from "../packages/protocol/src/networks.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -83,14 +84,14 @@ try {
   assert.equal((saved.record as { v?: number }).v, 2);
   step("saved passkey recovery; the record names the account", { id: saved.id });
 
-  const forged = await p.evaluate(async ({ record, pkLen, sigLen }) => {
+  const forged = await p.evaluate(async ({ record, pkLen, sigLen, forNetwork }) => {
     const res = await fetch("/api/recovery", {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...forNetwork },
       body: JSON.stringify({ id: "0x" + "ab".repeat(32), record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(pkLen), signature: "0x" + "00".repeat(sigLen) } }),
     });
     return res.status;
-  }, { record: saved.record, pkLen: PK_LEN, sigLen: SIG_LEN });
+  }, { record: saved.record, pkLen: PK_LEN, sigLen: SIG_LEN, forNetwork });
   assert(forged === 401 || forged === 403, "forged upload answered " + forged);
   step("a recovery upload not signed by the account's key is refused", { status: forged });
 

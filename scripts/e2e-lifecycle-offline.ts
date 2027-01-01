@@ -12,11 +12,11 @@ import { getAddress, keccak256, type Address, type Hex } from "viem";
 import { generatePhrase } from "../app/src/lib/hegota/phrase.ts";
 import { profile as built } from "../app/src/lib/hegota/profile.ts";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
-import { network } from "../packages/protocol/src/networks.ts";
+import { network, networkId } from "../packages/protocol/src/networks.ts";
 import { confirmPhrase, faceId, readPhrase } from "./lib/hegota-wallet-e2e.ts";
 import { PASSWORD, USDC, choosePassword, opened, origin, pkOf } from "./lib/offline-chain.ts";
 import { pick } from "./lib/pick.ts";
-import { button, chain, create, launch, restoreIn, storage, unlock } from "./lib/offline-wallet.ts";
+import { button, chain, create, launch, restoreIn, services, storage, unlock } from "./lib/offline-wallet.ts";
 
 const SHOTS = process.env.QRYPT_SHOTS ?? join(".qpay", "lifecycle");
 mkdirSync(SHOTS, { recursive: true });
@@ -209,6 +209,7 @@ const checks: Record<string, () => Promise<void>> = {
     const before = await vaults(p);
     relaunched = true;
     chain.genesis = network.genesisHash.replace(old, now) as Hex;
+    services.network = networkId.replace(old, now);
     chain.code.clear();
     try {
       await p.reload();
@@ -220,6 +221,7 @@ const checks: Record<string, () => Promise<void>> = {
       assert(before.every((k) => after.includes(k)), "the first network's vault is still there");
     } finally {
       chain.genesis = network.genesisHash;
+      services.network = networkId;
     }
   },
 

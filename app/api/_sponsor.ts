@@ -7,7 +7,8 @@ import { SIGNER_CALLDATA } from "../../packages/protocol/src/hegota-account/v3.j
 import { json } from "./_account-auth.js"
 import { chain, client, eoaPrice, reason, usdcOf } from "./_chain.js"
 import { SPONSOR_LIMITS, sponsorNow, type SponsorLimit } from "./_budget.js"
-import { bursting, BURST_MESSAGE, limited, type LimitCode, MOVED_MESSAGE } from "./_limits.js"
+import { bursting, BURST_MESSAGE, limited, type LimitCode } from "./_limits.js"
+import { fromElsewhere, MOVED_MESSAGE } from "./_network.js"
 import { MAX_TX_BYTES, relayableTransaction } from "./hegota.js"
 
 /** What /api/sponsor and /api/station share: the mode, the terms, and reading a signed transaction and its sender. */
@@ -65,6 +66,7 @@ export async function answer(run: () => Promise<unknown>): Promise<Response> {
 
 /** The sponsor's key, once the mode, the request rate and the key are right. */
 export function sponsorKey(request: Request, mode: SponsorMode): Hex {
+  if (fromElsewhere(request)) throw new Refusal(MOVED_MESSAGE, 409, "network-moved")
   if (sponsorMode() !== mode) throw new Refusal(mode === "pay" ? MOVED_MESSAGE : "The gas station is off.", 503, "sponsor-off")
   if (bursting(request)) throw new Refusal(BURST_MESSAGE, 429, "station-ip-limit")
   const key = process.env.SPONSOR_KEY as Hex | undefined

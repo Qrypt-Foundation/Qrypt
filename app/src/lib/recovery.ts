@@ -4,7 +4,7 @@ import { askPasskey } from "@/lib/passkey"
 import { recoveryMessage, type RecoveryRecord } from "@/lib/recovery-format"
 import { seedControls } from "@/lib/keys"
 import { signerFromSeed, type Deployment } from "@/lib/qpay"
-import { API_BASE } from "@/lib/site"
+import { api } from "@/lib/api"
 import { fromHex, open, seal, toHex, type PasskeyKey } from "@/lib/vault/core"
 
 /** Fired after a recovery record is saved, so status displays can refresh. */
@@ -21,7 +21,7 @@ export async function uploadRecovery(account: Address, passkey: PasskeyKey, seed
   const ts = Date.now()
   const digest = hexToBytes(hashMessage(recoveryMessage(id, record, ts)))
   const signature = bytesToHex(await signerFromSeed(seed).sign(digest))
-  const res = await fetch(`${API_BASE}/api/recovery`, {
+  const res = await api("/api/recovery", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ id, record, ts, signature }),
@@ -31,14 +31,14 @@ export async function uploadRecovery(account: Address, passkey: PasskeyKey, seed
 }
 
 export async function hasRecovery(credentialId: string): Promise<boolean> {
-  const res = await fetch(`${API_BASE}/api/recovery?id=${recoveryId(credentialId)}`)
+  const res = await api(`/api/recovery?id=${recoveryId(credentialId)}`)
   return res.ok
 }
 
 /** Face ID on a new device: find a Qrypt passkey, fetch its record, decrypt, and check the key still owns the account. */
 export async function recoverWithPasskey(d: Deployment): Promise<{ account: Address; seed: Hex; passkey: PasskeyKey }> {
   const passkey = await askPasskey()
-  const res = await fetch(`${API_BASE}/api/recovery?id=${recoveryId(passkey.credentialId)}`)
+  const res = await api(`/api/recovery?id=${recoveryId(passkey.credentialId)}`)
   if (res.status === 404) throw new Error("This passkey has no Qrypt recovery saved. Restore from a backup file instead.")
   if (!res.ok) throw new Error(`Couldn't reach the recovery service (${res.status}).`)
   const { record } = (await res.json()) as { record: RecoveryRecord }

@@ -45,6 +45,11 @@ export function resolveNetwork(name: NetworkName): NetworkRecord {
 /** The active network. */
 export const network: NetworkRecord = resolveNetwork(activeNetworkName);
 export const chainIdHex: Hex = toHex(network.chainId);
+/** The network as the app names it to Qrypt's own service: a relaunch under the same chain ID is another one. */
+export const networkId = `${network.chainId}-${network.genesisHash.slice(2, 18)}`;
+export const NETWORK_HEADER = "x-qrypt-network";
+/** What a request to Qrypt's service carries. */
+export const forNetwork = { [NETWORK_HEADER]: networkId };
 /** "Hegotá devnet-0" */
 export const networkLabel = `Hegotá ${network.name}`;
 

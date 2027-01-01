@@ -4,7 +4,8 @@ import { identityV3, RUNTIME_V3 } from "../../packages/protocol/src/hegota-accou
 import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { json } from "./_account-auth.js"
 import { broadcast, chain, client, nonceTaken, reason, refused, signNext, spendNonce } from "./_chain.js"
-import { bookDrip, bursting, BURST_MESSAGE, clientIp, DRIP_LIMITS, dropDrip, limited } from "./_limits.js"
+import { bookDrip, bursting, BURST_MESSAGE, clientIp, DRIP_LIMITS, dropDrip, limited, moved } from "./_limits.js"
+import { fromElsewhere } from "./_network.js"
 import { TOP_UP_GAS } from "./_sponsor.js"
 import { serially } from "./_store.js"
 
@@ -26,6 +27,7 @@ const RESERVE_WEI = 3n * 10n ** 17n
  */
 export async function POST(request: Request): Promise<Response> {
   const until = Date.now() + SEND_MS
+  if (fromElsewhere(request)) return moved()
   const key = process.env.ONBOARD_KEY as Hex | undefined
   if (!key || privateKeyToAccount(key).address.toLowerCase() !== chain.onboard.toLowerCase()) {
     console.error("ONBOARD_KEY is not set, or is not the deployment's")

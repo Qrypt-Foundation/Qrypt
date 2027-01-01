@@ -67,6 +67,8 @@ export type View = {
    * clock.
    */
   state: { active: boolean; deployed: boolean; funds: bigint; block: number; time: number }
+  /** Qrypt has moved to another network since this page or extension was built. */
+  outdated?: boolean
   /** Set until the account can pay: whether onboarding is running, and why it last failed. */
   setup: { running: boolean; error?: string; retry(): Promise<void> } | null
   /**

@@ -297,6 +297,23 @@ scenario("a top-up that is lost after the station said yes", async (w) => {
   ok("one that landed is used, whatever else has come in");
 });
 
+scenario("Qrypt's service has moved to another network", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  assert.equal(await d.page.getByText("Qrypt has moved to a new network").count(), 0);
+  const asked = services.stationTxs.length;
+  // An extension reads its own network directly, so its wallet still opens. This page stands in for it.
+  services.network = "1-next";
+  await d.context.route("**/api/hegota", (route) => route.fallback({ headers: { ...route.request().headers(), "x-qrypt-network": "1-next" } }));
+  await d.visit();
+  assert.equal(await d.address(), address);
+  await d.see("Qrypt has moved to a new network", 30_000);
+  await d.review("1").catch(() => undefined);
+  await d.page.getByRole("alert").filter({ hasText: /./ }).first().waitFor();
+  assert.deepEqual([chain.offered.length, services.stationTxs.length], [0, asked], "nothing is signed away to a service on another network");
+  ok("the wallet says so by itself, and pays nothing through the new service");
+});
+
 scenario("a station that does not answer", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);

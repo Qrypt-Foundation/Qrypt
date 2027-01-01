@@ -426,7 +426,7 @@ The wallet shows the sentence. The API also sends a `code`.
 | `/api/onboard` | 429 `onboard-limit` | This network address created its wallets for the day |
 | `/api/onboard` | 503 `onboard-paused` | The onboarding wallet is out of test ETH, or a node refused its transaction. Look at its balance. It tries again by itself after 1 to 30 minutes |
 | `/api/faucet` | 429 or 503 `faucet-limit` | The account, the network address or the day has had its test ETH, or the onboarding wallet is down to the 0.3 it keeps for new wallets. Fund it |
-| `/api/onboard`, `/api/sponsor` | `network-moved`, or the same sentence | A page or an extension from before devnet-1 |
+| All but `GET /api/sponsor` | 409 `network-moved` | The page or extension was built for another network. Clients name theirs in `x-qrypt-network` since extension 0.6.5, and one that names none counts as devnet-1 (`app/api/_network.ts`). `GET /api/sponsor` names the service's network, and the wallet then shows a notice |
 | `/api/recovery`, `/api/push` | 401 | The key did not sign the request or no longer controls the account |
 | any | 502 | The API could not read the chain |
 | Node | `frame validation prefix exceeds gas limit` | The PROOF and VERIFY budgets total more than 100,000 gas |

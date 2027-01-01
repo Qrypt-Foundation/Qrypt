@@ -8,7 +8,8 @@ import { readFile } from "node:fs/promises";
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright";
 import { decodeFunctionData, encodeAbiParameters, erc20Abi, getAddress, keccak256, pad, toHex, type Address, type Hex } from "viem";
 import { deployment } from "../../packages/protocol/src/deployment.ts";
-import { CREATE2_DEPLOYER_ADDRESS, CREATE2_DEPLOYER_CODE_HASH, chainIdHex, network } from "../../packages/protocol/src/networks.ts";
+import { CREATE2_DEPLOYER_ADDRESS, CREATE2_DEPLOYER_CODE_HASH, NETWORK_HEADER, chainIdHex, network, networkId } from "../../packages/protocol/src/networks.ts";
+import { MOVED_MESSAGE } from "../../app/api/_network.ts";
 import { decodeClaim, decodeHegota, sigHash, type HegotaTx } from "../../packages/protocol/src/hegota.ts";
 import { verifyHegota } from "../../packages/protocol/src/hegota-sign.ts";
 import {
@@ -249,6 +250,8 @@ export class Services {
   refusal: (Refusal & { times?: number }) | null = null;
   /** Runs before a station request is judged: the moment something else moves the account. */
   before: (() => void) | null = null;
+  /** The network the service runs on. The real one refuses clients of any other (app/api/_network.ts). */
+  network = networkId;
   /** The service also submits what it paid for, once the top-up lands. Best effort, so off by default. */
   submits = false;
   /** Top-ups wait here instead of landing, while `slow`. */
@@ -302,7 +305,7 @@ export class Services {
       const t = terms();
       return {
         status: 200,
-        body: { mode: this.mode, sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: String(t.usdcPerEth), maxFeeWei: String(t.maxFeeWei), topUpFeeWei: String(t.topUpFeeWei) },
+        body: { network: this.network, mode: this.mode, sponsor: t.sponsor, usdc: t.usdc, usdcPerEth: String(t.usdcPerEth), maxFeeWei: String(t.maxFeeWei), topUpFeeWei: String(t.topUpFeeWei) },
       };
     }
     if (path === "/api/sponsor") {
@@ -366,7 +369,14 @@ export async function answer(route: Route, chain: Chain, services: Services) {
   const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: cors, body: JSON.stringify(body) }).catch(() => undefined);
   if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
   const body = request.method() === "GET" ? null : request.postDataJSON();
-  if (url.pathname === "/api/hegota" || url.origin === new URL(network.rpc).origin) {
+  const named = request.headers()[NETWORK_HEADER];
+  const direct = url.origin === new URL(network.rpc).origin;
+  if (direct ? named !== undefined : named !== services.network && !(url.pathname === "/api/sponsor" && request.method() === "GET")) {
+    // Sent to the node itself, the header would make a browser ask the node for permission first, which it does not give.
+    assert(!direct, "the node is told which network the wallet is for");
+    return json(url.pathname === "/api/hegota" ? { jsonrpc: "2.0", id: null, error: { code: -32600, message: MOVED_MESSAGE } } : { error: MOVED_MESSAGE, code: "network-moved" }, 409);
+  }
+  if (url.pathname === "/api/hegota" || direct) {
     chain.requests++;
     const one = ({ id, method, params }: { id: number; method: string; params?: unknown[] }) => {
       try {

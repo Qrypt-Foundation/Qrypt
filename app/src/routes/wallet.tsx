@@ -1182,6 +1182,17 @@ function Balance({
           {networkError}
         </p>
       )}
+      {view.outdated && (
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertTitle>Qrypt has moved to a new network</AlertTitle>
+          <AlertDescription>
+            {extension
+              ? "This extension is for the old one. Remove it, and install the current extension from qrypt.money. Your 24 words work there too."
+              : "This page is for the old one. Reload it to open the new one. Your 24 words work there too."}
+          </AlertDescription>
+        </Alert>
+      )}
       {view.rotateSoon && (
         <Alert>
           <TriangleAlert />

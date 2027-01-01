@@ -2,7 +2,8 @@ import { isAddress } from "viem"
 import { isPushEndpoint, pushMessage, type PushRecord } from "../src/lib/push-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
 import { stands } from "./_chain.js"
-import { bursting, BURST_MESSAGE, clientIp, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp } from "./_limits.js"
+import { bursting, BURST_MESSAGE, clientIp, moved, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp } from "./_limits.js"
+import { fromElsewhere } from "./_network.js"
 import { subscribe } from "./_push.js"
 import { keepsRecords } from "./_store.js"
 
@@ -22,6 +23,7 @@ export const config = { maxDuration: 30 }
  * deletes the record.
  */
 export async function POST(request: Request): Promise<Response> {
+  if (fromElsewhere(request)) return moved()
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   if (!keepsRecords()) return json({ error: "notifications are not set up on this site" }, 500)
   const body = await signedBody<{ record: PushRecord; ts: unknown; auth: unknown }>(request)

@@ -3,6 +3,7 @@ import { isIPv6 } from "node:net"
 import type { Address, Hex } from "viem"
 import { json } from "./_account-auth.js"
 import { chain } from "./_chain.js"
+import { MOVED_MESSAGE } from "./_network.js"
 import { peek, update } from "./_store.js"
 
 /** Limits per network (IP address) for the test-asset services. The sponsor's own budget is in `_budget.ts`. */
@@ -14,8 +15,7 @@ export const limitsPath = (name: string) => `${process.env.LIMITS_PREFIX ?? "lim
 
 /** A refusal the UI shows as is: `error` is the sentence for the user and `code` says which limit it was. */
 export type LimitCode = "onboard-limit" | "onboard-paused" | "faucet-limit" | "network-moved" | "unsure" | "sponsor-cap" | "sponsor-account-limit" | "station-ip-limit" | "sponsor-off" | "stale" | "richer"
-/** For a page or an extension built for the network before this one. */
-export const MOVED_MESSAGE = "Qrypt has moved to a new network. Reload this page, or install the current extension from qrypt.money and remove the old one."
+export const moved = () => limited(MOVED_MESSAGE, "network-moved", 409)
 export const limited = (error: string, code: LimitCode, status: number) => json({ error, code }, status)
 
 /**
