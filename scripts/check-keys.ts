@@ -6,12 +6,17 @@ import { concat, keccak256, slice, toHex, type Hex } from "viem";
 import { STANDARD_SIGNING_LIMIT } from "../packages/lean/hegota/protocol.ts";
 
 const local = new Map<string, string>();
+const storage = {
+  getItem: (k: string) => local.get(k) ?? null,
+  setItem: (k: string, v: string) => void local.set(k, v),
+  removeItem: (k: string) => void local.delete(k),
+};
+// As in a browser, its keys are what is stored in it.
 Object.assign(globalThis, {
-  localStorage: {
-    getItem: (k: string) => local.get(k) ?? null,
-    setItem: (k: string, v: string) => void local.set(k, v),
-    removeItem: (k: string) => void local.delete(k),
-  },
+  localStorage: new Proxy(storage, {
+    ownKeys: () => [...local.keys()],
+    getOwnPropertyDescriptor: (_, k) => (local.has(String(k)) ? { value: local.get(String(k)), enumerable: true, configurable: true } : undefined),
+  }),
 });
 Object.defineProperty(navigator, "locks", { value: { request: (_: string, fn: () => unknown) => fn() }, configurable: true });
 // There is no Worker here, and the key code says so every time, which counts the keys it derives.
@@ -117,6 +122,21 @@ test("a key at its signing limit still signs a rotation, several times over, and
   assert.equal(Number(localStorage.getItem(counter)), STANDARD_SIGNING_LIMIT - 30, "each request counts, a repeat after a silent worker too");
   localStorage.setItem(counter, String(STANDARD_SIGNING_LIMIT));
   await assert.rejects(store.sign(key, tx, next), /every signature it safely can/);
+});
+
+test("signatures a key made on an earlier network count against its limit too", async () => {
+  const { store, key } = await at(0);
+  const digest = (keccak256("0x01") + "0011223344556677") as Hex;
+  const name = ".usage." + keccak256(key.pk);
+  const before = "qrypt-hegota-1-1234567812345678-lean160-v1" + name;
+  localStorage.setItem(profile + name, "5");
+  localStorage.setItem(before, String(STANDARD_SIGNING_LIMIT - 32 - 7));
+  await store.signDigest(key, digest);
+  assert.deepEqual([localStorage.getItem(profile + name), localStorage.getItem(before)], ["7", String(STANDARD_SIGNING_LIMIT - 39)], "each network keeps its own count");
+  await assert.rejects(store.signDigest(key, digest), /reached its signing limit/);
+  localStorage.removeItem(before);
+  await store.signDigest(key, digest);
+  localStorage.removeItem(profile + name);
 });
 
 test("a signature the WebAssembly hashes got wrong is made again within the same counted request", async () => {

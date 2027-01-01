@@ -1301,6 +1301,14 @@ const subscribe = (who: Key, name: string, ip = `198.18.2.${++writer}`) => {
   for (let i = 0; i < 10; i++) await subscribe(alice, `browser-${i}`);
   const kept = [...blob.blobs].filter(([p]) => p === PUSH_PATH).flatMap(([, b]) => (JSON.parse(b.body) as Subscriptions).records).map((r) => JSON.stringify(r));
   check(kept.length === MAX_SUBSCRIPTIONS && kept.some((b) => b.includes("browser-9")) && !kept.some((b) => b.includes("browser-1\"") || b.includes("browser-0\"")), `S7: an account keeps its ${MAX_SUBSCRIPTIONS} newest subscriptions`);
+  const doc = blob.blobs.get(PUSH_PATH)!;
+  const { records } = JSON.parse(doc.body) as Subscriptions;
+  const unnamed = { ...records[0], network: undefined, subscription: { ...records[0].subscription, endpoint: records[0].subscription.endpoint + "-old" } };
+  doc.body = JSON.stringify({ records: [{ ...unnamed, account: bob.address }, { ...unnamed, account: acct(970), network: "1-before" }] });
+  await subscribe(bob, "browser-b");
+  const after = (JSON.parse(blob.blobs.get(PUSH_PATH)!.body) as Subscriptions).records;
+  check(after.length === 2 && !after.some((r) => r.network === "1-before") && after[1].network === networkId, "a subscription names its network, one without a name is from devnet-1, and those of another network are dropped");
+  blob.blobs.set(PUSH_PATH, { ...blob.blobs.get(PUSH_PATH)!, body: JSON.stringify({ records }) });
   const eleventh = await subscribe(alice, "browser-10");
   check(eleventh.status === 429, `N1: an account writes ten records a day, from any network (${told(eleventh)})`);
   limits.forgetCounts();
