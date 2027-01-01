@@ -427,7 +427,7 @@ scenario("nodes that disagree", async (w) => {
   assert.notEqual(await d.feeLine(), line, "the higher fee is reviewed, not assumed");
   await d.sign();
   await d.settled(address, (e) => e.status === "included" && e.nonce === "2");
-  const [low, high] = chain.offered.slice(before).map(decodeHegota);
+  const [low, high] = chain.offered.slice(before).map((raw) => decodeHegota(raw));
   assert.equal(low.nonce, high.nonce);
   assert(high.maxFee * 10n > low.maxFee * 11n && high.priorityFee * 10n > low.priorityFee * 11n);
   ok("an underpriced answer is followed by one that offers over a tenth more, at the same nonce");

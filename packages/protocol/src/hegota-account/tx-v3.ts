@@ -1,13 +1,14 @@
-// Frame transactions for Qrypt account v3 on Hegotá devnet-1, in the public mempool's recognized shapes
-// (EIP-8141 at 19ca3abf, the commit devnet-1 pins). Browser-safe: viem and the offline
+// Frame transactions for Qrypt account v3, in the public mempool's recognized shapes. Browser-safe: viem and the offline
 // codec only. No RPC, keys, signing or broadcast.
 import { encodeFunctionData, erc20Abi, isAddress, isHex, size, toHex, type Address, type Hex } from "viem";
 import {
+  ENVELOPE,
   LEANSPHINCS_PROOF_GAS,
   SECP256K1_PROOF_GAS,
   maxGas,
   leanProofFrame,
   secpProofFrame,
+  type Envelope,
   type HegotaTx,
   type ProofFrame,
 } from "../hegota.js";
@@ -89,6 +90,8 @@ export interface StationTerms extends SponsorTerms {
 }
 
 export interface BuildV3Params {
+  /** The transaction rules to build for. The active network's by default. */
+  envelope?: Envelope;
   chainId: bigint;
   account: Address;
   /** The account's current 40-byte leanSPHINCS key, as `signer()` returns it. */
@@ -302,7 +305,7 @@ function draft(p: BuildV3Params, repay: bigint, maxFee: bigint): HegotaTx {
   if (maxFeePerGas <= 0n) throw Error("Expected a positive max fee per gas.");
   if (tip < 0n || tip > maxFeePerGas) throw Error("The tip must be between zero and the max fee per gas.");
   const tx: HegotaTx = {
-    revision: hegotaFixture.envelope,
+    revision: p.envelope ?? ENVELOPE,
     chainId: p.chainId,
     nonce: p.nonce,
     sender: account,
