@@ -946,6 +946,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           throw Error("A move of this wallet went on in another tab meanwhile. Read what it says now before you remove it.")
         const going = siblings()
         accounts.push(...going.flatMap((n) => readMeta(n)?.address ?? []))
+        // First, since a page that closes halfway must not leave a site connected to a wallet that is gone.
+        await forgetSites(accounts)
         const goes = (a?: Address) => !!a && accounts.some((g) => isAddressEqual(g, a))
         for (const n of ctx.slots().filter((n) => !going.includes(n))) {
           if (goes(readMove(n)?.account)) clearMove(n)
@@ -959,8 +961,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
             })
           )
         }
-        // First, since a page that closes halfway must not leave a site connected to a wallet that is gone.
-        await forgetSites(accounts)
         for (const n of going) {
           await ctx.vaultAt(n).keyStore.clear()
           removeSlot(n)
