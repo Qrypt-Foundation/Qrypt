@@ -3,7 +3,8 @@ import { isIos, isStandalone } from "@/hooks/use-media-query"
 import { pushMessage, type PushRecord } from "@/lib/push-format"
 import { profile } from "@/lib/hegota/profile"
 import { keep } from "@/lib/storage"
-import { API_BASE, VAPID_PUBLIC_KEY } from "@/lib/site"
+import { api } from "@/lib/api"
+import { VAPID_PUBLIC_KEY } from "@/lib/site"
 import type { Auth } from "@/lib/wallet/driver"
 
 /**
@@ -95,7 +96,7 @@ async function subscribe(
   }
   const ts = Date.now()
   const auth = await authorize(pushMessage(record, ts))
-  const res = await fetch(`${API_BASE}/api/push`, {
+  const res = await api("/api/push", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ record, ts, auth }),

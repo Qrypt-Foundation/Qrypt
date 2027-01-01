@@ -2,7 +2,8 @@ import { isAddress, isHex, keccak256, size, type Address, type Hex } from "viem"
 import { recoveryMessage, type RecoveryRecord } from "../src/lib/recovery-format.js"
 import { accountSigned, freshTimestamp, json, signedBody } from "./_account-auth.js"
 import { stands } from "./_chain.js"
-import { bursting, BURST_MESSAGE, clientIp, grantOf, listedPerAccount, LOOKUPS_MESSAGE, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
+import { bursting, BURST_MESSAGE, clientIp, grantOf, listedPerAccount, LOOKUPS_MESSAGE, moved, RECORDS_LIMIT_MESSAGE, recordsPerAccount, recordsPerIp, takeLookup } from "./_limits.js"
+import { fromElsewhere } from "./_network.js"
 import { keepsRecords, peek, update } from "./_store.js"
 
 export const config = { maxDuration: 30 }
@@ -120,6 +121,7 @@ async function list(id: Hex): Promise<void> {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  if (fromElsewhere(request)) return moved()
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   if (!keepsRecords()) return json({ error: "passkey recovery is not set up on this site" }, 500)
   const id = new URL(request.url).searchParams.get("id")
@@ -139,6 +141,7 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  if (fromElsewhere(request)) return moved()
   if (bursting(request)) return json({ error: BURST_MESSAGE }, 429)
   if (!keepsRecords()) return json({ error: "passkey recovery is not set up on this site" }, 500)
   const body = await signedBody<{ id: unknown; record: unknown; ts: unknown; auth: unknown; member: { account?: unknown; auth?: unknown } }>(request)

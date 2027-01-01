@@ -1,6 +1,7 @@
 import "../../packages/protocol/src/deployment.js" // Refuses to load on another network's deployment.
 import { decodeHegota } from "../../packages/protocol/src/hegota.js"
 import { network } from "../../packages/protocol/src/networks.js"
+import { fromElsewhere, MOVED_MESSAGE } from "./_network.js"
 
 /**
  * The browser's only way to the active Hegotá network's RPC (the public endpoint sends no CORS headers). One fixed upstream, no
@@ -129,6 +130,7 @@ function batchOf(body: unknown[]): { jsonrpc: "2.0"; id: number; method: string;
 export async function POST(req: Request) {
   const fail = (message: string, status: number) =>
     Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status })
+  if (fromElsewhere(req)) return fail(MOVED_MESSAGE, 409)
   if (!req.headers.get("content-type")?.startsWith("application/json")) return fail("JSON required", 415)
   const text = await req.text()
   if (text.length > MAX_BODY_CHARS) return fail("Request too large", 413)

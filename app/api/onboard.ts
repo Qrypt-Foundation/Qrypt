@@ -4,7 +4,8 @@ import { PK_LEN } from "../../packages/lean/hegota/protocol.js"
 import { CREATE2_DEPLOYER, deployCalldataV3, identityV3 } from "../../packages/protocol/src/hegota-account/v3.js"
 import { json } from "./_account-auth.js"
 import { blockOf, broadcast, chain, chainFor, client, eoaPrice, hasCode, hasReceipt, NONCE_RACE_MS, nonceTaken, reason, refused, signNext, usdcOf, spendNonce, type Call, type Signed } from "./_chain.js"
-import { bookGrants, bursting, BURST_MESSAGE, clientIp, knownFull, limited, MOVED_MESSAGE, ONBOARD_LIMIT_MESSAGE, recentGrants, settleGrants, type Booking, type Grant } from "./_limits.js"
+import { bookGrants, bursting, BURST_MESSAGE, clientIp, knownFull, limited, moved, ONBOARD_LIMIT_MESSAGE, recentGrants, settleGrants, type Booking, type Grant } from "./_limits.js"
+import { fromElsewhere } from "./_network.js"
 import { serially } from "./_store.js"
 
 export const config = { maxDuration: 60 }
@@ -347,6 +348,7 @@ async function landed(account: Address, want: Want, hash: Hex | null, until: num
  */
 export async function POST(request: Request): Promise<Response> {
   const until = Date.now() + WAIT_MS
+  if (fromElsewhere(request)) return moved()
   const key = process.env.ONBOARD_KEY as Hex | undefined
   if (!key) {
     console.error("ONBOARD_KEY is not set")
@@ -366,7 +368,7 @@ export async function POST(request: Request): Promise<Response> {
     return json({ error: "expected a JSON body" }, 400)
   }
   // Devnet-0's keys had 36 bytes, so this is a page or an extension from before the move.
-  if (isHex(pk) && size(pk) === 36) return limited(MOVED_MESSAGE, "network-moved", 400)
+  if (isHex(pk) && size(pk) === 36) return moved()
   if (!isHex(pk) || size(pk) !== PK_LEN) return json({ error: `pk must be ${PK_LEN} bytes of hex` }, 400)
 
   const { address: account } = identityV3(pk)

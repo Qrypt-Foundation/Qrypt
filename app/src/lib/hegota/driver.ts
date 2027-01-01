@@ -55,7 +55,8 @@ import type { Currency } from "../wallet/intents"
 import { random, type PasskeyKey, type VaultApi } from "../vault/core"
 import { askPasskey, createPasskey } from "../passkey"
 import { recoveryMessage, type RecoveryRecord } from "../recovery-format"
-import { API_BASE } from "../site"
+import { api } from "../api"
+import { networkId } from "../../../../packages/protocol/src/networks"
 import { findRoute, quote as poolQuote, swapCalls } from "../swap"
 import { minOut, NATIVE } from "../uniswap-v4"
 import { keys, exclusive, phraseId, pool, profile, KEY_LIMIT, type Key, type Wallet } from "./keys"
@@ -466,6 +467,11 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
 const json = async (res: Response) =>
   (await res.json().catch(() => ({}))) as Record<string, unknown>
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined)
+/** The service's sentence, if this refusal has one for the user. */
+const worded = async (res: Response) => {
+  const body = await json(res)
+  return text(body.code) && text(body.error)
+}
 
 /** The service answered, and it was not a yes, so it holds nothing. Any other failure may hide a yes. */
 class Answered extends Error {}
@@ -477,7 +483,7 @@ class Stale extends Refused {}
 class Richer extends Refused {}
 /** Asks a sponsoring service about a signed transaction. A refusal is worded for the user to read. */
 async function askSponsor(path: string, tx: Hex, held?: string) {
-  const res = await fetch(API_BASE + path, {
+  const res = await api(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ tx, held }),
@@ -489,6 +495,7 @@ async function askSponsor(path: string, tx: Hex, held?: string) {
   if (code === "stale") throw new Stale("The gas station does not fund this transaction any more, so it has not gone out. Review it again.")
   if (code === "richer") throw new Richer(REPRICE)
   if (code === "sponsor-off") terms = undefined
+  if (code === "network-moved") throw new Refused(text(body.error))
   const reason = refusal(code, text(body.error))
   // No answer, or one that says the transaction may be funded: like any lost answer, someone may hold it now.
   if (!res || code === "unsure") throw Error(reason)
@@ -517,15 +524,20 @@ async function cosign(signed: HegotaTx) {
 const TERMS_MS = 60_000
 let terms: { at: number; value: SponsorTerms } | undefined
 let asking: Promise<SponsorTerms | null> | undefined
+/** Qrypt's service runs on another network now, so this build is an old one. */
+let outdated = false
 /** `GET /api/sponsor`, read again every minute. Null while the service cannot be read, or names another sponsor. */
 async function sponsorTerms() {
   if (terms && Date.now() - terms.at < TERMS_MS) return terms.value
   return (asking ??= askTerms().finally(() => (asking = undefined)))
 }
 async function askTerms() {
-  const value = await fetch(API_BASE + "/api/sponsor", { signal: AbortSignal.timeout(15_000) })
+  const value = await api("/api/sponsor", { signal: AbortSignal.timeout(15_000) })
     .then((res) => (res.ok ? res.json() : null))
-    .then(parseTerms)
+    .then((body: { network?: unknown } | null) => {
+      if (body) outdated = typeof body.network === "string" && body.network !== networkId
+      return outdated ? null : parseTerms(body)
+    })
     .catch(() => null)
   const ours =
     value && isAddressEqual(value.sponsor as Address, sponsor) && isAddressEqual(value.usdc as Address, usdc.address)
@@ -626,7 +638,7 @@ class Limited extends Error {}
  * comes back as the service's own sentence.
  */
 async function onboard(pk: Hex, deploy: boolean | undefined) {
-  const res = await fetch(API_BASE + "/api/onboard", {
+  const res = await api("/api/onboard", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ pk, deploy }),
@@ -704,7 +716,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     const message = recoveryMessage(id, record, ts)
     const auth = await sign(message)
     const put = (member?: { account: Address; auth: { pk: Hex; signature: Hex } }) =>
-      fetch(API_BASE + "/api/recovery", {
+      api("/api/recovery", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id, record, ts, auth, member }),
@@ -712,14 +724,14 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     let res = await put()
     // A passkey that already recovers other accounts takes a new one only with a co-signature from one of them.
     if (res.status === 403) res = await put(await memberFor(passkey, id, account, message))
-    if (!res.ok) throw Error("Recovery upload failed. Keep your recovery phrase.")
+    if (!res.ok) throw Error((await worded(res)) ?? "Recovery upload failed. Keep your recovery phrase.")
   }
   /**
    * An account the passkey already recovers, signing `message` with its current key. The passkey opens its phrase, so any
    * of them will do; the open account is asked first because its key is at hand.
    */
   async function memberFor(passkey: PasskeyKey, id: Hex, joining: Address, message: string) {
-    const res = await fetch(API_BASE + "/api/recovery?id=" + id)
+    const res = await api("/api/recovery?id=" + id)
     const { records } = (res.ok ? await res.json() : { records: [] }) as { records: RecoveryRecord[] }
     const others = records.filter((r) => !isAddressEqual(r.account, joining))
     const open = (await store.current()).key
@@ -879,14 +891,12 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
     },
     async recover() {
       const passkey = await askPasskey()
-      const res = await fetch(
-        API_BASE + "/api/recovery?id=" + recoveryId(passkey.credentialId)
-      )
+      const res = await api("/api/recovery?id=" + recoveryId(passkey.credentialId))
       if (res.status === 404)
         throw Error(
           "This passkey has no Hegotá recovery. Restore with your recovery phrase instead."
         )
-      if (!res.ok) throw Error("Could not reach Qrypt recovery. Try again.")
+      if (!res.ok) throw Error((await worded(res)) ?? "Could not reach Qrypt recovery. Try again.")
       const { records } = (await res.json()) as { records: RecoveryRecord[] }
       const phrases = new Set<Hex>()
       for (const record of records) {
@@ -1436,6 +1446,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         state: { active: ready, deployed: state.active, funds: state.funds, block: state.block, time: Number(tip.timestamp) * 1000 + ahead },
         setup,
         restore,
+        outdated,
         attempt: attempt && {
           ...attempt,
           gone: attempt.kind === "sweep" && !!attempt.to && slotOf(attempt.to) === undefined,
@@ -1539,7 +1550,7 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         },
         authorize,
         async testEth() {
-          const res = await fetch(API_BASE + "/api/faucet", {
+          const res = await api("/api/faucet", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ account: key.account, pk: state.active ? undefined : key.pk }),

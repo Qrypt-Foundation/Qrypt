@@ -32,7 +32,8 @@ import {
 } from "../packages/protocol/src/hegota-account/index.ts";
 import { authMessage40, authorizeAccount } from "../packages/protocol/src/hegota-account/server.ts";
 import { deployment } from "../packages/protocol/src/deployment.ts";
-import { network } from "../packages/protocol/src/networks.ts";
+import { NETWORK_HEADER, network, networkId } from "../packages/protocol/src/networks.ts";
+import { fromElsewhere } from "../app/api/_network.ts";
 import { recoveryMessage, type RecoveryRecord } from "../app/src/lib/recovery-format.ts";
 import { findRoute, swapCalls } from "../app/src/lib/swap.ts";
 import { pushMessage, type PushRecord } from "../app/src/lib/push-format.ts";
@@ -780,7 +781,36 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
   check((await join(pk, ip)).status === 200 && (await join(NEW[1], "198.18.0.2")).status === 200, "an account with 1 test USDC needs no grant, and another network goes on");
   check((await call(onboard.POST, "POST", { pk: "0x" + "11".repeat(39) })).status === 400 && (await call(onboard.POST, "POST", null)).status === 400, "onboard refuses a key of another size and an empty body");
   const old = await call(onboard.POST, "POST", { pk: "0x" + "11".repeat(36) });
-  check(is(old, 400, "network-moved") && /moved to a new network/.test(old.body.error), `a devnet-0 key is told that Qrypt has moved (${told(old)})`);
+  check(is(old, 409, "network-moved") && /moved to a new network/.test(old.body.error), `a devnet-0 key is told that Qrypt has moved (${told(old)})`);
+}
+{
+  // An installed extension does not update itself. Built for another network, it must not get anything set up on this one.
+  reset();
+  const here = networkId;
+  const routes: [string, () => ReturnType<typeof call>, (network?: string) => ReturnType<typeof call>][] = (
+    [
+      ["onboard", onboard.POST, "POST", { pk: "0x" + "12".repeat(40) }],
+      ["faucet", faucet.POST, "POST", { account: alice.address }],
+      ["station", station.POST, "POST", { tx: "0x06" }],
+      ["sponsor", sponsor.POST, "POST", { tx: "0x06" }],
+      ["push", push.POST, "POST", {}],
+      ["recovery", recovery.PUT, "PUT", {}],
+      ["recovery", recovery.GET, "GET", undefined],
+      ["hegota", relay.POST, "POST", { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }],
+    ] as const
+  ).map(([name, handler, method, body]) => [name, () => call(handler, method, body), (network) => call(handler, method, body, { network })]);
+  const spentBefore = node.accepted.length;
+  for (const [name, unnamed, from] of routes) {
+    const other = await from("702633017-1234567812345678");
+    const own = await from(here);
+    const message = name === "hegota" ? other.body.error.message : other.body.error;
+    check(other.status === 409 && /moved to a new network/.test(message) && (name === "hegota" || other.body.code === "network-moved"), `/api/${name} tells a client of another network that Qrypt has moved`);
+    check(own.status !== 409 && (await unnamed()).status !== 409, "  and serves its own, also one from before clients named their network");
+  }
+  check(node.accepted.length - spentBefore <= 4, "nothing was sent for the other network");
+  const ask = (network?: string) => new Request("http://localhost/api", { headers: network ? { [NETWORK_HEADER]: network } : {} });
+  check(fromElsewhere(ask(), "1-next") && fromElsewhere(ask(here), "1-next") && !fromElsewhere(ask("1-next"), "1-next"), "on the next network, a client that names none is one of devnet-1, and is told so");
+  check((await call(sponsor.GET, "GET")).body.network === here, "GET /api/sponsor, which Vercel answers for everyone, names the network itself");
 }
 {
   // A refused grant costs two store writes, so the next ones wait.

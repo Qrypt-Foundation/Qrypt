@@ -2,6 +2,7 @@
 // browser subscribes through the real push service, and /api/push accepts the subscription signed by the account's
 // leanSPHINCS key (no transaction). A subscription with a forged signature is refused. Then notifications go off.
 // Needs a dev server: SPONSOR_KEY=… ONBOARD_KEY=… pnpm --filter app exec vite --port 5180 (BLOB_READ_WRITE_TOKEN from .env.local).
+import { forNetwork } from "../packages/protocol/src/networks.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,14 +43,14 @@ try {
     shot: await shot(p, "push-on"),
   });
 
-  const forged = await p.evaluate(async ({ record, pkLen, sigLen }) => {
+  const forged = await p.evaluate(async ({ record, pkLen, sigLen, forNetwork }) => {
     const r = await fetch("/api/push", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...forNetwork },
       body: JSON.stringify({ record, ts: Date.now(), auth: { pk: "0x" + "11".repeat(pkLen), signature: "0x" + "00".repeat(sigLen) } }),
     });
     return r.status;
-  }, { record: body.record, pkLen: PK_LEN, sigLen: SIG_LEN });
+  }, { record: body.record, pkLen: PK_LEN, sigLen: SIG_LEN, forNetwork });
   assert(forged === 401 || forged === 403, "forged push registration answered " + forged);
   step("a subscription not signed by the account's key is refused", { status: forged });
 

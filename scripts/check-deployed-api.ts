@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { sha256, toHex, type Address, type Hex } from "viem";
-import { chainIdHex, networkLabel } from "../packages/protocol/src/networks.ts";
+import { chainIdHex, forNetwork, networkLabel } from "../packages/protocol/src/networks.ts";
 import { erc20TransferCall } from "../packages/protocol/src/hegota-account/index.ts";
 import { authMessage40 } from "../packages/protocol/src/hegota-account/server.ts";
 import { LeanSphincs, SEED_LEN, signDigest } from "../packages/lean/hegota/protocol.ts";
@@ -13,7 +13,7 @@ import { recoveryMessage, type RecoveryRecord } from "../app/src/lib/recovery-fo
 import { SPONSOR, USDC, accountOf, assertIncluded, leanAccount, receiptOf, sendV3, type Read } from "./lib/hegota-v3.ts";
 
 const BASE = process.env.QRYPT_BASE ?? "https://www.qrypt.money";
-const headers = { "content-type": "application/json", ...(process.env.QRYPT_COOKIE ? { cookie: process.env.QRYPT_COOKIE } : {}) };
+const headers = { "content-type": "application/json", ...forNetwork, ...(process.env.QRYPT_COOKIE ? { cookie: process.env.QRYPT_COOKIE } : {}) };
 /**
  * Making a key or a signature can take longer than a server keeps an idle connection, and Node then fails on the closed one where
  * a browser opens another. Every endpoint here can be asked twice.
