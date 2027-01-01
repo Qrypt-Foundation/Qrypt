@@ -33,6 +33,11 @@ const split = (name: string, script: string, shares: number) => {
 };
 split("wallet", "scripts/e2e-wallet-offline.ts", 5);
 split("lifecycle", "scripts/e2e-lifecycle-offline.ts", 4);
+// The same wallet on the rules expected on devnet-2, built for them. Every kind of transaction once. The whole suite runs the same way.
+const NEXT = ["create and pay", "rotate the key", "replace phrase", "two devices before", "swap through", "a dapp request", "a top-up that is lost"];
+BROWSER["Browser: wallet on the next network's rules"] = [
+  `tsx scripts/with-rules.ts 8141-tree-hash-b02c5f5f -- bash -c 'pnpm --filter app build && tsx scripts/e2e-wallet-offline.ts ${NEXT.map((name) => JSON.stringify(name)).join(" ")}'`,
+];
 
 const args = process.argv.slice(2);
 if (args[0] === "--groups") {
