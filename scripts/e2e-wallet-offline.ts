@@ -260,6 +260,43 @@ scenario("the page closes between the top-up and the submit", async (w) => {
   ok("and when the top-up never comes, sending again works and pays once");
 });
 
+scenario("a top-up that is lost after the station said yes", async (w) => {
+  const { chain, services, d } = w;
+  const { address } = await funded(w);
+  services.slow = true;
+  await d.review("1");
+  await d.sign();
+  await wait("the station's yes", async () => (await d.journal(address))[0]?.seen === "held");
+  const [lost] = services.owed.splice(0);
+  chain.fund(address, 10n ** 15n);
+  chain.head++;
+  await d.visit();
+  await d.page.waitForTimeout(8_000);
+  assert.equal(chain.offered.length, 0, "the first bytes repay a top-up that never came, so the user's own test ETH must not send them");
+  chain.head += LATE_BLOCKS + 1;
+  await d.visit();
+  await d.see("it may still arrive");
+  await d.review("1");
+  assert.match(await d.feeLine(), /^Maximum network fee/);
+  await d.sign();
+  await d.settled(address, (e) => e.status === "included");
+  assert.deepEqual([chain.held(USDC, RECIPIENT), chain.held(USDC, address)], [UNIT, 99n * UNIT], "one payment, one fee");
+  ok("other test ETH does not stand in for it, and a new review pays once");
+
+  // One that does land, with other test ETH beside it.
+  chain.eth.set(address, 0n);
+  chain.head++;
+  await d.review("1");
+  await d.sign();
+  await wait("the second yes", () => services.owed.length === 1);
+  chain.fund(address, 10n ** 15n);
+  services.land();
+  await d.settled(address, (e) => e.status === "included" && e.nonce === "2");
+  assert.equal(chain.held(USDC, RECIPIENT), 2n * UNIT);
+  assert(lost.amount > 0n);
+  ok("one that landed is used, whatever else has come in");
+});
+
 scenario("a station that does not answer", async (w) => {
   const { chain, services, d } = w;
   const { address } = await funded(w);

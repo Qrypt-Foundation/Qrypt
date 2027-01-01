@@ -63,6 +63,8 @@ export class Chain {
   apart = false;
   /** Every eth_sendRawTransaction, and the refusals the next ones get from nodes that know less, or are slower. */
   offered: Hex[] = [];
+  /** Top-ups of the gas station that have landed, by their hash. */
+  transfers = new Set<string>();
   refusals: string[] = [];
   /** Tokens whose balance reads fail, as when an upstream times out. */
   unreadable = new Set<Address>();
@@ -214,6 +216,7 @@ export class Chain {
       case "eth_sendRawTransaction":
         return this.submit(a as Hex);
       case "eth_getTransactionReceipt": {
+        if (this.transfers.has(lower(a as string))) return { transactionHash: lower(a as string), blockNumber: quantity(this.head), blockHash: hashOf(this.head), status: "0x1" };
         const m = this.mined.find((x) => x.hash === lower(a as string));
         return m
           ? {
@@ -250,7 +253,7 @@ export class Services {
   submits = false;
   /** Top-ups wait here instead of landing, while `slow`. */
   slow = false;
-  owed: { to: Address; amount: bigint; raw: Hex }[] = [];
+  owed: { to: Address; amount: bigint; raw: Hex; hash: Hex }[] = [];
   onboardRefuses: ((account: Address) => boolean) | null = null;
   /** Recovery records by passkey id, as app/api/recovery.ts keeps them, without its signature checks. */
   private recovery = new Map<string, { account: Address }[]>();
@@ -260,7 +263,8 @@ export class Services {
     this.chain = chain;
   }
   land() {
-    for (const { to, amount, raw } of this.owed.splice(0)) {
+    for (const { to, amount, raw, hash } of this.owed.splice(0)) {
+      this.chain.transfers.add(hash);
       this.chain.fund(to, amount);
       if (!this.submits) continue;
       try {
@@ -347,7 +351,7 @@ export class Services {
     const extra = topUp - this.owed.filter((o) => o.to === account).reduce((s, o) => s + o.amount, 0n);
     const hash = sigHash(tx);
     if (extra <= 0n) return { status: 200, body: { account, hash, topUp: { sent: false } } };
-    this.owed.push({ to: account, amount: extra, raw });
+    this.owed.push({ to: account, amount: extra, raw, hash: keccak256(hash) });
     if (!this.slow) this.land();
     return { status: 200, body: { account, hash, topUp: { sent: true, hash: keccak256(hash), amount: String(extra) } } };
   }
@@ -407,7 +411,7 @@ export async function choosePassword(page: Page, action: string, password = PASS
 export const opened = async (page: Page, timeout = 240_000) =>
   lower((await page.getByRole("button", { name: "Copy wallet address", exact: true }).first().getAttribute("title", { timeout }))!);
 
-export type Entry = { hash: Hex; raw?: Hex; kind: string; status: string; via?: string; fee?: string; label: string; nonce: string };
+export type Entry = { hash: Hex; raw?: Hex; kind: string; status: string; via?: string; fee?: string; label: string; nonce: string; seen?: string };
 const journalKey = (account: Address) => `${profile}.activity.${getAddress(account)}`;
 
 /** One browser profile: its own storage, the shared chain and services behind it. */
