@@ -8,6 +8,7 @@ import {
   maxGas,
   leanProofFrame,
   secpProofFrame,
+  senderTarget,
   type Envelope,
   type HegotaTx,
   type ProofFrame,
@@ -226,19 +227,20 @@ const verifyFrame = (flags: 1 | 2 | 3, target: Address | null, execution: bigint
 const zeroSignature = toHex(new Uint8Array(hegotaFixture.signatureBytes));
 
 function frames(p: BuildV3Params, account: Address, repay: bigint): ProofFrame[] {
+  const self = senderTarget(p.envelope ?? ENVELOPE, account);
   const pay = p.payment;
   const proofs = [p.publicKey, ...(p.extraProofs ?? [])].map((pk) => ({ ...leanProofFrame(key40(pk), zeroSignature), execution: GAS_V3.proof }));
   const prefix =
     pay.kind === "sponsor"
-      ? [...proofs, secpProofFrame(lower(pay.sponsor)), verifyFrame(2, null, GAS_V3.verify), verifyFrame(1, lower(pay.sponsor), GAS_V3.pay)]
-      : [...proofs, verifyFrame(3, null, GAS_V3.verify)];
+      ? [...proofs, secpProofFrame(lower(pay.sponsor)), verifyFrame(2, self, GAS_V3.verify), verifyFrame(1, lower(pay.sponsor), GAS_V3.pay)]
+      : [...proofs, verifyFrame(3, self, GAS_V3.verify)];
   const repayFrame: ProofFrame[] = pay.kind === "self" ? [] : [repayFrameV3(pay, repay)];
   const calls = p.calls.map((c, i): ProofFrame => {
     const plain = c.data === "0x";
     return {
       mode: 2,
       flags: p.atomic && i < p.calls.length - 1 ? 4 : 0,
-      target: c.to === null || same(c.to, account) ? null : lower(c.to),
+      target: c.to === null || same(c.to, account) ? self : lower(c.to),
       execution: c.execution ?? (plain ? GAS_V3.send : GAS_V3.call),
       state: c.state ?? (plain ? GAS_V3.sendState : GAS_V3.callState),
       value: c.value,

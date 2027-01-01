@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { before, describe, it } from "node:test";
 import { concat, encodeFunctionResult, keccak256, toHex, type Address, type Hex } from "viem";
 import { LeanSphincs, signDigest } from "../../../lean/hegota/protocol.js";
-import { maxGas, sigHash, type HegotaTx, type ProofFrame } from "../hegota.js";
+import { ENVELOPE, maxGas, senderTarget, sigHash, type Envelope, type HegotaTx, type ProofFrame } from "../hegota.js";
 import { signHegota } from "../hegota-sign.js";
 import { authMessage40, authorizeAccount } from "./server.js";
 import { SPONSOR_MAX_GAS, StaleTransaction, checkSponsoredV3, checkStationV3, type SponsorPolicyV3, type StationPolicyV3 } from "./sponsor.js";
@@ -35,6 +35,9 @@ const sponsored: PaymentV3 = { kind: "sponsor", ...terms };
 const TOP_UP_FEE = 10n ** 12n;
 const station = (balance = 0n): PaymentV3 => ({ kind: "station", ...terms, balance, topUpFeeWei: TOP_UP_FEE });
 
+/** package.json runs this file once for each set of transaction rules. */
+const envelope = (process.env.ENVELOPE ?? ENVELOPE) as Envelope;
+
 let A: LeanSphincs;
 let B: LeanSphincs;
 let pkA: Hex;
@@ -50,6 +53,7 @@ const policy = (over: Partial<SponsorPolicyV3> = {}): SponsorPolicyV3 => ({
   ...over,
 });
 const params = (over: Partial<BuildV3Params> = {}): BuildV3Params => ({
+  envelope,
   chainId: 1337n,
   account,
   publicKey: pkA,
@@ -301,7 +305,8 @@ describe("checkStationV3", () => {
     const foreign = signHegota(buildV3(params({ publicKey: toHex(B.publicKey), payment: station(1000n) })).tx, B);
     refusal(foreign, /current key/);
     refusal({ ...foreign, sender: identityV3(toHex(B.publicKey)).address }, /current key/);
-    refusal({ ...signed, sender: TO }, /does not verify/);
+    // Where a frame names its target, the VERIFY frame still names the account it was built for.
+    refusal({ ...signed, sender: TO }, senderTarget(envelope, TO) ? /must approve execution/ : /does not verify/);
     refusal(signed, /not a Qrypt v3 account/, { code: "0x" });
   });
   it("rejects gas budgets no wallet needs, in both shapes", () => {

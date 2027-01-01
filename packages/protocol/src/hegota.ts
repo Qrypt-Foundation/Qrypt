@@ -3,6 +3,7 @@
 import { bytesToHex, concat, fromRlp, hexToBytes, keccak256, pad, size, toHex, toRlp, type Address, type Hex } from "viem";
 import { LEANSPHINCS_VERIFIER } from "../../lean/hegota/protocol.js";
 import { shake256 } from "../../lean/hegota/shake.js";
+import * as tree from "./hegota-tree-hash.js";
 import { network } from "./networks.js";
 import { hegotaFixture } from "./profiles.js";
 
@@ -49,6 +50,8 @@ export const ELIDED_FLAG = 0x40;
 interface Rules {
   /** `FRAME_TX_INTRINSIC_COST`. */
   intrinsic: bigint;
+  /** Every frame names its target. Where not, a frame may leave it out to mean the sender. */
+  namesTarget: boolean;
   /** The bytes a frame counts for in the calldata floor, its proof included. */
   floorBytes(f: ProofFrame): number;
   /** `compute_sig_hash_40`. */
@@ -60,13 +63,30 @@ const RULES = {
   /** Devnet-1: the EIP at 19ca3abf, as execution-specs tests-hegota-devnet@v1.0.0 runs it. That charges 12,000, where the text says 9,000. */
   "8141-shake256-40-19ca3abf": {
     intrinsic: 12_000n,
+    namesTarget: false,
     floorBytes: (f) => size(toRlp(frameItem(f, false))),
     sigHash40: (tx) => bytesToHex(shake256(hexToBytes(signingPreimage(tx)), 40)),
     payloadHash: (tx) => keccak256(encodeHegota(tx)),
   },
+  /** The EIP at b02c5f5f, expected on devnet-2: SSZ tree hashes over the same RLP bytes. No network has published these rules yet. */
+  "8141-tree-hash-b02c5f5f": {
+    intrinsic: 9_000n,
+    namesTarget: true,
+    // 70 bytes stand for the types of a frame's other fields.
+    floorBytes: (f) => 70 + size(f.data),
+    sigHash40: (tx) => tree.sigHash40(treeHashed(tx)),
+    payloadHash: (tx) => tree.payloadHash(treeHashed(tx)),
+  },
 } satisfies Record<string, Rules>;
 export type Envelope = keyof typeof RULES;
+export const ENVELOPES = Object.keys(RULES) as Envelope[];
 const rulesOf = (tx: HegotaTx): Rules => RULES[tx.revision];
+/** How a frame points at the account that sends it. */
+export const senderTarget = (revision: Envelope, sender: Address) => (RULES[revision].namesTarget ? sender : null);
+function treeHashed(tx: HegotaTx): tree.TreeHashTx {
+  encodeHegota(tx);
+  return { ...tx, nonceKeys: [], frames: tx.frames.map((f) => ({ ...f, target: f.target! })) };
+}
 
 function supported(envelope: string): Envelope {
   if (envelope in RULES) return envelope as Envelope;
@@ -157,6 +177,7 @@ function encode(tx: HegotaTx, signing: boolean) {
   requireField(tx.revision in RULES && !("signatures" in tx), "revision");
   requireField(tx.frames.length > 0 && tx.frames.length <= 64, "frame count");
   requireField(tx.nonce < (1n << 64n) - 1n, "nonce");
+  const { namesTarget } = rulesOf(tx);
   const frames = tx.frames.map((f, i) => {
     requireField(!(f.flags & ELIDED_FLAG), "elided proof (flag 0x40): this is a signing preimage, not a transaction");
     requireField(
@@ -164,6 +185,7 @@ function encode(tx: HegotaTx, signing: boolean) {
       "mode or flags",
     );
     requireField(f.mode === 2 || f.value === 0n, "value");
+    requireField(!namesTarget || f.target !== null, "target: every frame names one");
     if (f.mode === 3) {
       requireField((!i || tx.frames[i - 1].mode === 3) && f.flags === 0 && f.state === 0n, "proof position or limits");
       claimLength(f.data);
@@ -193,7 +215,7 @@ function encode(tx: HegotaTx, signing: boolean) {
 
 export const encodeHegota = (tx: HegotaTx) => encode(tx, false);
 
-/** The bytes do not say which rules they are for, and mean the same under each. */
+/** The bytes do not say which rules they are for. */
 export function decodeHegota(raw: Hex, revision: Envelope = ENVELOPE): HegotaTx {
   requireField(bytes(raw).startsWith("0x06"), "type");
   const [chain, keys, nonce, sender, frames, fees, blobs] = list(fromRlp(part(raw, 1)) as Item, 7);
