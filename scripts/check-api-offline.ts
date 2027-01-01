@@ -503,6 +503,26 @@ const told = (r: { status: number; body: Record<string, unknown> }) => `${r.stat
   await new Promise((x) => setTimeout(x, 2_500));
   check(node.frames.filter((h) => h === r.body.hash).length === 1 && node.nonce.get(account) === 2, "then it submits the very transaction itself, so the ETH is not kept by staying silent");
 }
+{
+  // The node drops the top-up, and the user's own test ETH comes in.
+  reset();
+  node.takesFrames = true;
+  node.auto = false;
+  const account = acct(78);
+  fresh(account);
+  const tx = sign(buildV3(params({ account })).tx);
+  const r = await askStation(tx);
+  node.pool = [];
+  node.eth.set(account, tx.maxFee + 5n);
+  await new Promise((x) => setTimeout(x, 4_500));
+  const early = node.frames.includes(r.body.hash);
+  // The station keeps offering the same transfer, so it lands after all.
+  wait(4_000);
+  await until(() => node.pool.some((t) => t.hash === r.body.topUp.hash));
+  node.mine();
+  await until(() => node.frames.includes(r.body.hash));
+  check(r.body.topUp.sent === true && !early && node.frames.includes(r.body.hash), "other test ETH does not stand in for a top-up that was lost: the station submits once its own has landed");
+}
 
 // ---- The recheck of 23 December (N2 to N9) ------------------------------------------------------------------------------
 {
@@ -1166,6 +1186,9 @@ const count = () => Object.values(JSON.parse(blob.blobs.get(`limits/${chain.chai
 }
 
 // ---- Recovery and push --------------------------------------------------------------------------------------------------
+// What follows counts by the UTC day over several minutes of this clock.
+const tonight = 86_400_000 - (Date.now() % 86_400_000);
+if (tonight < 30 * 60_000) wait(tonight + 1_000);
 const recordOf = (account: Address): RecoveryRecord => ({ v: 2, account, iv: toHex(randomBytes(12)), ct: toHex(randomBytes(48)), prfSalt: toHex(randomBytes(32)) });
 const authFor = (who: Key, message: string) => ({ pk: who.pk, signature: signDigest(who.signer, authMessage40(message)) });
 let writer = 0;

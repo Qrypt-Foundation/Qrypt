@@ -140,6 +140,8 @@ type Attempt = Activity & {
   sent?: number
   /** The test ETH the gas station was to send for it, which says what the account held when it was priced. */
   topUp?: string
+  /** The transfer the gas station made for it, once it has said so. */
+  paidBy?: Hex
   /** The block at which the wallet first saw the account's nonce past it. */
   passed?: number
   /** The signed bytes, until it settles, so a closed tab can still deliver them. Resending costs no signature. */
@@ -331,7 +333,7 @@ async function deliver(address: Address, { hash, raw, via }: Attempt & { raw: He
       ])
       if (BigInt(nonce) > tx.nonce) return
       twice = paysTwice(a, raw, BigInt(funds))
-      if (!twice && BigInt(funds) >= needs(tx, via)) {
+      if (!twice && BigInt(funds) >= needs(tx, via) && !(await unpaid(a, raw, BigInt(funds)))) {
         if (!funded) end = Date.now() + RESEND_MS
         funded = true
         await offer(address, hash, () => broadcast(raw))
@@ -373,17 +375,25 @@ function rest(hash: Hex, e: unknown) {
 const heldFor = (a: Attempt, raw: Hex) => (a.topUp ? needs(decodeHegota(raw)) - BigInt(a.topUp) : undefined)
 /**
  * Test ETH from elsewhere would pay a fee that the transaction also repays in test USDC. The station sends exactly what is
- * missing, so any other rise is not its doing. Once it has said yes it has paid, whatever else comes in.
+ * missing, so any other rise is not its doing. Once it has said yes, `unpaid` looks for its transfer instead.
  */
 function paysTwice(a: Attempt, raw: Hex, funds: bigint) {
   if (a.via !== "station" || a.seen === "held") return false
   const all = needs(decodeHegota(raw))
   return funds !== all && funds > (heldFor(a, raw) ?? all)
 }
+/** The station said yes, but the network lost its transfer, and other test ETH has come in that covers the fee. */
+const unpaid = async (a: Attempt, raw: Hex, funds: bigint) =>
+  a.via === "station" && a.seen === "held" && !!a.paidBy && funds > needs(decodeHegota(raw)) && !(await read("eth_getTransactionReceipt", a.paidBy))
 const askStation = (address: Address, hash: Hex, raw: Hex) => {
   const a = find(address, hash)
   const held = a && a.seen !== "held" ? heldFor(a, raw)?.toString() : undefined
-  return offer(address, hash, () => askSponsor("/api/station", raw, held)).then(() => void shown.add(hash))
+  const ask = async () => {
+    const { topUp } = (await askSponsor("/api/station", raw, held)) as { topUp?: { sent?: boolean; hash?: unknown } }
+    const paidBy = topUp?.sent && isHex(topUp.hash) ? topUp.hash : undefined
+    if (paidBy) update(address, hash, () => ({ paidBy }))
+  }
+  return offer(address, hash, ask).then(() => void shown.add(hash))
 }
 /**
  * Has the gas station fund a recorded attempt. What it refuses while nobody else may hold the bytes is forgotten. After a
@@ -439,6 +449,7 @@ async function nudge(address: Address, funds: bigint, nonce: bigint, at: number)
     if (unknown || paysTwice(a, raw, funds) || (paid && a.via === "station" && !a.seen))
       return update(address, hash, () => ({ status: "delayed", why: a.seen ? undefined : paid ? HAS_ETH : REPRICE }))
     if (!paid && (a.via !== "station" || shown.has(hash) || Date.now() < (resting.get(hash)?.until ?? 0))) return
+    if (paid && (await unpaid(a, raw, funds))) return
     try {
       if (paid) await offer(address, hash, () => broadcast(raw))
       else await askStation(address, hash, raw)
@@ -935,6 +946,8 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
           throw Error("A move of this wallet went on in another tab meanwhile. Read what it says now before you remove it.")
         const going = siblings()
         accounts.push(...going.flatMap((n) => readMeta(n)?.address ?? []))
+        // First, since a page that closes halfway must not leave a site connected to a wallet that is gone.
+        await forgetSites(accounts)
         const goes = (a?: Address) => !!a && accounts.some((g) => isAddressEqual(g, a))
         for (const n of ctx.slots().filter((n) => !going.includes(n))) {
           if (goes(readMove(n)?.account)) clearMove(n)
@@ -955,7 +968,6 @@ export function hegotaDriver(vault: VaultApi, ctx: Slots): WalletDriver {
         for (const a of accounts) localStorage.removeItem(journal(a))
       })
       await vault.lock()
-      await forgetSites(accounts)
       return accounts
     },
     async addAccount() {

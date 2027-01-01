@@ -88,17 +88,19 @@ const SUBMIT_MS = 50_000
  * Submits the account's transaction once its top-up has landed, so that keeping the ETH takes a race and not just silence.
  * The wallet submits the same bytes, and whichever comes second is already known. The public RPC spreads calls over many
  * nodes, and one that has not seen the top-up refuses the transaction, so this repeats until one takes it or the nonce
- * moves. Until the top-up lands it looks after it, and sends it again if it was lost.
+ * moves. Until the top-up lands it looks after it, and sends it again if it was lost. Other test ETH that comes in meanwhile
+ * does not stand in for `paid`, the top-up this request sent: the transaction repays that one.
  */
-async function submit(key: Hex, tx: HegotaTx, raw: Hex, ask: Ask, until: number): Promise<void> {
+async function submit(key: Hex, tx: HegotaTx, raw: Hex, ask: Ask, until: number, paid?: Hex): Promise<void> {
+  const all = ask.maxFee + ask.value
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 2_000))
     try {
       const at = { address: ask.account, blockTag: "latest" } as const
       const [nonce, balance] = await Promise.all([client.getTransactionCount(at), client.getBalance(at)])
       if (BigInt(nonce) > tx.nonce) return
-      if (balance >= ask.maxFee + ask.value) return await broadcast(raw)
-      if (await settle(ask.account)) await send(key, { ...ask, landed: balance, balance })
+      if (balance === all || (balance > all && (!paid || (await hasReceipt(paid))))) return await broadcast(raw)
+      if ((await settle(ask.account)) && balance < all) paid = (await send(key, { ...ask, landed: balance, balance }))?.hash ?? paid
     } catch {
       // Refused by a node behind the others, over a limit by now, or no answer.
     }
@@ -184,7 +186,7 @@ async function serve(key: Hex, tx: HegotaTx, raw: Hex, id: Hex, ip: string, unti
   }
   if (!submitting.has(id)) {
     submitting.add(id)
-    waitUntil(submit(key, tx, raw, ask, until).finally(() => submitting.delete(id)))
+    waitUntil(submit(key, tx, raw, ask, until, sent?.hash).finally(() => submitting.delete(id)))
   }
   return { ...done, topUp: sent ? { sent: true, hash: sent.hash, amount: sent.wei.toString() } : { sent: false } }
 }
