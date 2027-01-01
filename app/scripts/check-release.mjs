@@ -11,7 +11,11 @@ import { isDeepStrictEqual } from "node:util"
 
 /** The account this source builds, signs for and deploys. A network record's `account` is the one that network can run. */
 export const ACCOUNT = "v3"
-/** The transaction rules this source implements, `hegotaFixture.envelope` in packages/protocol/src/profiles.ts. */
+/**
+ * The transaction rules production may sign for. packages/protocol/src/hegota.ts can know more of them. One belongs here only
+ * once a reference client has accepted Qrypt's own transactions under it (spikes/hegota-client), since the EIP's vectors and
+ * our tests cannot show that a network takes them.
+ */
 export const ENVELOPE = "8141-shake256-40-19ca3abf"
 
 /**

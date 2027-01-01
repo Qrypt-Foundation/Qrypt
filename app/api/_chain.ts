@@ -65,11 +65,25 @@ const NONCE_MS = 60_000
 export const spendNonce = (key: Hex, nonce: number) => void used.set(privateKeyToAccount(key).address, { next: nonce + 1, at: Date.now() })
 
 /**
+ * Refuses to spend on a node of another network, such as one that QPAY_NODE_RPC still names after a switch, or a network that
+ * was started over under its old chain ID. One read for each instance. A failed one is tried again the next time.
+ */
+let checked: Promise<void> | undefined
+const onOurNetwork = () =>
+  (checked ??= client.request({ method: "eth_getBlockByNumber", params: ["0x0", false] }).then((first) => {
+    if (first?.hash !== network.genesisHash) throw Error(`the node is not on ${network.name}: its first block is ${first?.hash}`)
+  })).catch((err) => {
+    checked = undefined
+    throw err
+  })
+
+/**
  * Signs `calls` as the EOA's next EIP-1559 transactions, without sending them, so their hashes can be recorded first.
  * `state` is what the caller already knows of the chain.
  */
 export async function signNext(key: Hex, calls: Call[], state?: { baseFee: bigint; pending: number }): Promise<Signed[]> {
   const account = privateKeyToAccount(key)
+  await onOurNetwork()
   const { baseFee, pending } = state ?? (await chainFor(account.address))
   const mine = used.get(account.address)
   const nonce = mine && Date.now() - mine.at < NONCE_MS ? Math.max(pending, mine.next) : pending
