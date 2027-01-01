@@ -117,7 +117,9 @@ const late = names("late", 10);
 const all = [...burst, "merchant", "beside", ...gone, ...silent, "cut", "after", ...late, "blocked", "paid"].map((name) => record(name));
 // Two accounts in one browser share its endpoint.
 all.push(record("second", "merchant"));
-store(all);
+// The same phrase has the same addresses on the next network, which has a watcher of its own.
+const elsewhere = { ...record("paid", "on-another-network"), network: "1-next" };
+store([...all, elsewhere]);
 
 const dir = mkdtempSync(join(tmpdir(), "push-watcher-"));
 const state = join(dir, "cursor.json");

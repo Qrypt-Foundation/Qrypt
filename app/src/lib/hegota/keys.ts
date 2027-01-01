@@ -242,12 +242,17 @@ export function keys(vault: VaultApi) {
   }
 
   const counter = (pk: Hex) => profile + ".usage." + keccak256(pk)
-  function used(pk: Hex) {
-    const n = Number(localStorage.getItem(counter(pk)) ?? 0)
+  function stored(name: string) {
+    const n = Number(localStorage.getItem(name) ?? 0)
     if (!Number.isSafeInteger(n) || n < 0 || n > SIGNING_LIMIT)
       throw Error("Invalid local usage count.")
     return n
   }
+  /** A phrase has the same keys on every network, and the limit is the key's, so what it signed on earlier ones here counts too. */
+  const used = (pk: Hex) =>
+    Object.keys(localStorage)
+      .filter((name) => name.endsWith(".usage." + keccak256(pk)))
+      .reduce((n, name) => n + stored(name), 0)
   /** Counts one signing request before it is made. Only a rotation may dip into the reserve. */
   function count(pk: Hex, rotating = false) {
     const n = used(pk)
@@ -255,7 +260,7 @@ export function keys(vault: VaultApi) {
       throw Error("This key has made every signature it safely can on this device.")
     if (!rotating && n >= SIGNING_LIMIT - ROTATION_RESERVE)
       throw Error("This key has reached its signing limit. Rotate your key to keep using this account.")
-    keep(localStorage, counter(pk), String(n + 1))
+    keep(localStorage, counter(pk), String(stored(counter(pk)) + 1))
   }
 
   async function read() {

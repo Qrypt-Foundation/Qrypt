@@ -16,6 +16,7 @@ import { deployment } from "../packages/protocol/src/deployment.ts";
 import { hegota } from "../packages/protocol/src/hegota-network.ts";
 import { network } from "../packages/protocol/src/networks.ts";
 import { checkNetwork } from "../packages/protocol/src/profiles.ts";
+import { isHere } from "../app/api/_network.ts";
 import { PUSH_PATH, unsubscribe, type Subscriptions } from "../app/api/_push.ts";
 import { isPushEndpoint, type PushRecord } from "../app/src/lib/push-format.ts";
 import { ROOT, STATE_DIR } from "./lib/config.ts";
@@ -60,7 +61,7 @@ async function refreshSubscriptions() {
   const before = total();
   byAccount = new Map();
   for (const r of records) {
-    if (!isPushEndpoint(r.subscription.endpoint)) continue;
+    if (!isPushEndpoint(r.subscription.endpoint) || !isHere(r.network)) continue;
     const account = r.account.toLowerCase();
     byAccount.set(account, [...(byAccount.get(account) ?? []), r]);
   }
