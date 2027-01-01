@@ -39,8 +39,12 @@ import { hegotaFixture } from "../packages/protocol/src/profiles.ts";
 import inspectorVectors from "../app/src/lib/inspect/vectors.json";
 import hashVectors from "./fixtures/eip-8141-19ca3abf/transaction-hash-vectors.json";
 import mixed from "./fixtures/eip-8141-19ca3abf/mixed-signatures.json";
+import treeVectors from "./fixtures/eip-8141-b02c5f5f-tree-hash.json";
+import { buildV3, paymentCall } from "../packages/protocol/src/hegota-account/index.ts";
 import eels from "./fixtures/hegota-devnet1-eels.json";
 import rpcClaims from "./fixtures/execution-apis-907-claims.json";
+
+const DEVNET_1 = "8141-shake256-40-19ca3abf";
 
 /** viem's `r ‖ s ‖ v` signature from a 0x81a1 proof `v ‖ r ‖ s`. */
 const toRsv = (proof: Hex) => concat([`0x${proof.slice(4)}`, toHex(27 + Number(`0x${proof.slice(2, 4)}`), { size: 1 })]);
@@ -237,3 +241,29 @@ assert(Array.isArray(fields));
 assert.throws(() => decodeHegota(concat(["0x06", toRlp(fields.map((f, i) => (i === 1 ? ["0x01"] : f)))])), /list/);
 assert.throws(() => decodeHegota(`${mixed.rawTransaction}00` as Hex));
 console.log("PASS Hegotá devnet-1 builder, claim and encoder boundaries");
+
+// The rules expected on devnet-2, over the same bytes.
+const NEXT = "8141-tree-hash-b02c5f5f";
+for (const v of [...treeVectors.vectors, treeVectors.mixedSignatures]) {
+  const tx = decodeHegota(v.rawTransaction as Hex, NEXT);
+  const h = hegotaHashes(tx);
+  assert.equal(encodeHegota(tx), v.rawTransaction);
+  assert.deepEqual([h.sigHash40, h.sigHash, h.txHash, h.fullHash], [v.wideSigHash, v.sigHash, v.txHash, v.payloadHash], v.name);
+  // EIP-8141 at b02c5f5f: 9,000, and for each frame 64 for each of 70 + len(data) bytes, but 48 for a protocol verifier's proof.
+  const floor = tx.frames.reduce((sum, f) => {
+    const proof = f.mode === 3 && [SECP256K1_VERIFIER, LEANSPHINCS_VERIFIER].includes(f.target!) ? size(decodeClaim(f.data).proof) : 0;
+    return sum + 64 * (70 + size(f.data) - proof) + 48 * proof;
+  }, 9_000);
+  assert.equal(intrinsicGas(tx).floor, BigInt(floor), v.name);
+  assert.equal(intrinsicGas(tx).execution, intrinsicGas(decodeHegota(v.rawTransaction as Hex, DEVNET_1)).execution - 3_000n, `${v.name}: only the base cost moved`);
+}
+const plainSend = { chainId: 1n, account: "0x00000000000000000000000000000000000a11ce" as Address, publicKey: pk, nonce: 1n, calls: [paymentCall("0x000000000000000000000000000000000000beef", 10n ** 15n)], fees: { maxFeePerGas: 1n }, payment: { kind: "self" as const } };
+const next = buildV3({ ...plainSend, envelope: NEXT }).tx;
+// The figure EIPs#13088 gives for a simple transfer with a leanSPHINCS proof.
+assert.equal(intrinsicGas(next).floor, 352_744n);
+assert(next.frames.every((f) => f.target !== null));
+assert.throws(() => encodeHegota({ ...next, frames: next.frames.map((f) => (f.mode === 1 ? { ...f, target: null } : f)) }), /every frame names one/);
+const unnamed = encodeHegota(buildV3({ ...plainSend, envelope: DEVNET_1 }).tx);
+assert.throws(() => decodeHegota(unnamed, NEXT), /every frame names one/, "devnet-1's payment is not one on the next network");
+assert.notEqual(sigHash40(next), sigHash40({ ...next, revision: DEVNET_1 }), "nor does a signature carry over");
+console.log("PASS", treeVectors.vectors.length + 1, "EIP-8141 hash vectors at b02c5f5f, its calldata floor and its named targets");
